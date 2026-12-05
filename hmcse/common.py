@@ -94,6 +94,7 @@ TASK_ROLES = {
     # Console tasks
     "console_events": _ALL, "user_settings": _ALL, "change_password": _ALL,
     "object_locking": {_A, _S, _AC, _SV},
+    "console_defaults": {_AC},              # Console Default User Settings (UI style)
     "user_profiles": {_AC},                 # User Profiles, Customize User Controls
     "api_settings": {_S, _AC},              # Customize API Settings (the SE API token)
     "emulators": {_S},                      # Configure 3270 Emulators (HMC)
@@ -225,15 +226,51 @@ def console_info(console) -> dict:
     }
 
 
+class BrowserWebSocket(web.WebSocketResponse):
+    """A WebSocket to a browser, pinged every second while it is open.
+
+    Relays in front of the console may close a connection that carries
+    nothing for a short while: GNS3's HTTP console (a Docker node's console
+    port) relays each connection through docker exec and closes it after 2
+    seconds without data, and lets 4 run at once.  The pings keep the
+    console's event stream, the integrated consoles and Single Object
+    Operations open through it; browsers answer them by themselves."""
+
+    PING = 1.0
+
+    async def prepare(self, request):
+        writer = await super().prepare(request)
+        if not getattr(self, "_pinger", None):
+            self._pinger = asyncio.create_task(self._ping())
+        return writer
+
+    async def _ping(self):
+        try:
+            while not self.closed:
+                await asyncio.sleep(self.PING)
+                if self.closed:
+                    break
+                await self.ping()
+        except Exception:       # noqa: BLE001 - the connection ended
+            pass
+
+
 class Hub:
     """Fans events out to the browser sessions that are connected."""
 
     def __init__(self):
         self.clients: set[web.WebSocketResponse] = set()
+        self.listeners: set = set()      # functions called with each event (Web Services API jobs)
 
     async def publish(self, event: dict, users: set | None = None):
         """Send an event to every connected browser, or only to those of the
         given users (Console Messenger chats)."""
+        if users is None:
+            for fn in list(self.listeners):
+                try:
+                    fn(event)
+                except Exception:       # noqa: BLE001 - a listener must not stop the events
+                    pass
         dead = []
         data = json.dumps(event)
         for ws in list(self.clients):
@@ -364,6 +401,11 @@ class Console:
                                     content_type="application/json")
         return user, roles
 
+    def ui_style(self) -> dict:
+        """Console Default User Settings, UI Style page."""
+        d = self.config.data.get("ui_style") or {}
+        return {"default": "tree" if d.get("default") == "tree" else "classic", "allow": d.get("allow", True) is not False}
+
     def _settings_store(self, user: str) -> dict:
         """Where a user's workplace settings are kept: {user: settings}.  Users
         of this console keep them in their profile; HMC users working here
@@ -392,6 +434,9 @@ class Console:
                 "soo": bool(user) and self.mode == "se" and bool(request.headers.get("X-SOO-Role")),
                 # Create Welcome Text: shown before logon, so to anyone.
                 "welcome": self.config.data.get("welcome_text") or {},
+                # Console Default User Settings: the default UI style, and
+                # whether users may change it in User Settings.
+                "ui_style": self.ui_style(),
             }
             if extra_session_info:
                 info.update(extra_session_info())
@@ -639,6 +684,19 @@ class Console:
             self.config.save()
             return web.json_response({"ok": True})
 
+        async def put_ui_style(request):
+            """Console Default User Settings (Access Administrator): the
+            console's default UI style and whether users may change theirs."""
+            user, _ = self.require(request, "console_defaults")
+            body = await request.json()
+            new = {"default": "tree" if body.get("default") == "tree" else "classic", "allow": bool(body.get("allow", True))}
+            self.config.data["ui_style"] = new
+            self.config.save()
+            self.log_event(user, f"Console default UI style set to {new['default']}; users "
+                                 f"{'may' if new['allow'] else 'may not'} change the UI style")
+            await self.hub.publish({"type": "ui_style", "ui_style": new})
+            return web.json_response(new)
+
         async def get_groups(request):
             self.require(request)
             return web.json_response(self.config.data.get("groups", {}))
@@ -685,7 +743,7 @@ class Console:
 
         async def events_ws(request):
             user, _ = self.require(request)
-            ws = web.WebSocketResponse(heartbeat=30)
+            ws = BrowserWebSocket(heartbeat=30)
             await ws.prepare(request)
             ws.hmcse_user = user
             self.hub.clients.add(ws)
@@ -719,6 +777,7 @@ class Console:
         app.router.add_get("/api/acceptable-status", get_acceptable)
         app.router.add_put("/api/acceptable-status", put_acceptable)
         app.router.add_get("/api/user-settings", get_user_settings)
+        app.router.add_put("/api/ui-style", put_ui_style)
         app.router.add_put("/api/user-settings", put_user_settings)
         app.router.add_get("/api/groups", get_groups)
         app.router.add_put("/api/groups", put_groups)

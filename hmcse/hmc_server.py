@@ -19,6 +19,7 @@ from .common import ACTION_TASK, Console, ConfigFile
 from .console import TelnetConsole
 from .hmc_shared import SharedDasdServer
 from .ctc import HmcCtc
+from .wsapi import WebServicesAPI
 
 HOST_RE = re.compile(r"^(?=.{1,253}$)[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$")
 
@@ -144,6 +145,7 @@ class HMC:
         self.http: aiohttp.ClientSession | None = None
         self.shared = SharedDasdServer(self)
         self.ctc = HmcCtc(self)
+        self.wsapi = WebServicesAPI(self)      # HMC Web Services API (Customize API Settings)
 
     def cpc_list(self) -> list[dict]:
         out = []
@@ -223,6 +225,8 @@ class HMC:
         r.add_get("/api/emulators", self.get_emulators)
         r.add_put("/api/emulators", self.put_emulators)
         r.add_get("/api/emulators/{index}/session", self.emulator_ws)
+        r.add_get("/api/ws-api-settings", self.get_ws_api)
+        r.add_put("/api/ws-api-settings", self.put_ws_api)
         app.on_startup.append(self.startup)
         app.on_cleanup.append(self.cleanup)
         return app
@@ -236,12 +240,30 @@ class HMC:
                 await self.shared.start()
             except RuntimeError as e:
                 await self.console.console_message("HMC0012E", f"The Shared DASD Server did not start: {e}")
+        await self.wsapi.start()
 
     async def cleanup(self, app):
+        await self.wsapi.stop()
         for link in self.links.values():
             link.task.cancel()
         await self.shared.stop()
         await self.http.close()
+
+    async def get_ws_api(self, request):
+        """Customize API Settings: the Web Services API."""
+        self.console.require(request, "api_settings")
+        return web.json_response(dict(self.wsapi.settings(), all_users=sorted(self.config.data.get("users", {}))))
+
+    async def put_ws_api(self, request):
+        user, _ = self.console.require(request, "api_settings")
+        try:
+            out = self.wsapi.set_settings(await request.json())
+        except ValueError as e:
+            return web.json_response({"error": str(e)}, status=400)
+        await self.wsapi.apply()
+        self.console.log_security(user, "setting", f"Web Services API {'enabled' if out['enabled'] else 'disabled'}; "
+                                  f"users {', '.join(out['users']) or 'none'}; addresses {', '.join(out['addresses']) or 'any'}", request)
+        return web.json_response(dict(self.wsapi.settings(), all_users=sorted(self.config.data.get("users", {}))))
 
     async def setup(self, request):
         if self.console.configured:
@@ -298,7 +320,7 @@ class HMC:
         user, _ = self.console.require(request, "console3270" if kind == "3270" else "consoleAscii")
         link, cpc_name = self.link_for(request.match_info["cpc"])
         image = request.match_info["image"]
-        ws = web.WebSocketResponse(heartbeat=30, max_msg_size=1 << 20)
+        ws = common.BrowserWebSocket(heartbeat=30, max_msg_size=1 << 20)
         await ws.prepare(request)
         url = re.sub(r"^http", "ws", link.base) + f"/api/cpcs/{cpc_name}/images/{image}/console/{kind}"
         try:
@@ -373,7 +395,7 @@ class HMC:
             e = self.emulators()[int(request.match_info["index"])]
         except (ValueError, IndexError):
             raise web.HTTPNotFound(text='{"error":"No such 3270 emulator host"}', content_type="application/json")
-        ws = web.WebSocketResponse(heartbeat=30, max_msg_size=1 << 20)
+        ws = common.BrowserWebSocket(heartbeat=30, max_msg_size=1 << 20)
         await ws.prepare(request)
         tel = TelnetConsole(e["port"], "3270", "", host=e["host"])
         try:
@@ -566,7 +588,7 @@ class HMC:
         return await self._relay(request, link.base + path, link.headers(user))
 
     async def _soo_ws(self, request, link, path, headers):
-        ws = web.WebSocketResponse(heartbeat=30)
+        ws = common.BrowserWebSocket(heartbeat=30)
         await ws.prepare(request)
         url = re.sub(r"^http", "ws", link.base) + path
         try:
@@ -686,12 +708,19 @@ def main():
     ap.add_argument("--config", default=os.path.expanduser("~/.hmcse/hmc_config.json"))
     ap.add_argument("--host", default="0.0.0.0")
     ap.add_argument("--port", type=int, default=9960)
+    ap.add_argument("--ws-api-port", type=int, default=6794, help="port of the Web Services API (HTTPS), when it is "
+                    "enabled in Customize API Settings (default 6794, as on a real HMC)")
+    ap.add_argument("--ws-api-cert", help="certificate (PEM) of the Web Services API; default: a self-signed one "
+                    "made next to the configuration file")
+    ap.add_argument("--ws-api-key", help="private key (PEM) of --ws-api-cert")
     ap.add_argument("--restore", metavar="FILE", help="restore a Backup Critical Console Data archive "
                     "and exit, as after the HMC's disk was replaced; then start it as usual")
     args = ap.parse_args()
     if args.restore:
         sys.exit(backup.restore_cli(args.restore, "hmc", args.config, None))
     hmc = HMC(args.config, "none")
+    hmc.wsapi.port, hmc.wsapi.host = args.ws_api_port, args.host
+    hmc.wsapi.cert, hmc.wsapi.key = args.ws_api_cert, args.ws_api_key or args.ws_api_cert
     common.announce_setup(hmc.console)
     common.run(hmc.build_app(), args.host, args.port)
 

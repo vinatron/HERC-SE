@@ -53,6 +53,7 @@ itself (HHC*nnnnn*) appear too, under the image that issued them: see the Hercul
 | HMC0011I | The Shared DASD Server ended. | |
 | HMC0012E | The Shared DASD Server did not start, or ended on its own. | Read its messages (**Shared DASD Server**, Messages page) and start it again. |
 | HMC0013W | The Shared DASD Server listens on a network address. | Build Hercules with `build-hercules.sh`, or use the container. |
+| HMC0020E | The Web Services API did not start: its port is in use, or its certificate could not be made or read. | Free the port (or start the HMC with `--ws-api-port`), install `openssl`, or give `--ws-api-cert` and `--ws-api-key`. |
 
 # Appendix D. Hercules extensions and patches
 
@@ -105,3 +106,7 @@ Server and CTC connections are less safe.
   a LAN only through the uplink a system programmer names in Shared port
   settings, and the SE changes the host's network (with CAP_NET_ADMIN) only
   for its own bridges, the channel's partitions' interfaces and that uplink.
+* The HMC Web Services API, when it is enabled (Customize API Settings), listens
+  on HTTPS port 6794 for the users listed there and, if addresses are listed,
+  only for those clients. Each API user's roles limit what it can do, as on the
+  console.

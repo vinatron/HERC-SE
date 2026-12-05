@@ -6,7 +6,7 @@ configuration for every window of the user's guide to show something real.
     python3 docs/guide/doclab.py DIR --stop   stop a lab started in DIR
 
 DIR must be new (or empty): the consoles keep their configuration and data
-there.  The SEs listen on 9950 (CPC 03E5DE, a 2818-M10) and 9951 (CPC 0714C7,
+there.  The SEs listen on 9950 (CPC 03E5DE, a 2818-M05) and 9951 (CPC 0714C7,
 a 2828-H06), the HMC on 9960; all use the default user IDs and passwords.  The
 HMC's Shared DASD Server gives volume SHR100 to LINUX01 (03E5DE) and PRODA
 (0714C7).  CPC 0714C7 runs in IOCP Mode (examples/shared-osa.iocp): PRODA and
@@ -124,7 +124,7 @@ OSC = {"server": {"ports": {"0": {"name": "OSC_PORT_0", "host_ip": "127.0.0.1", 
 def configure(d):
     se = Client(f"http://127.0.0.1:{SE_PORT}")
     se("POST", "/api/setup", {"setup_key": setup_key(d + "/se/console.log"), "password": "",
-                              "cpc": {"name": "", "type": "2818", "model": "M10", "serial": CPC}})
+                              "cpc": {"name": "", "type": "2818", "model": "M05", "serial": CPC}})
     se.logon("SYSPROG")
     C = f"/api/cpcs/{CPC}"
     media = d + "/se/data/media"
@@ -214,7 +214,9 @@ def configure(d):
     hmc("PUT", "/api/welcome-text", {"text": "Authorized users only. Activity on this console is logged.",
                                      "label": "INTERNAL USE ONLY"}, ok=None)
     hmc.logon("SYSPROG")
-    hmc("PUT", "/api/emulators", {"sessions": [{"host": "127.0.0.1", "port": 3270, "auto": False}]}, ok=None)
+    hmc("PUT", "/api/emulators", {"emulators": [{"host": "127.0.0.1", "port": 3270, "auto": False}]})
+    # The Web Services API, for SYSPROG (Customize API Settings); it listens on 6794.
+    hmc("PUT", "/api/ws-api-settings", {"enabled": True, "users": ["SYSPROG"], "addresses": []})
     # The HMC's Shared DASD Server: one volume for a partition of each CPC.
     for _ in range(50):
         if len([c for c in hmc("GET", "/api/cpcs") if c["se"]["reachable"]]) == 2:
