@@ -17,7 +17,10 @@ the device map's tape, backup.aws, and PRODB's 0580 waits for it.  LINUX01 0E40 
 connection to TEST02 0E41 (the CTC page of the image profile), and the HMC
 connects LINUX01 0E60 to PRODA 0E60 (CTC Connections).  Run it from the repository root,
 with Hercules in /opt/hercules (or HERCULES_BIN set).  capture.js then takes
-the screenshots.
+the screenshots.  The DS8884 storage console listens on 9970 (user admin,
+password passw0rd): CKD and FB extent pools, LCUs 80 and 81, a FICON host
+connection for each CPC, and storage system DS01 on both SEs; TEST02 has
+volume 8000 as device 0B80.
 """
 import http.cookiejar
 import json
@@ -35,6 +38,8 @@ import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SE_PORT, SE2_PORT, HMC_PORT = 9950, 9951, 9960
+STORAGE_PORT = 9970
+STORAGE_PASSWORD = "passw0rd"
 CPC, CPC2 = "03E5DE", "0714C7"
 
 
@@ -80,7 +85,7 @@ def setup_key(log):
 
 
 def start(d):
-    for sub in ("se", "se2", "hmc"):
+    for sub in ("se", "se2", "hmc", "storage"):
         os.makedirs(f"{d}/{sub}", exist_ok=True)
     env = dict(os.environ)
     if os.path.isdir("/opt/hercules/bin"):
@@ -94,11 +99,15 @@ def start(d):
                            stdout=open(d + "/se2/console.log", "a"), stderr=subprocess.STDOUT)
     hmc = subprocess.Popen([sys.executable, "-m", "hmcse.hmc_server", "--port", str(HMC_PORT), "--config", d + "/hmc/hmc_config.json"],
                            cwd=ROOT, env=env, start_new_session=True, stdout=open(d + "/hmc/console.log", "a"), stderr=subprocess.STDOUT)
+    storage = subprocess.Popen([sys.executable, "-m", "hmcse.storage.server", "--port", str(STORAGE_PORT), "--config",
+                                d + "/storage/storage_config.json", "--data", d + "/storage/data"], cwd=ROOT, env=env,
+                               start_new_session=True, stdout=open(d + "/storage/console.log", "a"), stderr=subprocess.STDOUT)
     with open(d + "/pids", "w") as f:
-        f.write(f"{se.pid} {se2.pid} {hmc.pid}\n")
+        f.write(f"{se.pid} {se2.pid} {hmc.pid} {storage.pid}\n")
     wait_port(SE_PORT)
     wait_port(SE2_PORT)
     wait_port(HMC_PORT)
+    wait_port(STORAGE_PORT)
 
 
 def stop(d):
@@ -121,12 +130,47 @@ OSC = {"server": {"ports": {"0": {"name": "OSC_PORT_0", "host_ip": "127.0.0.1", 
        "validate": True}
 
 
+def storage_system(d) -> dict:
+    """The DS8884 storage console: pools, LCUs, volumes and host connections.
+    Returns the attachment key of each CPC's host connection."""
+    ds = Client(f"http://127.0.0.1:{STORAGE_PORT}")
+    ds("POST", "/api/login", {"user": "admin", "password": "admin"})
+    ds("POST", "/api/password", {"old": "admin", "new": STORAGE_PASSWORD, "setup_key": setup_key(d + "/storage/console.log")})
+    ds("POST", "/api/login", {"user": "admin", "password": STORAGE_PASSWORD})
+    ds("PUT", "/api/settings", {"setup_done": True, "login_message": "DS8884 of the HERC-SE documentation lab."})
+    for c in ["chsi -name DS8884-LAB -desc \"Documentation lab\" -", "mkextpool -rankgrp 0 -stgtype ckd zpool_0",
+              "mkextpool -rankgrp 1 -stgtype ckd zpool_1", "mkextpool -rankgrp 0 -stgtype fb ospool_2",
+              "mkextpool -rankgrp 1 -stgtype fb ospool_3"] + \
+             [f"mkarray -raidtype 6 -arsite S{i}" for i in range(1, 7)] + \
+             ["mkrank -array A0 -stgtype ckd -extpool P0", "mkrank -array A1 -stgtype ckd -extpool P1",
+              "mkrank -array A2 -stgtype ckd -extpool P0", "mkrank -array A3 -stgtype ckd -extpool P1",
+              "mkrank -array A4 -stgtype fb -extpool P2", "mkrank -array A5 -stgtype fb -extpool P3",
+              "mklcu -qty 2 -id 80 -ss 8080 -lcutype 3990-6",
+              "mkckdvol -extpool P0 -cap 10017 -name sys_#h -volser SY 8000-8007",
+              "mkckdvol -extpool P1 -cap 3339 -name work_#h -volser WK 8100-8103",
+              "mkaliasvol -base 8000-8003 -order decrement -qty 1 80FF",
+              "mkfbvol -extpool P2 -cap 20 -name lnx_#h 1000-1001", "mkvolgrp -type scsimask -volume 1000-1001 linuxvg",
+              f'mkhostconnect -profile "IBM System z - FICON" -host {CPC} {CPC}',
+              f'mkhostconnect -profile "IBM System z - FICON" -host {CPC2} {CPC2}',
+              'mkhostconnect -wwname C05076FFFE000001 -profile "IBM zSeries - zLinux" -volgrp V0 linux1',
+              "mkuser -pw Oper1pass -group op_volume oper1", "mkuser -pw Watch1pass -group monitor watcher"]:
+        if c.endswith(" -"):
+            c = c[:-2] + " " + ds("GET", "/api/info")["image_id"]
+        r = ds("POST", "/api/dscli", {"command": c, "confirmed": True})
+        if r.get("rc"):
+            sys.exit(f"doclab: storage: {c}: {r.get('output')}")
+    hosts = {h["name"]: h["id"] for h in ds("GET", "/api/state")["hosts"]}
+    return {cpc: ds("GET", f"/api/hosts/{hosts[cpc]}/key")["key"] for cpc in (CPC, CPC2)}
+
+
 def configure(d):
+    keys = storage_system(d)
     se = Client(f"http://127.0.0.1:{SE_PORT}")
     se("POST", "/api/setup", {"setup_key": setup_key(d + "/se/console.log"), "password": "",
                               "cpc": {"name": "", "type": "2818", "model": "M05", "serial": CPC}})
     se.logon("SYSPROG")
     C = f"/api/cpcs/{CPC}"
+    se("PUT", C + "/storage-systems/DS01", {"url": f"http://127.0.0.1:{STORAGE_PORT}", "key": keys[CPC], "chpids": "0B"})
     media = d + "/se/data/media"
     for name, volser in (("lnxsys.cckd", "LNXSYS"), ("data01.cckd", "DATA01"), ("shared.cckd", "SHR001")):
         se("POST", C + "/media", {"type": "dasd", "name": name, "volser": volser, "devtype": "3390", "model": "1", "compressed": True})
@@ -141,7 +185,7 @@ def configure(d):
                     "osc3215": ["0D"], "console_ascii": "0009",
                     "load": {"address": "0A80", "loadparm": "", "parm": "", "clear": True, "timeout": 300}},
         "TEST02": {"description": "Test system", "lparnum": "02", "mainsize": 512, "numcpu": 1,
-                   "devices": ["0009 3215", "0FFF SYSG", f"0A81 3390 {media}/data01.cckd"]},
+                   "devices": ["0009 3215", "0FFF SYSG", f"0A81 3390 {media}/data01.cckd", "0B80 3390 ds8k:DS01/8000"]},
     }
     for name, prof in images.items():
         se("PUT", f"{C}/images/{name}/profile", dict({"archmode": "z/Arch"}, **prof))
@@ -188,6 +232,7 @@ def configure(d):
                                "cpc": {"name": "", "type": "2828", "model": "H06", "serial": CPC2}})
     se2.logon("SYSPROG")
     C2 = f"/api/cpcs/{CPC2}"
+    se2("PUT", C2 + "/storage-systems/DS01", {"url": f"http://127.0.0.1:{STORAGE_PORT}", "key": keys[CPC2], "chpids": "40 41"})
     se2("PUT", f"{C2}/images/PRODA/profile", {"archmode": "z/Arch", "description": "Production A", "lparnum": "01",
                                               "mainsize": 512, "numcpu": 1, "devices": ["0009 3215", "0FFF SYSG"]})
     se2("PUT", f"{C2}/images/PRODB/profile", {"archmode": "z/Arch", "description": "Production B", "lparnum": "02",
@@ -196,6 +241,10 @@ def configure(d):
     # channels D0 (OSE) and D1 (OSD).
     se2("PUT", C2 + "/iocds/A0/source", {"source": open(os.path.join(ROOT, "examples", "shared-osa.iocp")).read()})
     se2("POST", C2 + "/iocds/A0/build")
+    # IOCDS A1: the same with two 2107 control units of storage system DS01
+    # (Activate Dynamically would attach their devices to PRODA and PRODB).
+    se2("PUT", C2 + "/iocds/A1/source", {"source": open(os.path.join(ROOT, "examples", "ds8884-storage.iocp")).read()})
+    se2("POST", C2 + "/iocds/A1/build")
     # Tape drive 0580 on shared channel 06: one tape file, used by one partition at a time.
     se2("POST", C2 + "/media", {"type": "tape", "name": "backup.aws", "volser": "BKP001", "labels": True})
     se2("PUT", C2 + "/iocp-devmap", {"map": {"0580": {"file": d + "/se2/data/media/backup.aws", "options": ""},
@@ -271,7 +320,8 @@ def configure(d):
                 info.size = len(data)
                 t.addfile(info, io.BytesIO(data))
     se("POST", f"{C}/images/LINUX01/actions/change_media", {"media": "zvm-base.tar"})
-    print(f"doclab: SEs http://127.0.0.1:{SE_PORT}/ (CPC {CPC}) and http://127.0.0.1:{SE2_PORT}/ (CPC {CPC2}), HMC http://127.0.0.1:{HMC_PORT}/; data in {d}")
+    print(f"doclab: SEs http://127.0.0.1:{SE_PORT}/ (CPC {CPC}) and http://127.0.0.1:{SE2_PORT}/ (CPC {CPC2}), HMC http://127.0.0.1:{HMC_PORT}/, "
+          f"storage console http://127.0.0.1:{STORAGE_PORT}/; data in {d}")
 
 
 if __name__ == "__main__":

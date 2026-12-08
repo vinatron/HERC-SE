@@ -10,6 +10,7 @@ right, and a Views / Work Area / Tasks layout.
                      │                                               
                      └──────────────API token──► SE on server B ──► Hercules processes
  browser ──► SE console directly (same interface, one CPC)
+ browser, dscli ──► DS8884 storage console (storage.sh, 9970) ◄──attachment key── each SE: the CPCs' DASD
 ```
 
 * **SE**: runs on the Linux server that has Hercules. It owns one **CPC**. Each
@@ -19,9 +20,13 @@ right, and a Views / Work Area / Tasks layout.
   API token, shows all their CPCs, and relays their status and messages live. It
   needs Hercules only for its optional Shared DASD Server, which shares volumes
   among partitions of different CPCs.
+* **Storage console** (optional, a Hercules extension): a DS8884 storage system
+  that holds DASD for any number of CPCs, with a Storage Management GUI and the
+  DSCLI. See [DS8884 storage system](#ds8884-storage-system-hercules-extension).
 
 The [user's guide](docs/HERC-SE-Guide.pdf) (PDF) has this README with every
-screenshot, plus a reference of every task, console action and message.
+screenshot, a chapter on the DS8884 storage system, and a reference of every
+task, console action and message.
 
 ## Install
 
@@ -38,8 +43,11 @@ its clients so that partitions reconnecting to it keep their own identity. A
 fourth patch makes CTCE devices ([CTC connections](#ctc-connections-hercules-ctce))
 listen on 127.0.0.1 only, and a fifth lets a Hercules that runs as a normal user
 create its network interfaces reliably (the wait for `hercifc` no longer fails when
-a signal interrupts it). The
-HMC needs Hercules too if you use its [Shared DASD Server](#shared-dasd-server-hmc-hercules-extension).
+a signal interrupts it). A sixth
+lets a shared FBA device name a device number on its server
+(`host:port:devnum`), as the DS8884 storage system's FB volumes need. The
+HMC needs Hercules too if you use its [Shared DASD Server](#shared-dasd-server-hmc-hercules-extension),
+and so does the [storage console](#ds8884-storage-system-hercules-extension).
 
 Shared OSA-Express channels (IOCP Mode) join the partitions' interfaces on a
 host bridge, which needs `ip` (iproute2) and the CAP_NET_ADMIN capability in
@@ -1011,6 +1019,40 @@ has an HMC page listing what each HMC gives the CPC.
 | Shared DASD Server | Shared device |
 |---|---|
 | ![Shared DASD Server](screenshots/76-shared-dasd-server.png) | ![Shared device](screenshots/77-shared-dasd-device.png) |
+
+### DS8884 storage system (Hercules extension)
+
+The storage console (`./storage.sh`, port 9970) is a third kind of console,
+modelled on an IBM DS8884 (2834-984): it holds the DASD of any number of CPCs.
+Its volumes are Hercules DASD images on the storage server; **each extent pool
+is a directory** there, and **each LCU has its own Hercules device server**. It
+has its own user IDs (the factory `admin`/`admin`, changed at the first logon
+with the setup key it prints), a **Storage Management GUI** in the style of the
+DS8880's, and the **DSCLI** (embedded in the GUI, and the `./dscli` program for
+interactive use, single commands and scripts). The other ways of giving
+partitions DASD stay as they are.
+
+| Storage Management GUI | Creating CKD volumes |
+|---|---|
+| ![System page](screenshots/96-ds-system.png) | ![Create Volumes](screenshots/101-ds-create-volumes.png) |
+
+A CPC's partitions reach the volumes through its SE: add a host for the CPC
+on the storage console (**Hosts > Add Host**, IBM Z (FICON)), and give its
+**attachment key** and the console's address to the SE's **Storage Systems**
+task (CPC Configuration; also on the HMC). In IOCP Mode, a DASD device on a
+`CNTLUNIT UNIT=2107` over the storage system's CHPIDs is the volume CUADD +
+UNITADD (`examples/ds8884-storage.iocp`); in an image profile, a device names a
+volume as `0A80 3390 ds8k:DS01/8000`, and an FB volume as a 9336.
+
+![Storage Systems on the SE](screenshots/108-se-storage-systems.png)
+
+Running partitions follow the storage system: a volume that is created,
+deleted or expanded is attached or detached at once (**dynamic I/O**), and an
+IOCDS can be made active while the CPC runs (**Options > Activate
+Dynamically** in the IOCDS window). The guide's chapter *DS8884 storage
+system* describes all of it: pools, volumes, hosts, users, the DSCLI commands
+and formats, attaching CPCs, dynamic I/O, and
+`examples/shared-volume-test`, a check that two CPCs really share a volume.
 
 ### IOCP Mode
 

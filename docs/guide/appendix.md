@@ -75,6 +75,9 @@ Hercules has and real hardware does not.
 | **Hercules** (CP Toolbox) | SE, image | Hercules commands, for System Programmer and Service Representative. |
 | **Licensed mode** | Image profile, General page | Lets a partition run licensed operating systems (z/OS, z/VM, z/VSE, z/TPF): Hercules `PGMPRDOS LICENSED`. Off (restricted), Hercules stops the partition's processors when one starts. |
 | System Activity **Peak** column | SE and HMC | The highest rates Hercules has seen in its current interval (`maxrates`). |
+| **Storage Systems** | SE and HMC, CPC Configuration | The DS8884 storage systems the CPC is attached to: address, attachment key, FICON CHPIDs, and the volumes the CPC may use. |
+| **Activate Dynamically** | IOCDS window (Input/Output Configuration), Options | Makes an IOCDS the active one while the CPC runs, attaching and detaching the devices that differ. |
+| The DS8884 storage console | its own console (`storage.sh`) | Not in the HMC/SE operations guides at all: a storage system modelled on an IBM DS8884, with its own GUI and DSCLI. See the chapter *DS8884 storage system*. |
 
 Shared I/O (the reset profile's Shared I/O page) uses Hercules' Shared Device
 Server too; it stands in for what an IOCDS candidate list does on real hardware.
@@ -82,7 +85,7 @@ Server too; it stands in for what an IOCDS candidate list does on real hardware.
 ## What HERC-SE changes in Hercules
 
 `build-hercules.sh` and the container's Dockerfile build SDL Hercules Hyperion with
-three small patches to its shared device support, one to its CTCE devices and one
+four small patches to its shared device support, one to its CTCE devices and one
 to its network interfaces.
 Stock Hercules works with HERC-SE, but without these Shared I/O, the Shared DASD
 Server and CTC connections are less safe.
@@ -93,13 +96,18 @@ Server and CTC connections are less safe.
 | ckddasd.c | The device query no longer crashes for a shared CKD device whose server cannot be reached yet. | Without it, a partition activated while its shared device's server is down ends at once (rc -11). |
 | shared.c | A restarted server numbers its clients from a different starting point. | Clients keep their number across reconnections; without it, after a server restart a reconnecting partition can collide with one that connected first, and its I/O fails. |
 | ctcadpt.c | A CTCE device listens for the other end on 127.0.0.1, not every interface. | Stock Hercules accepts the other end of a CTC connection from anyone who can reach the port. HERC-SE warns (SE0081W) when it finds one listening on the network. |
+| shared.c | A shared FBA device given as `host:port:devnum` is accepted (the check of the device number was inverted). | The DS8884 storage system's FB volumes are FBA devices on its servers, named by their volume IDs: without it, no partition could reach one. |
 | tuntap.c | The wait for `hercifc` to create a network interface is retried when a signal interrupts it. | A Hercules that runs as a normal user (as in the container) sometimes failed to open an LCS or QDIO interface at activation ("Interrupted system call"). |
 
 ## Network and security summary
 
 * The HMC reaches each SE over HTTP(S) with the SE's API token; nothing else
   connects to an SE from outside, except browsers and OSA-ICC clients.
-* Shared I/O, the Shared DASD Server and CTC connections use loopback ports only.
+* Shared I/O, the Shared DASD Server, CTC connections and the DS8884 storage
+  system's device servers use loopback ports only. A Support Element reaches a
+  storage system's volumes through an authenticated tunnel (the host
+  connection's attachment key), and the storage console checks every request in
+  it against the volumes that host may use.
   The HMC reaches its partitions' shared devices, and joins CTC connections between
   CPCs, through each SE's link, not a new port.
 * OSA-ICC session ports accept TN3270E clients from wherever their address is

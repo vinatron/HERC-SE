@@ -147,6 +147,9 @@ user ID is locked after 15 failed logons; an administrator unlocks it with
 `chuser -unlock`. A new user (`mkuser`) chooses a new password at the first
 logon. A GUI session ends after 30 minutes without activity (see *Settings*).
 
+![The logon page](screenshots/95-ds-logon.png)
+
+
 ## The Storage Management GUI
 
 The GUI follows the layout of the DS8880 Storage Management GUI:
@@ -171,6 +174,11 @@ Lists can be sorted (click a column heading) and filtered. Select a row
 (Ctrl-click or Shift-click for several) and use **Actions**, or right-click
 it. Actions the user's role does not allow are greyed out.
 
+| System page | A task and its DSCLI commands |
+|---|---|
+| ![System page](screenshots/96-ds-system.png) | ![View more details](screenshots/102-ds-task-details.png) |
+
+
 ### The setup wizard
 
 The first time an administrator logs on, after choosing a new password, the
@@ -178,6 +186,9 @@ The first time an administrator logs on, after choosing a new password, the
 Name** (the name in the title bar and on the logon page), **Licensed
 Functions** (all are activated) and **Summary**. **Finish** saves the name
 with `chsi`.
+
+![System Setup](screenshots/97-ds-setup-wizard.png)
+
 
 ### Monitoring
 
@@ -224,6 +235,11 @@ The **Actions** are:
 
 **Volumes by Pool** lists the volumes under their pools.
 
+| Arrays by Pool | Create Pool Pair |
+|---|---|
+| ![Arrays by Pool](screenshots/98-ds-arrays-by-pool.png) | ![Create Pool Pair](screenshots/99-ds-create-pool-pair.png) |
+
+
 ### Volumes
 
 **Volumes** lists every volume: its name, ID, type, capacity, pool, volume
@@ -252,6 +268,11 @@ then attaches it again), **Map to volume group** (FB volumes), **Delete** (it
 deletes the volume files) and **Properties**. **Volumes by LSS** also has
 **Create LCUs**, **Modify SSID** and **Delete** for empty LCUs.
 
+| Volumes | Create Volumes |
+|---|---|
+| ![Volumes](screenshots/100-ds-volumes.png) | ![Create Volumes](screenshots/101-ds-create-volumes.png) |
+
+
 ### Hosts
 
 **Hosts** lists the host connections: the host type, WWPN, volume group, how
@@ -274,6 +295,9 @@ The other actions are **Assign volume group**, **Rename**, **Remove** and
 **Properties**. **Volume Groups** lists the volume groups, and creates and
 deletes them.
 
+![Attachment key](screenshots/103-ds-hosts-key.png)
+
+
 ### Access
 
 * **Users** lists the user IDs with their role, state and last logon. It
@@ -281,6 +305,9 @@ deletes them.
   **Modify role**, **Reset password**, **Lock**, **Unlock** and **Delete**.
 * **Roles** lists the roles, with what each may do and how many users have
   it.
+
+![Users](screenshots/104-ds-users.png)
+
 
 ### Settings
 
@@ -294,12 +321,20 @@ deletes them.
 * **GUI Preferences** sets the login message on the logon page, and the
   number of minutes without activity after which a GUI session ends.
 
+| Fibre Channel ports | Device Servers |
+|---|---|
+| ![Network](screenshots/105-ds-fc-ports.png) | ![Device Servers](screenshots/106-ds-device-servers.png) |
+
+
 ### The embedded DSCLI
 
 The terminal icon at the bottom right opens a DSCLI window with a `dscli>`
 prompt. It runs DSCLI commands as the logged-on user, with command history
 on the arrow keys. A removal asks `[y/n]` there, as in the dscli program.
 The window can be moved by its title and resized from its corner.
+
+![The embedded DSCLI](screenshots/107-ds-dscli.png)
+
 
 ## Attaching a CPC
 
@@ -340,6 +375,9 @@ The SE keeps an event stream open to each storage system, so the list of
 volumes follows every change made on the storage console. If the storage
 console cannot be reached, the SE tries again every few seconds (up to every
 30 seconds).
+
+![Storage Systems](screenshots/108-se-storage-systems.png)
+
 
 ### In IOCP Mode
 
@@ -483,6 +521,9 @@ is refused, with the reasons, and nothing is changed:
   their image profiles.
 
 Tape drives and unit record devices keep whatever is mounted on them.
+
+![Activate Dynamically](screenshots/109-se-activate-dynamically.png)
+
 
 ### z/VM DEFINE and DELETE
 
