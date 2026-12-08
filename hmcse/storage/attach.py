@@ -210,6 +210,14 @@ class StorageSystems:
 
     # ------------------------------------------------------- device statements
 
+    def label(self, options: str) -> str:
+        """ds8k:NAME/LLVV for a client statement's 127.0.0.1:port:LLVV."""
+        m = re.match(r"^127\.0\.0\.1:(\d+):([0-9A-Fa-f]{4})$", (options or "").split(" ")[0])
+        if not m:
+            return ""
+        name = next((n for n, c in self.cfg.items() if str(c.get("port")) == m.group(1)), None)
+        return f"ds8k:{name}/{m.group(2).upper()}" if name else ""
+
     def volume(self, name: str, vid: str):
         st = self.state.get(name)
         if not st or not st["info"]:

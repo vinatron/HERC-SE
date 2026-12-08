@@ -1816,7 +1816,7 @@ function chpidDetails(o, devicesFirst) {
       devBody.replaceChildren(...devs.map((d) => h("tr", { class: d.offline ? "sev-W" : "" },
         h("td", {}, d.devnum), h("td", {}, d.type),
         h("td", {}, d.offline ? "Offline (path off)" : r.live ? (/\bbusy\b/.test(d.info) ? "Busy" : "Online") : "Defined"),
-        h("td", {}, d.media || d.file || ""), h("td", { class: "num" }, d.io ?? ""), h("td", { class: "mono" }, d.info))));
+        h("td", {}, d.media || d.file || d.storage || ""), h("td", { class: "num" }, d.io ?? ""), h("td", { class: "mono" }, d.info))));
     } catch (e) { devHint.textContent = e.message; }
   };
   const devPage = h("div", {}, devHint, h("div", { class: "listbox sunken" }, h("table", { class: "details" },
@@ -5322,7 +5322,7 @@ function mountWindow(o) {
     body.replaceChildren(...devs.filter((d) => d.class !== "other").map((d) => h("tr", {
       class: d.devnum === sel?.devnum ? "sel" : "", onclick: () => { sel = d; fill(); fillMedia(); },
     }, h("td", {}, d.devnum), h("td", {}, d.type), h("td", {}, KIND_NAMES[d.class]),
-      h("td", {}, d.media || (d.file ? d.file : d.class === "tape" ? "(no tape)" : "")),
+      h("td", {}, d.media || (d.file ? d.file : d.storage ? d.storage : d.class === "tape" ? "(no tape)" : "")),
       h("td", {}, d.held_by ? `${d.configured.split("/").pop()} on ${d.held_by}` : ""))));
   };
   const fillMedia = () => {

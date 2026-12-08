@@ -306,7 +306,7 @@ class SupportElement:
         if cfg is not None and name in cfg["partitions"]:
             chpids = {d["devnum"]: d["partitions"][name] for d in cfg["devices"] if name in d["partitions"]}
             devs = [dict(d, chpid=chpids.get(d["devnum"], d["chpid"])) for d in devs]
-        return [dict(d, shared=d["devnum"] in shared) for d in devs]
+        return [dict(d, shared=d["devnum"] in shared, storage=self.storage.label(d["options"])) for d in devs]
 
     def device_files(self, name: str) -> dict:
         """devnum -> file for an image's devices: its profile, as changed by
@@ -837,6 +837,7 @@ class SupportElement:
             d["options"] = configured.get(d["devnum"], {}).get("options", "")
             d["media"] = os.path.basename(d["file"]) if d["file"].startswith(self.media.dir + os.sep) else ""
             d["shared"] = bool(configured.get(d["devnum"], {}).get("shared"))
+            d["storage"] = configured.get(d["devnum"], {}).get("storage", "")     # ds8k:NAME/LLVV
             d["configured"] = configured.get(d["devnum"], {}).get("file", "")
         if live and request.query.get("holders"):
             # serially shared tape: which other image holds a drive's configured file
