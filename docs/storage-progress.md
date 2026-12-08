@@ -5,13 +5,13 @@ from here. Branch: `dev`. Design and user decisions are at the end.
 
 ## Where to pick up
 
-**Current step: 7 or 8** (ask the user whether to do the optional HMC
-view, step 7, or go on to the container, step 8). Step 6 is done and
-validated (scratchpad `val_dynio.py`: volumes created / deleted / expanded
-on the storage console are attached / detached / reattached in two running
-partitions; an IOCDS activated dynamically attaches and detaches the
-difference; refusals for a missing partition and an added OSA; the IOCDS
-window's dialog shows the reasons, no page errors).
+**Current step: 8, container** (`docker` branch: storage console role,
+compose service, GNS3 template and symbol, the shared FBA sscanf patch in
+`container/Dockerfile`). Step 7 is done and validated (scratchpad
+`val_hmc.py`: the HMC forwards `/api/cpcs/{cpc}/storage-systems` to the SE
+with roles storage_systems / storage_systems_change; Storage Systems is in
+the HMC's Configuration task list; the window renders through the HMC;
+OPERATOR is refused).
 
 To validate what is done before going on:
 
@@ -36,12 +36,12 @@ or FB volumes cannot be reached from a client.
 | 4 | Storage Management GUI (`web/ds/`) | done, validated in Chromium |
 | 5 | done, validated: SE attachment: Storage Systems task (URL, attachment key, FICON CHPIDs); IOCP `CNTLUNIT UNIT=2107,CUADD=LL` + `IODEVICE UNITADD=VV` -> volume LLVV; profile lines `devnum 3390 ds8k:NAME/LLVV`; FB as 9336; activation warnings; SE side keeps `/api/attach/events` open and opens `/api/attach/tunnel` per Hercules connection (see `val_server.py`-style proxy) | to do |
 | 6 | done, validated: Dynamic I/O: activate an IOCDS on a running CPC (attach/detach the difference, like HCD ACTIVATE); storage volume create/delete attaches/detaches live in partitions whose IOCDS defines them. z/VM DEFINE via CHSC cannot be emulated | to do |
-| 7 | HMC: list storage systems and status (optional) | to do |
+| 7 | HMC: Storage Systems through the HMC (Configuration list), Activate Dynamically through the HMC | done, validated |
 | 8 | Container (`docker` branch): storage role, compose service, GNS3 template and symbol; **add the shared FBA sscanf patch to `container/Dockerfile`** | to do |
 | 9 | End-to-end test: two CPCs sharing volumes of one storage system | to do |
 | 10 | Docs: finish `docs/guide/storage.md` (GUI, attaching, dynamic I/O, messages), README, CHANGES, screenshots; PR dev -> main | to do |
 | 11 | Copy services: FlashCopy (freeze via tunnel + `sf+`, copy frozen base, `sf- vol merge`), Metro Mirror / Global Copy to a second storage console (forward SHRD_WRITE frames); `mkflash`/`mkpprc`...; never rsync a file Hercules has open | to do |
-| 12 | Storage console modes (asked by the user): IBM ESS 2105 "Shark" in S/390 mode (ESS Specialist-style interface, ESS CLI of its era, 3990-6 LCUs, 3390/3380, ESCON/FICON, CU type 2105) and RAMAC 2 Array for the S/370 era (3990-3 / 3880 emulation, 3380 volumes, operator-panel / 3270-style configuration). Same back end; mode chosen at setup (e.g. `--model`). Research period manuals first | to do |
+| 12 | Storage console modes (asked by the user): IBM ESS 2105 "Shark" in S/390 mode (ESS Specialist-style interface, ESS CLI of its era, 3990-6 LCUs, 3390/3380, ESCON/FICON, CU type 2105) and RAMAC 2 Array for the S/370 era (3990-3 / 3880 emulation, 3380 volumes, and 9336 FBA volumes as the user asked (9336 attaches through a 6310 control unit), operator-panel / 3270-style configuration). Same back end; mode chosen at setup (e.g. `--model`). Research period manuals first | to do |
 
 ## Design and decisions (from the user)
 

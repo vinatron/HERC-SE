@@ -971,7 +971,7 @@ const TASK_LISTS = {
     chpid: { name: "CHPID Operations", tasks: [...MSG, "configure_chpid", "chpid_pd", "osa_facilities", "details"] },
     change: { name: "Change Management", tasks: [...MSG, "system_info"] },
     objdef: { name: "Object Definition", tasks: [...MSG, "add_object", "change_object", "remove_object"] },
-    config: { name: "Configuration", tasks: [...MSG, "sioc"] },
+    config: { name: "Configuration", tasks: [...MSG, "sioc", "storage_systems"] },
     monitor: { name: "Monitor", tasks: [...MSG, "monitors_dashboard", "activity", "activity_profiles"] },
     service: { name: "Service", tasks: [...MSG, "backup_critical", "restore_critical"] },
   },

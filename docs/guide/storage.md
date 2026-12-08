@@ -322,6 +322,13 @@ names it (`ds8k:DS01/8000`), its type, size, volume serial, SSID and state.
 it), and **Remove** takes the storage system away. Partitions activated
 before that keep its devices until they are deactivated.
 
+On the HMC, **Storage Systems** is in the **Configuration** task list: it
+opens the same window for each selected CPC, through the CPC's Support
+Element. **Activate Dynamically** works through the HMC too, from the
+IOCDS window. Viewing storage systems is for the System Programmer and
+Service Representative roles; adding, changing and removing them is for the
+System Programmer.
+
 The SE keeps an event stream open to each storage system, so the list of
 volumes follows every change made on the storage console. If the storage
 console cannot be reached, the SE tries again every few seconds (up to every
