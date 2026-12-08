@@ -16,7 +16,7 @@ CPC, and the HMC's Shared DASD Server.
   3. Logging on, the setup wizard (done)
   4-9. The Storage Management GUI (done; screenshots with step 10)
  10. The DSCLI: embedded, the dscli program, scripts, profile (done)
- 11. Attaching a CPC: Storage Systems task; IOCP (2107, CUADD); profiles
+ 11. Attaching a CPC: Storage Systems task; IOCP (2107, CUADD); profiles (done)
  12. Dynamic I/O
  13. Messages and limits
 -->
@@ -96,7 +96,9 @@ connection's volume group.
 A CKD volume is created unformatted, as on a real DS8884: initialize it with
 ICKDSF from the partition that uses it. With `-volser` (a HERC-SE addition to
 `mkckdvol`) it is created with a VOL1 label and that volume serial, ready to
-use.
+use. With several volume IDs, or a `-volser` of one or two characters, the
+`-volser` is a prefix: each volume's serial is its first two characters
+followed by the volume ID (`-volser SY` gives SY8000, SY8001, ...).
 
 ## Starting the storage console
 
@@ -291,6 +293,104 @@ The terminal icon at the bottom right opens a DSCLI window with a `dscli>`
 prompt. It runs DSCLI commands as the logged-on user, with command history
 on the arrow keys. A removal asks `[y/n]` there, as in the dscli program.
 The window can be moved by its title and resized from its corner.
+
+## Attaching a CPC
+
+A CPC's partitions reach the storage system through the CPC's Support
+Element. Three steps connect them:
+
+1. **On the storage console**, add a host for the CPC (**Hosts > Add Host >
+   IBM Z (FICON)**, or `mkhostconnect -profile "IBM System z - FICON" -host
+   CPC1 cpc1`) and note its **attachment key**. For FB volumes, add an Open
+   Systems host with a volume group of the FB volumes the CPC may use.
+2. **On the Support Element**, open **Storage Systems** (CPC Configuration;
+   a Hercules extension) and click **Add**. Give a name for the storage
+   system (`DS01`), the storage console's address
+   (`http://storage1:9970`), the attachment key, and the FICON CHPIDs cabled
+   to it (leave them blank if only one storage system is defined; it is then
+   cabled to every CHPID). The SE checks the address and key before it saves
+   them.
+3. **Give the partitions devices** for the volumes, in IOCP Mode or in the
+   image profile (below), and activate them.
+
+The **Storage Systems** window lists each storage system with its storage
+image ID, address, CHPIDs, host connection, the number of volumes the CPC may
+use, whether the SE is communicating with it, and the open device
+connections. Select one to see its volumes, each with the device file that
+names it (`ds8k:DS01/8000`), its type, size, volume serial, SSID and state.
+**Change** gives a new address, key or CHPIDs (leave the key blank to keep
+it), and **Remove** takes the storage system away. Partitions activated
+before that keep its devices until they are deactivated.
+
+The SE keeps an event stream open to each storage system, so the list of
+volumes follows every change made on the storage console. If the storage
+console cannot be reached, the SE tries again every few seconds (up to every
+30 seconds).
+
+### In IOCP Mode
+
+A DASD device on a storage control unit (`UNIT=2107`; 2105 and 1750 are
+taken too) is a volume of the storage system cabled to the control unit's
+CHPIDs. The control unit's `CUADD` is the LCU, and the device's unit address
+is the volume number, so the volume ID is CUADD followed by UNITADD:
+
+```
+         CHPID PATH=(CSS(0),40),SHARED,PART=((P1,P2)),TYPE=FC
+         CHPID PATH=(CSS(0),41),SHARED,PART=((P1,P2)),TYPE=FC
+         CNTLUNIT CUNUMBR=8000,PATH=((CSS(0),40,41)),UNIT=2107,CUADD=80,UNITADD=((00,256))
+         IODEVICE ADDRESS=(2000,4),CUNUMBR=8000,UNIT=3390B,UNITADD=00
+         CNTLUNIT CUNUMBR=8100,PATH=((CSS(0),40,41)),UNIT=2107,CUADD=81,UNITADD=((00,256))
+         IODEVICE ADDRESS=(2100,2),CUNUMBR=8100,UNIT=3390B,UNITADD=00
+```
+
+Devices 2000-2003 are volumes 8000-8003, and devices 2100-2101 are 8100-8101.
+These devices need no entry in the device map. Both partitions use the same
+volumes: the storage system shares them, as a real DS8884 does, and the
+SE's shared I/O controller is not involved. `UNIT=3390A` (PAV alias) devices
+are left out, as for any control unit: Hercules does not do PAV.
+
+### In an image profile, or the device map
+
+Any device can name a volume with the device file `ds8k:`*NAME*`/`*LLVV*:
+
+```
+0A80 3390 ds8k:DS01/8000
+0A81 3390 ds8k:DS01/8001
+0B00 9336 ds8k:DS01FB/1000
+```
+
+The device type must suit the volume: 3390 or 3380 for a CKD volume of that
+type, and 9336 (FBA) for an FB volume. Here `DS01FB` is the same storage
+console, defined a second time with the attachment key of the Open Systems
+host whose volume group holds volume 1000. In IOCP Mode, the device map
+takes the same files for devices on control units of other types.
+
+### When a volume is missing
+
+A device whose volume does not exist, is of another type, is not online, or
+whose storage system cannot be reached when the partition is activated is
+left out of the partition. Each such device gets an SE0064W hardware message
+that says why, for example:
+
+```
+I/O configuration: Device 2101: storage system DS01 has no volume 8101 this CPC may use; the device is not defined
+```
+
+The device lists of the SE (Channel Problem Determination, Mount, and so on)
+show a storage system volume by its device file, `ds8k:DS01/8000`. DASD
+shadow files are not available for these volumes, because their files are on
+the storage system.
+
+### Security
+
+The device servers listen only on the storage server's loopback interface.
+The tunnel to them is authenticated by the attachment key, and the storage
+console checks every request in it. A host may only use the volumes its host
+connection may use: every CKD volume for a FICON host, its volume group for
+an Open Systems host. A request for any other volume closes the connection,
+and the storage console logs an event. Anyone with an attachment key can use
+those volumes, so keep the key as you would a password, and replace it
+(**New attachment key**, `chhostconnect -newkey`) if it may have been seen.
 
 ## The DSCLI
 

@@ -5,18 +5,19 @@ from here. Branch: `dev`. Design and user decisions are at the end.
 
 ## Where to pick up
 
-**Current step: 5, SE attachment.** Written (not yet tested):
-`hmcse/storage/attach.py` (StorageSystems: event stream, loopback
-listener + tunnel, `resolve_lines` for `ds8k:NAME/LLVV`, `iocp_resolver`
-for 2107 CUs: volume = CUADD + UNITADD, CHPIDs per storage system),
-wired in `se_server.py` (`self.storage`, `device_lines`, routes, start/stop),
-`iocp.partition_devices(..., storage=)`, roles `storage_systems` /
-`storage_systems_change` in `common.py`, the Storage Systems task in
-`web/app.js` (+ `ICONS.storageSys`), shadow.py reason for storage volumes.
-**Next: test end to end** (storage console + an SE in profile mode with
-`ds8k:` lines and in IOCP mode with a 2107 CU, activate, devlist shows the
-volumes, LINUX or a DASD read works), then docs section "Attaching a CPC",
-commit, step 6.
+**Current step: 6, Dynamic I/O.** Step 5 is done and validated end to end
+(scratchpad test `val_attach.py`: a storage console and two SEs; profile
+mode `ds8k:` files, CKD via FICON host and FB via FCP host; IOCP mode with
+2107 CUs on CHPID 40, CUADD+UNITADD -> volume, two partitions sharing;
+missing/mismatched volumes give SE0064W; Hercules shows the volumes'
+geometry; SE Storage Systems window renders without errors).
+
+Next for step 6: (a) storage volume changes reach running partitions:
+`StorageSystems.listeners` gets (name, old, new) volumes; for each running
+image whose IOCDS/profile defines a device for a volume that appeared,
+`attach` it (Hercules command), and `detach` one whose volume is gone;
+(b) dynamic IOCDS activation on a running CPC (attach/detach the difference
+between the active IOCDS and a new one, for each active partition).
 
 To validate what is done before going on:
 
@@ -39,8 +40,8 @@ or FB volumes cannot be reached from a client.
 | 3 | `dscli` program (`hmcse/storage/dscli_client.py`, `./dscli`), `storage.sh` | done, validated (c0b7385) |
 | - | Volumes attached with `sf=` shadow names (for copy services) | done, sf+/sf- tested (e52595c) |
 | 4 | Storage Management GUI (`web/ds/`) | done, validated in Chromium |
-| 5 | **in progress:** SE attachment: Storage Systems task (URL, attachment key, FICON CHPIDs); IOCP `CNTLUNIT UNIT=2107,CUADD=LL` + `IODEVICE UNITADD=VV` -> volume LLVV; profile lines `devnum 3390 ds8k:NAME/LLVV`; FB as 9336; activation warnings; SE side keeps `/api/attach/events` open and opens `/api/attach/tunnel` per Hercules connection (see `val_server.py`-style proxy) | to do |
-| 6 | Dynamic I/O: activate an IOCDS on a running CPC (attach/detach the difference, like HCD ACTIVATE); storage volume create/delete attaches/detaches live in partitions whose IOCDS defines them. z/VM DEFINE via CHSC cannot be emulated | to do |
+| 5 | done, validated: SE attachment: Storage Systems task (URL, attachment key, FICON CHPIDs); IOCP `CNTLUNIT UNIT=2107,CUADD=LL` + `IODEVICE UNITADD=VV` -> volume LLVV; profile lines `devnum 3390 ds8k:NAME/LLVV`; FB as 9336; activation warnings; SE side keeps `/api/attach/events` open and opens `/api/attach/tunnel` per Hercules connection (see `val_server.py`-style proxy) | to do |
+| 6 | **in progress:** Dynamic I/O: activate an IOCDS on a running CPC (attach/detach the difference, like HCD ACTIVATE); storage volume create/delete attaches/detaches live in partitions whose IOCDS defines them. z/VM DEFINE via CHSC cannot be emulated | to do |
 | 7 | HMC: list storage systems and status (optional) | to do |
 | 8 | Container (`docker` branch): storage role, compose service, GNS3 template and symbol; **add the shared FBA sscanf patch to `container/Dockerfile`** | to do |
 | 9 | End-to-end test: two CPCs sharing volumes of one storage system | to do |

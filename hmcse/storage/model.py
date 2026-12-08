@@ -636,7 +636,8 @@ class Storage:
             v = {"id": vid, "kind": "ckd", "pool": pid, "cyl": cyl, "datatype": datatype,
                  "name": self._name(name, vid, n), "volser": volser.upper() if volser else "",
                  "sam": (sam or "standard").lower(), "created": time.time()}
-            if volser and len(ids) > 1 and "#" not in volser:
+            if volser and (len(ids) > 1 or len(volser) <= 2):
+                # a prefix: its first two characters and the volume ID (SY8000)
                 v["volser"] = (volser.upper()[:2] + vid)[:6]
             self._make_file(v, "mkckdvol")
             self.d["volumes"][vid] = v
