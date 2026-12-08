@@ -468,10 +468,14 @@ def herc_class(d) -> str:
     return UNIT_MAP.get(d["unit"], ("", ""))[1]
 
 
-def partition_devices(cfg: dict, name: str, devmap: dict) -> tuple[list, list]:
+def partition_devices(cfg: dict, name: str, devmap: dict, storage=None) -> tuple[list, list]:
     """A partition's devices: ([{devnum, type, chpid, statement, shared}],
     [problems]).  A DASD device more than one partition can use is shared
-    (its statement comes from the shared I/O controller)."""
+    (its statement comes from the shared I/O controller), unless it is a
+    volume of a storage system: storage(device, Hercules type) gives
+    (statement, problem) for a DASD device on a storage control unit (2107),
+    or None for any other device.  A device map file ds8k:NAME/LLVV is a
+    storage system volume too (the SE resolves it)."""
     out, problems = [], []
     devs = sorted((d for d in cfg["devices"] if name in d["partitions"]), key=lambda d: d["devnum"])
     i = 0
@@ -498,7 +502,18 @@ def partition_devices(cfg: dict, name: str, devmap: dict) -> tuple[list, list]:
                             "statement": stmt if j == 0 else None, "shared": False})
             i += n
             continue
-        shared = cls == "dasd" and len(d["partitions"]) > 1
+        if cls == "dasd" and storage is not None and not f:
+            r = storage(d, htype)
+            if r is not None:
+                stmt, problem = r
+                if problem:
+                    problems.append(problem)
+                if stmt:
+                    out.append({"devnum": d["devnum"], "type": htype, "chpid": chpid, "statement": stmt,
+                                "shared": False, "storage": True})
+                i += 1
+                continue
+        shared = cls == "dasd" and len(d["partitions"]) > 1 and not f.startswith("ds8k:")
         if cls == "dasd" and not f:
             problems.append(f"Device {d['devnum']} ({d['unit']}) has no image file in the device map; not defined")
             i += 1

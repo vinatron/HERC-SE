@@ -5,18 +5,18 @@ from here. Branch: `dev`. Design and user decisions are at the end.
 
 ## Where to pick up
 
-**Current step: 5, SE attachment.** Step 4 (GUI) is done and validated
-with Playwright (`val_gui.js`-style run: logon, password change, wizard,
-pool pairs, CKD/FB volumes with LCU and aliases, volume groups, FICON and
-FCP hosts with attachment key, users, roles, settings, DSCLI pane, logical
-operator restrictions; no console errors). Its screenshots for the guide
-are taken in step 10.
-
-Next for step 5: an SE module (`hmcse/storage/attach.py`, used by
-`se_server.py`) and a Storage Systems task in `web/app.js`. Read
-`hmcse/hmc_shared.py` (SEEndpoint) for the pattern of loopback listeners
-and client statements, and `se_server.py` `device_lines()` /
-`iocp.partition_devices()` for where the device statements are made.
+**Current step: 5, SE attachment.** Written (not yet tested):
+`hmcse/storage/attach.py` (StorageSystems: event stream, loopback
+listener + tunnel, `resolve_lines` for `ds8k:NAME/LLVV`, `iocp_resolver`
+for 2107 CUs: volume = CUADD + UNITADD, CHPIDs per storage system),
+wired in `se_server.py` (`self.storage`, `device_lines`, routes, start/stop),
+`iocp.partition_devices(..., storage=)`, roles `storage_systems` /
+`storage_systems_change` in `common.py`, the Storage Systems task in
+`web/app.js` (+ `ICONS.storageSys`), shadow.py reason for storage volumes.
+**Next: test end to end** (storage console + an SE in profile mode with
+`ds8k:` lines and in IOCP mode with a 2107 CU, activate, devlist shows the
+volumes, LINUX or a DASD read works), then docs section "Attaching a CPC",
+commit, step 6.
 
 To validate what is done before going on:
 

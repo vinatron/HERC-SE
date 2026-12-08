@@ -30,6 +30,7 @@ from .osa import OsaFacilities
 from .reset import ResetProfiles
 from .shared_io import SharedIO
 from .hmc_shared import SEEndpoint
+from .storage.attach import StorageSystems
 from .ctc import CtcSE
 from .osaport import OsaPorts
 from .tapelock import TapeLock
@@ -162,6 +163,7 @@ class SupportElement:
         self.reset = ResetProfiles(self)
         self.shared_io = SharedIO(self)
         self.hmc_shared = SEEndpoint(self)
+        self.storage = StorageSystems(self)     # DS8884 storage systems (Hercules extension)
         self.ctc = CtcSE(self)
         self.io_config = iocp.IOConfig(self)
         self.schedule = Scheduler(self)
@@ -273,9 +275,12 @@ class SupportElement:
             lines = []
             problems.append(f"Partition {name} is not defined in the active IOCDS {self.cpc.get('iocds_active')}")
         else:
-            devs, problems = iocp.partition_devices(cfg, name, self.io_config.devmap)
+            devs, problems = iocp.partition_devices(cfg, name, self.io_config.devmap,
+                                                    storage=self.storage.iocp_resolver(cfg, name))
             lines = self.osaport.member_lines(name, [d["statement"] for d in devs if d["statement"]])
             lines += [l for l in prof.get("devices", []) if len(l.split()) > 1 and l.split()[1].upper() == "SYSG"]
+        lines, more, _ = self.storage.resolve_lines(lines)      # ds8k:NAME/LLVV files: storage system volumes
+        problems = problems + more
         own = {d["devnum"] for d in profile_devices(lines)}
         lines += [l for l in self.shared_io.client_lines(name) if l.split()[0] not in own]
         own |= {l.split()[0] for l in self.shared_io.client_lines(name)}
@@ -341,6 +346,7 @@ class SupportElement:
         self.reset.routes(r)
         self.shared_io.routes(r)
         self.hmc_shared.routes(r)
+        self.storage.routes(r)
         self.ctc.routes(r)
         self.io_config.routes(r)
         self.schedule.routes(r)
@@ -1252,6 +1258,7 @@ class SupportElement:
         if self.console.configured:
             await self.reset.power_restored()
         await self.hmc_shared.start()
+        await self.storage.start()
         self.ctc.start()
         self.osaport.start()
         self.schedule.start()
@@ -1270,6 +1277,7 @@ class SupportElement:
                     pass
         await self.shared_io.stop()
         await self.hmc_shared.stop()
+        await self.storage.stop()
         await self.ctc.stop()
 
 
