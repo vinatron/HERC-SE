@@ -250,9 +250,10 @@ const val = (v, name) => { const e = v.querySelector(`[name="${name}"]`); return
 // the commands and their output under "View more details".
 function runTask(title, commands, after) {
   return new Promise((resolve) => {
+    let result;     // after(ok) runs when the finished task's dialog is closed
     const v = dialog(title, `<div>Running task: <b>${esc(title)}</b></div><div class="progress"><i style="width:0"></i></div>
       <div class="status">Starting...</div><div style="margin-top:8px"><a class="more">View more details</a></div><pre class="hidden"></pre>`,
-      [["Close", null]], { cls: "task" });
+      [["Close", () => { if (after && result !== undefined) setTimeout(() => after(result)); }]], { cls: "task" });
     const pre = $("pre", v);
     $(".more", v).onclick = () => pre.classList.toggle("hidden");
     (async () => {
@@ -272,7 +273,7 @@ function runTask(title, commands, after) {
       if (!ok) pre.classList.remove("hidden");
       await refresh();
       show(PAGE, true);
-      if (after) after(ok);
+      result = ok;
       resolve(ok);
     })();
   });
@@ -445,7 +446,7 @@ function chart(samples, m, w, h) {
   const y = (v) => h - 22 - (v * (h - 34)) / max;
   const line = vals.map((v, i) => `${x(i)},${y(v)}`).join(" ");
   const grid = [0, 0.25, 0.5, 0.75, 1].map((f) => `<line x1="40" x2="${w - 10}" y1="${y(max * f)}" y2="${y(max * f)}" stroke="#e5e5e5"/>
-     <text x="35" y="${y(max * f) + 3}" font-size="9" text-anchor="end" fill="#777">${(max * f).toFixed(m === "mbps" ? 2 : 0)}</text>`).join("");
+     <text x="35" y="${y(max * f) + 3}" font-size="9" text-anchor="end" fill="#777">${(max * f).toFixed(m === "mbps" || max < 10 ? 2 : 0)}</text>`).join("");
   return `<svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}">${grid}
     ${pts.length > 1 ? `<polyline points="${line}" fill="none" stroke="#4a90d9" stroke-width="1.6"/>` : `<text x="${w / 2}" y="${h / 2}" text-anchor="middle" fill="#999" font-size="12">Collecting data...</text>`}
     <text x="40" y="${h - 6}" font-size="9" fill="#777">${pts.length ? new Date(pts[0].t * 1000).toLocaleTimeString() : ""}</text>
@@ -568,11 +569,9 @@ function createPoolPair() {
       const p0 = nextPool(0), p1 = nextPool(1, p0);
       const cmds = [`mkextpool -rankgrp 0 -stgtype ${stg}${d0 ? ` -path "${d0}"` : ""} ${pre}_${p0.slice(1)}`,
         `mkextpool -rankgrp 1 -stgtype ${stg}${d1 ? ` -path "${d1}"` : ""} ${pre}_${p1.slice(1)}`];
-      let a = nextNum(S.arrays.map((x) => x.id), "A"), r = nextNum(S.ranks.map((x) => x.id), "R");
+      const arrays = freeIds(S.arrays.map((x) => x.id), "A");
       free.slice(0, n).forEach((s, i) => {
-        cmds.push(`mkarray -raidtype ${raid} -arsite ${s.id}`, `mkrank -array A${a} -stgtype ${stg} -extpool ${i % 2 ? p1 : p0}`);
-        a = nextNum([...S.arrays.map((x) => x.id), `A${a}`], "A");
-        r += 1;
+        cmds.push(`mkarray -raidtype ${raid} -arsite ${s.id}`, `mkrank -array ${arrays.next().value} -stgtype ${stg} -extpool ${i % 2 ? p1 : p0}`);
       });
       runTask("Create Pool Pair", cmds);
     }], ["Cancel", null, true]]);
@@ -596,6 +595,10 @@ function nextPool(rg, also) {
   while (S.pools.some((p) => p.id === `P${n}`) || `P${n}` === also) n += 2;
   return `P${n}`;
 }
+// The IDs the storage system gives new objects: the lowest numbers not in use.
+function* freeIds(ids, prefix) {
+  for (let n = 0; ; n++) if (!ids.includes(`${prefix}${n}`)) yield `${prefix}${n}`;
+}
 function nextNum(ids, prefix) {
   let n = 0;
   while (ids.includes(`${prefix}${n}`)) n++;
@@ -610,11 +613,11 @@ function assignArrays(sel) {
       const pool = S.pools.find((p) => p.id === val(v, "pool"));
       if (!pool) throw new Error("Create a pool first.");
       const cmds = [];
-      let a = nextNum(S.arrays.map((x) => x.id), "A");
+      const arrays = freeIds(S.arrays.map((x) => x.id), "A");
       for (const x of sel) {
         if (x.rank) cmds.push(`chrank -extpool ${pool.id} ${x.rank.id}`);
         else if (x.array) cmds.push(`mkrank -array ${x.array.id} -stgtype ${pool.stgtype} -extpool ${pool.id}`);
-        else { cmds.push(`mkarray -raidtype ${val(v, "raid")} -arsite ${x.site.id}`, `mkrank -array A${a} -stgtype ${pool.stgtype} -extpool ${pool.id}`); a++; }
+        else cmds.push(`mkarray -raidtype ${val(v, "raid")} -arsite ${x.site.id}`, `mkrank -array ${arrays.next().value} -stgtype ${pool.stgtype} -extpool ${pool.id}`);
       }
       runTask("Assign arrays", cmds);
     }], ["Cancel", null, true]]);
@@ -787,7 +790,7 @@ function suggestFirst(kind, pool) {
   }
   if (kind === "ckd") { const l = firstFreeLcu(); return (parseInt(l, 16) % 2 === rg ? l : (parseInt(l, 16) + 1).toString(16).toUpperCase().padStart(2, "0")) + "00"; }
   const ckdGroups = new Set(S.lcus.map((l) => l.id[0]));
-  for (let i = rg; i < 0x80; i += 2) {
+  for (let i = 0x10 + rg; i < 0x80; i += 2) {
     const l = i.toString(16).toUpperCase().padStart(2, "0");
     if (!ckdGroups.has(l[0]) && !S.lss_fb.some((x) => x.id === l)) return `${l}00`;
   }
