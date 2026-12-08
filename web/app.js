@@ -4352,12 +4352,31 @@ async function ioConfigWindow(sel) {
     }
     async function confirmDo(text, fn) { if (await messageBox(T, text, [["Yes", true], ["No", false]])) fn(); }
     const openSource = (slot) => iocpEditor(cpc, slot, fill);
+    // Activate Dynamically (Hercules extension): make the IOCDS the active one
+    // while the partitions run, attaching and detaching the devices that differ.
+    async function activateDynamic() {
+      const slot = chosen, P = iocdsPath(cpc, `/${slot}/dynamic`);
+      let plan;
+      try { plan = await api("GET", P); } catch (e) { return showError(e.message, T); }
+      const parts = Object.entries(plan.partitions);
+      const lines = parts.map(([n, p]) => `${n}: ${p.attach.length ? "attach " + p.attach.map((l) => l.split(" ")[0]).join(", ") : "nothing to attach"}; ${p.detach.length ? "detach " + p.detach.join(", ") : "nothing to detach"}`);
+      if (plan.problems.length)
+        return messageBox(T, `IOCDS ${slot} cannot be activated dynamically:\n\n${plan.problems.map((x) => "- " + x).join("\n")}\n\nUse a power-on reset with a reset profile that names IOCDS ${slot}.`, [["OK", null]], { error: true, width: 600, height: 300 });
+      const changes = parts.some(([, p]) => p.attach.length || p.detach.length);
+      if (!(await messageBox(T, `Activate IOCDS ${slot} dynamically (Hercules extension)?\n\n${lines.join("\n") || "No partition is active."}\n\n${changes ? "The operating systems see the devices come and go (channel reports)." : "No device changes."}`,
+        [["Activate", true], ["Cancel", false]], { width: 600, height: 320 }))) return;
+      try {
+        const r = await api("POST", P);
+        messageBox(T, `IOCDS ${slot} is the active IOCDS.\n\n` + (Object.entries(r.partitions).map(([n, d]) => `${n}: attached ${d.attached.join(", ") || "none"}; detached ${d.detached.join(", ") || "none"}`).join("\n") || "No partition is active."), [["OK", null]], { width: 560, height: 260 });
+      } catch (e) { showError(e.data?.problems?.join("\n") || e.message, T); }
+      fill();
+    }
     const win = WM.create({
       title: T, width: 860, height: 400, icon: ICONS.ioConfig,
       menu: [
         ["Options", [["Open Source File", () => openSource(chosen)], ["Import Source File...", importSource], ["Export Source File", exportSource],
           ["Delete Source File", () => confirmDo(`Delete the source file of IOCDS ${chosen}? Its data set is kept.`, () => act("DELETE", "/source"))],
-          null, ["Build Data Set", buildDataSet], ["Copy Configuration...", copyTo],
+          null, ["Build Data Set", buildDataSet], ["Activate Dynamically...", activateDynamic], ["Copy Configuration...", copyTo],
           ["Erase Data Set", () => confirmDo(`Erase the data set of IOCDS ${chosen}?`, () => act("POST", "/erase"))],
           null, ["Enable Write Protection", () => act("POST", "/protect", { on: true })], ["Disable Write Protection", () => act("POST", "/protect", { on: false })],
           null, ["Exit", () => win.close()]]],
