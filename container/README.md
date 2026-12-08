@@ -1,7 +1,7 @@
 # Test containers
 
-Two Support Elements, each with its own Hercules, and one HMC, on one Docker
-network. These files are kept on the `docker` branch (`main` plus this folder);
+Two Support Elements, each with its own Hercules, one HMC, and a DS8884
+storage console that holds DASD for both CPCs, on one Docker network. These files are kept on the `docker` branch (`main` plus this folder);
 `docker-dev` is `dev` plus the same folder, to try the development branch.
 GitHub Actions keep both in step: a push to `main` or `dev` is merged into
 `docker` or `docker-dev`, and a change to this folder on `docker` is copied to
@@ -27,6 +27,7 @@ give Docker Desktop more memory (Settings > Resources) and run the build again.
 | HMC Web Services API | https://localhost:6794 (once enabled in Customize API Settings) | both |
 | SE 1 (S/390 watermark) | http://localhost:9950 | 03E5DE (2818-M05, serial 03E5DE) |
 | SE 2 (zSeries watermark) | http://localhost:9951 | 0714C7 (2828-H06, serial 0714C7) |
+| DS8884 storage console | http://localhost:9970 | both (storage system DS01) |
 
 The default user IDs of the operations guides are set up on every console:
 
@@ -40,6 +41,13 @@ The default user IDs of the operations guides are set up on every console:
 
 Set `DEFAULT_PASSWORD` on the setup service before the first start to give all
 five your own password.
+
+The storage console has its own user IDs, as a DS8000 does: **admin**, whose
+password is `STORAGE_PASSWORD` on the setup service (`passw0rd` unless you set
+another; at least 8 characters with a digit). It needs the storage console from
+the `dev` branch: build `docker-dev` (until `dev` is merged into `main`, an
+image built from `docker` has no storage console, and the `storage` service
+only says so).
 
 The CPCs come from `SES` on the setup service, one `host=NAME:TYPE:MODEL:SERIAL`
 per SE. The name is left blank, so each CPC is named after its serial number;
@@ -64,7 +72,16 @@ The setup service has already:
 * started the HMC's **Shared DASD Server** (HMC Console Actions) with volume
   SHR100 as device 0C00 for LINUX01 of both CPCs: activate LINUX01 on each CPC
   and both see the same volume (it is kept in the `hmc` volume, under
-  `/data/shared-dasd`).
+  `/data/shared-dasd`),
+* set up the storage console: CKD extent pools P0 and P1 (RAID 6 arrays on
+  array sites S1 and S2), LCUs 80 and 81, volumes 8000-8003 (3390-9, volume
+  serials LB8000-LB8003) and 8100-8101 (3390-3, WK8100-WK8101), and a FICON host
+  connection for each CPC,
+* defined storage system **DS01** on each SE (CPC Configuration > **Storage
+  Systems**) with its host connection's attachment key, and given LINUX01
+  devices 0B80 and 0B81: volumes 8000 and 8001 (`ds8k:DS01/8000`). Both CPCs'
+  LINUX01 use the same two volumes. The volume files are in the `storage`
+  volume, under `/data/storage_data/pools`.
 
 ## Try it
 
@@ -96,7 +113,13 @@ Log on to the HMC as **SYSPROG**.
    printer emulator with LNXPRT for 0702. OSA Advanced Facilities on 0.07 shows
    the client connections and the session and server configuration, and has the
    debug utilities (drop session, logo controls, ping, query).
-7. CHPID 0.0D is an OSC channel in 3215 mode. Connect a telnet client to the
+7. Open the storage console (http://localhost:9970, admin): **Volumes** lists
+   the volumes, **Hosts** the two CPCs, attached once LINUX01 is active.
+   Create a volume (Volumes > **Create Volumes**, IBM Z, first volume ID 8004)
+   and the SEs list it in **Storage Systems** at once. The DSCLI is there too:
+   the terminal icon at the bottom right, or from the host
+   `docker compose -f container/compose.yaml exec storage /app/dscli -hmc1 localhost -user admin`.
+8. CHPID 0.0D is an OSC channel in 3215 mode. Connect a telnet client to the
    host's port 3215 (`telnet localhost 3215`); at `OSAC1002I Send Session Name +`
    type TPFCON for device 0D00 (TPFCON2 for 0D01).
 

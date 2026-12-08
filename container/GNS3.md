@@ -1,10 +1,11 @@
 # Running HERC-SE in GNS3
 
-These steps put the Support Elements and the HMC of this image into a GNS3 project
-as Docker nodes, so they can sit on a GNS3 network with routers, switches and other
+These steps put the Support Elements, the HMC and the DS8884 storage console of
+this image into a GNS3 project as Docker nodes, so they can sit on a GNS3 network with routers, switches and other
 hosts. They work from the `docker` branch (the released code) and the `docker-dev`
 branch (the development code); only the branch you build from and the image tag
-differ.
+differ. The storage console is in the development code until `dev` is merged
+into `main`: use an image built from `docker-dev` for it.
 
 How GNS3 runs a Docker node, and what that means here:
 
@@ -81,25 +82,27 @@ The image is built for the machine's architecture (x86-64 or ARM64), so build it
 on, or for, the same kind of machine as the GNS3 VM. `docker images herc-se` on the
 VM should list it.
 
-## 2. Create two templates: SE and HMC
+## 2. Create the templates: SE, HMC and Storage
 
 In the GNS3 GUI (2.2): **Edit > Preferences > Docker > Docker containers > New**
 (in GNS3 3.0, create a new Docker container template the same way from the
-templates list). Create one template for the Support Element and one for the HMC:
+templates list). Create one template for the Support Element, one for the HMC,
+and one for the storage console (only if you want a storage system):
 
-| Field | Support Element | HMC |
-|---|---|---|
-| Server | the GNS3 VM (or your Linux server) | the same |
-| Image | existing image `herc-se:latest` | `herc-se:latest` |
-| Name | `HERC-SE SE` | `HERC-SE HMC` |
-| Network adapters | 2 (eth0: management, eth1: OSA uplink; see step 6) | 1 |
-| Start command | `se` | `hmc` |
-| Console type | `http` | `http` |
-| Environment | `BACKGROUND=s390` (or `zseries`, `s370`, `none`, `auto`) | nothing |
+| Field | Support Element | HMC | Storage |
+|---|---|---|---|
+| Server | the GNS3 VM (or your Linux server) | the same | the same |
+| Image | existing image `herc-se:latest` | `herc-se:latest` | `herc-se:latest` |
+| Name | `HERC-SE SE` | `HERC-SE HMC` | `HERC-SE Storage` |
+| Network adapters | 2 (eth0: management, eth1: OSA uplink; see step 6) | 1 | 1 |
+| Start command | `se` | `hmc` | `storage` |
+| Console type | `http` | `http` | `http` |
+| Environment | `BACKGROUND=s390` (or `zseries`, `s370`, `none`, `auto`) | nothing | nothing |
 
 Then edit each template (**Configure template**) and set:
 
-* **HTTP port in the container:** `9950` for the SE, `9960` for the HMC.
+* **HTTP port in the container:** `9950` for the SE, `9960` for the HMC, `9970`
+  for the storage console.
 * **HTTP path:** `/`
 * **Category:** End devices, and a symbol of your choice.
 
@@ -108,9 +111,11 @@ Leave *Additional directories to make persistent* empty: `/data` is kept already
 ## 3. Draw the topology
 
 1. Drag two **HERC-SE SE** nodes and one **HERC-SE HMC** node into the project,
-   and an **Ethernet switch**. Rename them, for example SE1, SE2 and HMC1.
+   and an **Ethernet switch**. Rename them, for example SE1, SE2 and HMC1. For a
+   storage system, add a **HERC-SE Storage** node too, for example DS01.
 2. Link `eth0` of each to the switch. The HMC reaches the SEs over this network,
-   so they must be on the same link (or routed to each other).
+   and the SEs reach the storage console, so they must be on the same link (or
+   routed to each other).
 3. To use the consoles from your own browser and 3270 emulators (not only through
    GNS3's web console), connect the switch to a **Cloud** node bound to a network
    interface of the GNS3 VM that your PC can reach. A **NAT** node gives the
@@ -138,8 +143,8 @@ iface eth0 inet static
     up echo 1 > /proc/sys/net/ipv4/ip_forward
 ```
 
-Use 10.0.0.12 for SE2 and 10.0.0.10 for HMC1 (the HMC does not need the `up`
-line). The `up` line turns IP forwarding on in the SE, as `compose.yaml` does,
+Use 10.0.0.12 for SE2, 10.0.0.10 for HMC1 and 10.0.0.20 for DS01 (the HMC and
+the storage console do not need the `up` line). The `up` line turns IP forwarding on in the SE, as `compose.yaml` does,
 for layer-3 QDIO partitions on a shared OSA port. With a NAT node, `iface eth0
 inet dhcp` takes an address from it instead; a static address is easier to find
 again for the HMC's object definitions.
@@ -208,6 +213,26 @@ lists them.
    the SE's address (`http://10.0.0.11:9950`) and its API token. The HMC answers
    "CPC 03E5DE was added", and Defined CPCs shows the CPC. Do the same for SE2
    (`http://10.0.0.12:9950`). Then log on as SYSPROG to operate the CPCs.
+
+6. **Set up the storage console** (if you added one). Open it
+   (`http://10.0.0.20:9970`, or double-click the node) and log on as **admin**,
+   password **admin**. It asks for a new password (at least 8 characters, with
+   a digit) and its setup key, which you read as in item 2:
+
+   ```sh
+   docker exec GNS3.DS01.<project id> grep "setup key" /data/console.log
+   ```
+
+   The setup wizard follows. Then create pools (Pools > Arrays by Pool > **Create
+   Pool Pair**, IBM Z), volumes (Volumes > **Create Volumes**, IBM Z, for example
+   first volume ID 8000), and a host for each CPC (Hosts > **Add Host**, IBM Z
+   (FICON), named after the CPC). Each host shows its **attachment key**.
+7. **Attach each CPC.** On each SE, as SYSPROG: CPC Configuration > **Storage
+   Systems** > **Add**: name `DS01`, storage console `http://10.0.0.20:9970`, the
+   CPC's attachment key, and the FICON CHPIDs cabled to it (blank: any). The
+   window then lists the volumes the CPC may use, with the device file for each
+   (`ds8k:DS01/8000`) for its image profiles; in IOCP Mode, a `CNTLUNIT
+   UNIT=2107,CUADD=80` gives its devices volumes 80xx by unit address.
 
 Unlike `compose.yaml`, nothing else is prepared: create image profiles with the
 SE's Customize Activation Profiles (Operational Customization). The Ubuntu 20.04

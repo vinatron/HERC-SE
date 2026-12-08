@@ -8,7 +8,9 @@
 # Then open  http://localhost:9960  (HMC),  http://localhost:9950  (SE for CPC 03E5DE, a 2818-M05)
 # or  http://localhost:9951  (SE for CPC 0714C7, a 2828-H06), and log on as SYSPROG / PASSWORD
 # (ACSADMIN / PASSWORD manages users and object definitions only).
-# The "setup" service does the first-run setup and defines both SEs on the HMC.
+# http://localhost:9970  is the DS8884 storage console: admin, with STORAGE_PASSWORD below.
+# The "setup" service does the first-run setup, defines both SEs on the HMC,
+# gives the storage system a few CKD volumes and attaches both CPCs to it.
 
 name: herc-se
 
@@ -61,6 +63,17 @@ services:
       # - /srv/zlab/cpc2-software:/data/se_data/software
       # - /srv/zlab/cpc2-volumes:/volumes
 
+  storage:
+    <<: *console
+    command: ["storage"]
+    ports: ["9970:9970"]   # Storage Management GUI, DSCLI (dscli -hmc1 localhost), attachments
+    volumes:
+      - storage:/data
+      # The extent pools are directories in /data/storage_data/pools; a pool can
+      # also be created in another directory (mkextpool -path), for example a
+      # host folder mounted here (give it to the hercules user first):
+      # - /srv/zlab/fastpool:/pools/fast
+
   hmc:
     <<: *console
     command: ["hmc"]
@@ -71,17 +84,21 @@ services:
     image: herc-se:test
     pull_policy: never
     restart: "no"
-    depends_on: [se1, se2, hmc]
+    depends_on: [se1, se2, hmc, storage]
     command: ["python3", "/app/container/autosetup.py"]
     environment:
       SES: se1=:2818:M05:3E5DE,se2=:2828:H06:714C7   # NAME:TYPE:MODEL:SERIAL; blank name = serial
       DEFAULT_PASSWORD: ""      # blank: PASSWORD (SERVICE: SERVMODE), as in the guides
+      STORAGE: storage          # the storage console's host name; blank: no storage system
+      STORAGE_PASSWORD: passw0rd    # the storage console's admin password (8+ characters, a digit)
     volumes:
       - se1:/setup/se1:ro
       - se2:/setup/se2:ro
       - hmc:/setup/hmc:ro
+      - storage:/setup/storage:ro
 
 volumes:
   se1:
   se2:
   hmc:
+  storage:

@@ -8,6 +8,11 @@ its console log (/setup/<name>/console.log), and a test image profile LINUX01
 for each SE (added as ACSADMIN).  Setup creates the guides' default user IDs:
 OPERATOR, ADVANCED, SYSPROG, ACSADMIN (PASSWORD) and SERVICE (SERVMODE), or
 all with DEFAULT_PASSWORD when that is set.
+Then the DS8884 storage console (STORAGE, when its image has it): the admin
+password (STORAGE_PASSWORD) with its setup key, a CKD pool pair with LCUs 80
+and 81 and volumes 8000-8003 and 8100-8101, a FICON host connection for each
+CPC, and storage system DS01 on each SE (LINUX01 has devices 0B80-0B81 on
+volumes 8000-8001).
 Consoles that are already set up are left as they are, so this can run again.
 """
 import json
@@ -38,6 +43,8 @@ def se_entry(x):
 
 SES = [se_entry(x) for x in os.environ.get("SES", "se1=CPC1").split(",") if x.strip()]
 HMC = os.environ.get("HMC_NAME", "hmc")
+STORAGE = os.environ.get("STORAGE", "").strip()
+STORAGE_PASSWORD = os.environ.get("STORAGE_PASSWORD", "") or "passw0rd"
 GUEST = "/opt/guest/ubuntu/boot.ins"
 
 
@@ -153,7 +160,10 @@ for host, spec in SES:
                 # an OSC channel in 3215 mode (named in osc3215)
                 "devices": ["0009 3215", "0700.2 3270", "0702 3287", "0FFF SYSG", "0D00.2 3215",
                             "0400.3 QETH chpid F0 ifname qeth0 ipaddr 192.168.200.1 netmask 255.255.255.0",
-                            "0E20.2 LCS -n /dev/net/tun 192.168.201.2"],
+                            "0E20.2 LCS -n /dev/net/tun 192.168.201.2"]
+                           # two volumes of the storage system (when there is one; else
+                           # the SE leaves them out with a warning at activation)
+                           + (["0B80 3390 ds8k:DS01/8000", "0B81 3390 ds8k:DS01/8001"] if STORAGE else []),
                 "osc3215": ["0D"], "console_ascii": "0009",
                 "load": {"address": GUEST if os.path.exists(GUEST) else "", "loadparm": "", "parm": "", "clear": True}}
         st, r = se.call("PUT", f"/api/cpcs/{cpc}/images/LINUX01/profile", prof)
@@ -200,4 +210,69 @@ if st == 200:
         if st == 200:
             st, r = hmc.call("POST", "/api/shared-dasd/start")
         say("hmc: Shared DASD Server with device 0C00 for LINUX01 of each CPC", "started" if st == 200 else f"not started: {r}")
-say("done. Log on as SYSPROG or OPERATOR to operate, ACSADMIN for users and definitions.")
+
+
+def storage():
+    """The DS8884 storage console and its attachment to each CPC."""
+    ds = Client(f"http://{STORAGE}:9970")
+    for _ in range(120):
+        try:
+            st, info = ds.call("GET", "/api/info")
+            if st == 200:
+                break
+            if st == 404:
+                return say(f"{STORAGE}: this image has no storage console (build it from docker-dev)")
+        except OSError:
+            pass
+        try:
+            if "has no storage console" in open(f"/setup/{STORAGE}/console.log").read():
+                return say(f"{STORAGE}: this image has no storage console (build it from docker-dev)")
+        except FileNotFoundError:
+            pass
+        time.sleep(1)
+    else:
+        return say(f"{STORAGE}: the storage console did not answer")
+    if info.get("setup_key_needed"):
+        st, r = ds.call("POST", "/api/login", {"user": "admin", "password": "admin"})
+        if st != 200:
+            return say(f"{STORAGE}: cannot log on as admin: {r}")
+        st, r = ds.call("POST", "/api/password", {"old": "admin", "new": STORAGE_PASSWORD, "setup_key": setup_key(STORAGE)})
+        if st != 200:
+            return say(f"{STORAGE}: the admin password was not set: {r.get('error')}")
+        say(f"{STORAGE}: storage console set up ({info.get('image_id')}); admin's password is STORAGE_PASSWORD")
+    st, r = ds.call("POST", "/api/login", {"user": "admin", "password": STORAGE_PASSWORD})
+    if st != 200:
+        return say(f"{STORAGE}: cannot log on as admin with STORAGE_PASSWORD: {r.get('error')}")
+    dscli = lambda c: ds.call("POST", "/api/dscli", {"command": c, "confirmed": True})[1]
+    if not ds.call("GET", "/api/state")[1]["pools"]:
+        for c in ["mkextpool -rankgrp 0 -stgtype ckd ckd_0", "mkextpool -rankgrp 1 -stgtype ckd ckd_1",
+                  "mkarray -raidtype 6 -arsite S1", "mkarray -raidtype 6 -arsite S2",
+                  "mkrank -array A0 -stgtype ckd -extpool P0", "mkrank -array A1 -stgtype ckd -extpool P1",
+                  "mklcu -qty 2 -id 80 -ss 8080", "mkckdvol -extpool P0 -cap 10017 -name lab_#h -volser LB 8000-8003",
+                  "mkckdvol -extpool P1 -cap 3339 -name work_#h -volser WK 8100-8101"]:
+            r = dscli(c)
+            if r.get("rc"):
+                return say(f"{STORAGE}: {c}: {r.get('output')}")
+        say(f"{STORAGE}: CKD pools P0 and P1, LCUs 80 and 81, volumes 8000-8003 (3390-9) and 8100-8101 (3390-3)")
+    hosts = {h["name"]: h["id"] for h in ds.call("GET", "/api/state")[1]["hosts"]}
+    for host, _ in SES:
+        cpc = names[host]
+        if cpc not in hosts:
+            dscli(f'mkhostconnect -profile "IBM System z - FICON" -host {cpc} {cpc}')
+            hosts = {h["name"]: h["id"] for h in ds.call("GET", "/api/state")[1]["hosts"]}
+        key = ds.call("GET", f"/api/hosts/{hosts[cpc]}/key")[1].get("key")
+        se = Client(f"http://{host}:9950")
+        st, r = se.call("POST", "/api/logon", {"user": "SYSPROG", "password": pw("SYSPROG")})
+        if st != 200:
+            say(f"{host}: cannot log on as SYSPROG to define DS01: {r}")
+            continue
+        if any(x["name"] == "DS01" for x in se.call("GET", f"/api/cpcs/{cpc}/storage-systems")[1]):
+            continue
+        st, r = se.call("PUT", f"/api/cpcs/{cpc}/storage-systems/DS01", {"url": f"http://{STORAGE}:9970", "key": key})
+        say(f"{host}: storage system DS01", f"defined ({r.get('volumes')} volumes)" if st == 200 else f"not defined: {r}")
+
+
+if STORAGE:
+    storage()
+say("done. Log on as SYSPROG or OPERATOR to operate, ACSADMIN for users and definitions"
+    + (f"; the storage console as admin (STORAGE_PASSWORD)." if STORAGE else "."))
