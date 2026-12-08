@@ -66,7 +66,12 @@ class LssServer:
     def statement(self, vid: str, path: str) -> str:
         v = self.owner.storage.d["volumes"][vid]
         devtype = "9336" if v["kind"] == "fb" else v["datatype"].split("-")[0]
-        return f"{vid} {devtype} {path}" + (" cu=2107" if v["kind"] == "ckd" else "")
+        # a shadow file name, so that copy services can freeze the volume's
+        # file (sf+) without stopping its I/O; no shadow file exists until then
+        shadow = os.path.join(os.path.dirname(path), ".shadow")
+        os.makedirs(shadow, exist_ok=True)
+        sf = os.path.join(shadow, f"{vid}_*{os.path.splitext(path)[1]}")
+        return f"{vid} {devtype} {path} sf={sf}" + (" cu=2107" if v["kind"] == "ckd" else "")
 
     async def start(self):
         async with self.lock:
