@@ -208,6 +208,7 @@ class HMC:
         r.add_route("*", "/api/cpcs/{cpc}/profile_data{rest:(/.*)?}", self.cpc_forward)
         r.add_route("*", "/api/cpcs/{cpc}/activity_profiles{rest:(/.*)?}", self.cpc_forward)
         r.add_get("/api/cpcs/{cpc}/maxrates", self.cpc_forward)
+        r.add_route("*", "/api/cpcs/{cpc}/storage-systems{rest:(/.*)?}", self.cpc_forward)
         r.add_route("*", "/api/cpcs/{cpc}/backups{rest:(/.*)?}", self.cpc_backup)
         r.add_post("/api/cpcs/{cpc}/restore", self.cpc_backup)
         self.backup.routes(r)
@@ -511,7 +512,7 @@ class HMC:
         activation profile, Activate, Deactivate and Power-on reset of the
         CPC, its Automatic Activation setting, its scheduled operations,
         Export/Import Profile Data, its system activity profiles and the
-        partitions' peak rates."""
+        partitions' peak rates, and its storage systems (Hercules extension)."""
         if "action" in request.match_info:
             action = request.match_info["action"]
             task = {"activate": "activate", "deactivate": "deactivate", "power_on_reset": "power_on_reset"}.get(action)
@@ -531,6 +532,9 @@ class HMC:
             rest = "activity_profiles" + request.match_info.get("rest", "")
         elif request.path.endswith("/maxrates"):
             task, rest = "activity", "maxrates"
+        elif re.match(r"^/api/cpcs/[^/]+/storage-systems(/|$)", request.path):
+            task = "storage_systems" if request.method == "GET" else "storage_systems_change"
+            rest = "storage-systems" + request.match_info.get("rest", "")
         else:
             task = "profiles" if request.method == "GET" else "customize_profiles"
             rest = "profiles" + request.match_info.get("rest", "")
