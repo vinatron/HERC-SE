@@ -5,15 +5,14 @@ from here. Branch: `dev`. Design and user decisions are at the end.
 
 ## Where to pick up
 
-**Current step: 9, end-to-end test** (two CPCs sharing volumes of one
-storage system with a real guest: for example the Ubuntu s390x installer
-writing to a storage volume on one CPC and the other CPC reading it).
-Step 8 is done: pushed to `docker` (e96b9bf), copied by the Action to
-`docker-dev`. Validated with `docker compose` from a docker-dev tree
-(setup log, DS01 on both SEs, LINUX01 on both CPCs with 0B80-0B81 =
-volumes 8000-8001 at 10017 cylinders, dscli in the container) and with a
-main-based image (builds; storage service and autosetup say there is no
-storage console).
+**Current step: 10, docs and release** (README and CHANGES for the storage
+system, the guide's screenshots of the storage console and the SE windows
+via `docs/guide/doclab.py` + `capture.js`, rebuild the PDF, then a PR from
+dev to main). Step 9 is done and validated: a standalone ESA/390 guest
+program (`examples/shared-volume-test/mkprog.py`) on CPC 1 wrote a record to
+storage volume 8000 through SE1, the tunnel and LCU 80's server, and the same
+program's read on CPC 2 (through SE2) found it (both 600D); before the write,
+CPC 2 found nothing (0BA4). Test: scratchpad `val_guest.py`.
 
 To validate what is done before going on:
 
@@ -40,7 +39,7 @@ or FB volumes cannot be reached from a client.
 | 6 | done, validated: Dynamic I/O: activate an IOCDS on a running CPC (attach/detach the difference, like HCD ACTIVATE); storage volume create/delete attaches/detaches live in partitions whose IOCDS defines them. z/VM DEFINE via CHSC cannot be emulated | to do |
 | 7 | HMC: Storage Systems through the HMC (Configuration list), Activate Dynamically through the HMC | done, validated |
 | 8 | done, validated: Container (`docker` branch): storage role, compose service, GNS3 template and symbol; **add the shared FBA sscanf patch to `container/Dockerfile`** | to do |
-| 9 | End-to-end test: two CPCs sharing volumes of one storage system | to do |
+| 9 | End-to-end test: two CPCs sharing volumes of one storage system | done, validated with a guest program (`examples/shared-volume-test`) |
 | 10 | Docs: finish `docs/guide/storage.md` (GUI, attaching, dynamic I/O, messages), README, CHANGES, screenshots; PR dev -> main | to do |
 | 11 | Copy services: FlashCopy (freeze via tunnel + `sf+`, copy frozen base, `sf- vol merge`), Metro Mirror / Global Copy to a second storage console (forward SHRD_WRITE frames); `mkflash`/`mkpprc`...; never rsync a file Hercules has open | to do |
 | 12 | Storage console modes (asked by the user): IBM ESS 2105 "Shark" in S/390 mode (ESS Specialist-style interface, ESS CLI of its era, 3990-6 LCUs, 3390/3380, ESCON/FICON, CU type 2105) and RAMAC 2 Array for the S/370 era (3990-3 / 3880 emulation, 3380 volumes, and 9336 FBA volumes as the user asked (9336 attaches through a 6310 control unit), operator-panel / 3270-style configuration). Same back end; mode chosen at setup (e.g. `--model`). Research period manuals first | to do |
