@@ -1,6 +1,8 @@
 # syntax=docker/dockerfile:1
 # Test container for the Hercules SE / HMC console.
-# One image runs either role: "se" (Support Element with Hercules) or "hmc".
+# One image runs any role: "se" (Support Element with Hercules), "hmc", or
+# "storage" (a DS8884 storage console: the DASD of the CPCs, one Hercules
+# device server per LCU).
 # Build from the repository root:
 #   docker compose -f container/compose.yaml build
 
@@ -54,6 +56,11 @@ RUN sed -i 's/^    addr.sin_addr.s_addr = htonl( INADDR_ANY );$/    addr.sin_add
 # mode: Interrupted system call").  Wait again instead.
 RUN sed -i 's/^        rc = select (ifd\[1\]+1, &selset, NULL, NULL, &tv);$/        do { FD_ZERO (\&selset); FD_SET (ifd[1], \&selset); rc = select (ifd[1]+1, \&selset, NULL, NULL, \&tv); } while (rc < 0 \&\& errno == EINTR);/' tuntap.c && \
     grep -q 'while (rc < 0 && errno == EINTR)' tuntap.c
+# A shared FBA device given as host:port:devnum (another device number on the
+# server, as a storage system's FB volumes are) was always refused: the device
+# number check expected sscanf to convert nothing.
+RUN sed -i 's/sscanf (rmtnum, "%hx%c", \&dev->rmtnum, \&c) != 0)/sscanf (rmtnum, "%hx%c", \&dev->rmtnum, \&c) != 1)/' shared.c && \
+    ! grep -q 'sscanf (rmtnum, "%hx%c", &dev->rmtnum, &c) != 0)' shared.c
 # Hercules' own build optimizes for the CPU that builds it (-march=native), so
 # the image crashed with SIGILL (Hercules ended, rc=-4) on older CPUs, such as
 # a GNS3 VM's.  Build for the architecture's baseline instead, so the image
@@ -92,7 +99,9 @@ RUN chmod 4755 /opt/hercules/bin/hercifc
 COPY --from=guest /opt/guest /opt/guest
 COPY --chown=hercules:hercules hmcse /app/hmcse
 COPY --chown=hercules:hercules web /app/web
-COPY --chown=hercules:hercules README.md CHANGES.md se.sh hmc.sh make-ubuntu-ins.py /app/
+# storage.sh and dscli (the storage console) are on the dev branch until it is
+# merged into main: copied when they are there (a pattern may match nothing).
+COPY --chown=hercules:hercules README.md CHANGES.md se.sh hmc.sh storage.s[h] dscl[i] make-ubuntu-ins.py /app/
 COPY --chown=hercules:hercules container/entrypoint.sh container/autosetup.py /app/container/
 ENV HERCULES_BIN=/opt/hercules/bin/hercules \
     HERCULES_DOCS=/opt/hercules/share/hercules \
@@ -104,6 +113,7 @@ ENV HERCULES_BIN=/opt/hercules/bin/hercules \
 WORKDIR /app
 VOLUME /data
 # 6794: the HMC Web Services API (HTTPS); openssl makes its self-signed certificate.
-EXPOSE 9950 9960 6794
+# 9970: the storage console (Storage Management GUI, DSCLI, attachments).
+EXPOSE 9950 9960 6794 9970
 ENTRYPOINT ["/usr/bin/tini", "-g", "--", "/app/container/entrypoint.sh"]
 CMD ["se"]

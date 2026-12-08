@@ -1,5 +1,6 @@
 #!/bin/sh
-# Start the console in this container: "se" or "hmc" (or any other command).
+# Start the console in this container: "se", "hmc" or "storage" (or any other
+# command, such as /app/dscli).
 # Configuration and data live in /data, so they survive restarts.  The console's
 # output is also kept in /data/console.log, where autosetup.py finds the
 # first-run setup key.
@@ -26,6 +27,14 @@ case "$role" in
   hmc)
     shift || true
     python3 -m hmcse.hmc_server --port "${PORT:-9960}" --config /data/hmc_config.json "$@" 2>&1 | tee -a /data/console.log ;;
+  storage)
+    shift || true
+    if [ ! -d /app/hmcse/storage ]; then
+      echo "This image has no storage console: build it from the docker-dev branch (or from docker once dev is merged into main)." | tee -a /data/console.log
+      exec sleep infinity
+    fi
+    python3 -m hmcse.storage.server --port "${PORT:-9970}" --config /data/storage_config.json \
+         --data /data/storage_data "$@" 2>&1 | tee -a /data/console.log ;;
   *)
     exec "$@" ;;
 esac
