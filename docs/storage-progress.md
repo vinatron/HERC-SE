@@ -6,13 +6,13 @@ from here. Branch: `dev`. Design and user decisions are at the end.
 ## Where to pick up
 
 **Current step: 4, Storage Management GUI (`web/ds/`).**
-Written: `ds.css`, `index.html` (loads `drawings.js`, `ds.js`), `drawings.js`
-(menu icons, frame, tiles). **Next: write `web/ds/ds.js`** (logon and
-password change with setup key, setup wizard, shell with title bar, left
-icon menu and flyouts, bottom pods, pages listed under step 4, task dialog
-running DSCLI commands with "View more details", embedded DSCLI pane,
-live refresh from `/api/events`). Then take screenshots with Playwright,
-check every page, write the GUI sections of `docs/guide/storage.md`, commit.
+Written: `ds.css`, `index.html`, `drawings.js`, `ds.js` (all pages, task
+dialogs, setup wizard, embedded DSCLI). **Next: validate `ds.js` in a
+browser** with Playwright (log on, password change with setup key, setup
+wizard, Create Pool Pair, Create Volumes CKD and FB, LCUs, hosts and
+attachment key, users, settings, DSCLI pane, no console errors), fix what
+is wrong, take screenshots, write the GUI sections of `docs/guide/storage.md`,
+commit, then step 5.
 
 To validate what is done before going on:
 
