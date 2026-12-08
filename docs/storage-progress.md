@@ -5,19 +5,18 @@ from here. Branch: `dev`. Design and user decisions are at the end.
 
 ## Where to pick up
 
-**Current step: 6, Dynamic I/O.** Step 5 is done and validated end to end
-(scratchpad test `val_attach.py`: a storage console and two SEs; profile
-mode `ds8k:` files, CKD via FICON host and FB via FCP host; IOCP mode with
-2107 CUs on CHPID 40, CUADD+UNITADD -> volume, two partitions sharing;
-missing/mismatched volumes give SE0064W; Hercules shows the volumes'
-geometry; SE Storage Systems window renders without errors).
-
-Next for step 6: (a) storage volume changes reach running partitions:
-`StorageSystems.listeners` gets (name, old, new) volumes; for each running
-image whose IOCDS/profile defines a device for a volume that appeared,
-`attach` it (Hercules command), and `detach` one whose volume is gone;
-(b) dynamic IOCDS activation on a running CPC (attach/detach the difference
-between the active IOCDS and a new one, for each active partition).
+**Current step: 6, Dynamic I/O.** Written (to be tested): `hmcse/dynio.py`
+(DynamicIO: `storage_changed` -> `sync_storage` attaches/detaches storage
+devices of running partitions; `plan`/`activate` for activating an IOCDS
+dynamically, refusing OSA/OSC/CTC changes, shared I/O changes and active
+partitions missing from the IOCDS; routes GET/POST
+`/api/cpcs/{cpc}/iocds/{slot}/dynamic`; messages SE0085I, SE0086W),
+wired in `se_server.py` (`img.dyn_lines` at activation, cleared at
+deactivation), and Options > Activate Dynamically in the IOCDS window
+(`web/app.js`). **Next: test** (scratchpad `val_dynio.py`: create/delete a
+volume on the storage console -> device attached/detached in running
+partitions; build a changed IOCDS and activate it dynamically; a refused
+plan), then document (chapter section + appendix SE0085I/SE0086W), commit.
 
 To validate what is done before going on:
 

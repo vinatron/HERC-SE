@@ -31,6 +31,7 @@ from .reset import ResetProfiles
 from .shared_io import SharedIO
 from .hmc_shared import SEEndpoint
 from .storage.attach import StorageSystems
+from .dynio import DynamicIO, key_of
 from .ctc import CtcSE
 from .osaport import OsaPorts
 from .tapelock import TapeLock
@@ -164,6 +165,7 @@ class SupportElement:
         self.shared_io = SharedIO(self)
         self.hmc_shared = SEEndpoint(self)
         self.storage = StorageSystems(self)     # DS8884 storage systems (Hercules extension)
+        self.dynio = DynamicIO(self)            # dynamic I/O (Hercules extension)
         self.ctc = CtcSE(self)
         self.io_config = iocp.IOConfig(self)
         self.schedule = Scheduler(self)
@@ -347,6 +349,7 @@ class SupportElement:
         self.shared_io.routes(r)
         self.hmc_shared.routes(r)
         self.storage.routes(r)
+        self.dynio.routes(r)
         self.ctc.routes(r)
         self.io_config.routes(r)
         self.schedule.routes(r)
@@ -660,6 +663,7 @@ class SupportElement:
         if cfg is not None and img.name not in cfg["partitions"]:
             raise RuntimeError(f"Partition {img.name} is not defined in the active IOCDS {self.cpc.get('iocds_active')}")
         lines, problems = self.device_lines(img.name, choose_ports=True)
+        img.dyn_lines = {key_of(l): l for l in lines if l.strip()}     # what dynamic I/O changes from
         if self.shared_io.client_lines(img.name):
             await self.shared_io.ensure(img.name)
         img.removable = None
@@ -689,6 +693,7 @@ class SupportElement:
         return None
 
     async def deactivate_image(self, img):
+        img.dyn_lines = None
         await self.osa.osc.stop(img)
         await img.deactivate()
         img.removable = None
