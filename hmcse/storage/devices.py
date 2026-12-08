@@ -208,8 +208,8 @@ class DeviceServers:
             s = self.servers[lss] = LssServer(self, lss)
         if not s.running:
             await s.start()
-        else:
-            await s.sync()
+        # volumes created while it was starting are attached now
+        await s.sync()
 
     def _changed(self, kind: str, ident: str):
         if not self.active:
