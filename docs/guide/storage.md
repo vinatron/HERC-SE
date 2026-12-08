@@ -20,7 +20,7 @@ CPC, and the HMC's Shared DASD Server.
   7. Hosts and volume groups (attachment key)
   8. Access (users and roles)
   9. Settings, Monitoring (events, performance)
- 10. The DSCLI: embedded, the dscli program, scripts, profile (formats done)
+ 10. The DSCLI: embedded (GUI); the dscli program, scripts, profile (done)
  11. Attaching a CPC: Storage Systems task; IOCP (2107, CUADD); profiles
  12. Dynamic I/O
  13. Messages and limits
@@ -188,6 +188,53 @@ rest of the session with `setoutput`:
 
 `setenv -banner -header -format` sets the same for the session.
 
+### The dscli program
+
+`dscli`, in the repository's top directory, is the DS command-line interface
+for a storage console reached over the network. It needs only Python 3, so
+it can be copied, with the `hmcse/storage/dscli_client.py` it runs, to any
+machine. It works in the three modes of IBM's DSCLI:
+
+```sh
+./dscli -hmc1 storage1 -user admin                         # interactive: a dscli> prompt
+./dscli -hmc1 storage1 -user admin -passwd Secret123 lsckdvol -l   # one command
+./dscli -cfg ~/ds01.profile -script setup.cli              # a script of commands
+```
+
+| Option | What it is |
+|---|---|
+| `-hmc1` *host*[`:`*port*] | The storage console (port 9970 unless given). |
+| `-user` *name* | The user ID. |
+| `-passwd` *password* | The password. Without it (and `-pwfile`), dscli asks for it. |
+| `-pwfile` *file* | A file whose first line is the password. It must be readable by its owner only (`chmod 600`), or dscli refuses it. |
+| `-cfg` *profile* | The profile to use (default: `$DSCLI_PROFILE`, else `~/dscli/profile/dscli.profile`). |
+| `-script` *file* | Run the commands in the file, one per line (`#` starts a comment). The script stops at the first command that fails, and dscli ends with that command's return code. |
+| `-fmt`, `-delim`, `-hdr`, `-bnr` | The output format of every command (as `setoutput`). |
+
+In interactive mode, `exit` or `quit` ends the session. In every mode, a user
+whose password has expired (such as `admin` at the first logon, or a new user)
+is asked for a new one. This only works on a terminal; a single command or a
+script is refused with return code 5. A removal asks `[y/n]` on the terminal,
+and in a script or a pipe it reads the answer from standard input. `-quiet`
+skips the question.
+
+The profile has one `name: value` per line:
+
+```
+# ~/ds01.profile
+hmc1:     storage1:9970
+username: admin
+pwfile:   /home/me/.ds01.pw
+devid:    IBM.2107-75RFG84
+format:   delim
+delim:    |
+banner:   off
+header:   on
+echo:     on          # print each script command before its output
+```
+
+If dscli cannot reach the storage console, it ends with return code 3.
+
 ### Confirmation and return codes
 
 `rm...` commands ask `Are you sure you want to delete ...? [y/n]:`. So does
@@ -201,6 +248,7 @@ Errors are `CMUN` messages. The return code of a command (the exit status of
 |---|---|
 | 0 | Success |
 | 2 | Syntax error: an unknown command or parameter, or a parameter missing |
+| 3 | Connection error: `dscli` could not reach the storage console |
 | 5 | Authentication error: not logged on, or the user's groups may not run the command |
 | 6 | Application error: the storage system refused the request (the CMUN message says why) |
 
