@@ -19,6 +19,7 @@ CPC, and the HMC's Shared DASD Server.
  11. Attaching a CPC: Storage Systems task; IOCP (2107, CUADD); profiles (done)
  12. Dynamic I/O (done)
  13. Messages and limits
+ 14. Checking shared volumes (done: examples/shared-volume-test)
 -->
 
 ## Concepts
@@ -393,6 +394,28 @@ The device lists of the SE (Channel Problem Determination, Mount, and so on)
 show a storage system volume by its device file, `ds8k:DS01/8000`. DASD
 shadow files are not available for these volumes, because their files are on
 the storage system.
+
+### Checking that two CPCs share a volume
+
+`examples/shared-volume-test/mkprog.py` makes two tiny standalone programs
+that check, without an operating system, that partitions really share a
+volume. One writes a record on cylinder 1 of device 0B80 with a CKD channel
+program and reads it back; the other reads that record and compares it.
+**The write program overwrites cylinder 1, head 0: use a scratch volume.**
+
+```sh
+python3 examples/shared-volume-test/mkprog.py /srv/test write
+python3 examples/shared-volume-test/mkprog.py /srv/test read
+```
+
+1. On each CPC, activate an image with the architecture mode **ESA/390**
+   that has the volume as device 0B80, for example `0B80 3390 ds8k:DS01/8000`.
+2. On the first CPC, **Load** from `/srv/test/write.ins`. On the second,
+   **Load** from `/srv/test/read.ins`.
+3. Each program ends in a disabled wait, which the image's hardware messages
+   show: `disabled wait state 000A0000 0000600D` is success. 0BA4 from the
+   read program means the record is not there (it was not written, or the
+   two devices are not the same volume); 0BA5 means its data differs.
 
 ### Security
 
