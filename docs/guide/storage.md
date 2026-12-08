@@ -17,7 +17,7 @@ CPC, and the HMC's Shared DASD Server.
   4-9. The Storage Management GUI (done; screenshots with step 10)
  10. The DSCLI: embedded, the dscli program, scripts, profile (done)
  11. Attaching a CPC: Storage Systems task; IOCP (2107, CUADD); profiles (done)
- 12. Dynamic I/O
+ 12. Dynamic I/O (done)
  13. Messages and limits
 -->
 
@@ -391,6 +391,69 @@ an Open Systems host. A request for any other volume closes the connection,
 and the storage console logs an event. Anyone with an attachment key can use
 those volumes, so keep the key as you would a password, and replace it
 (**New attachment key**, `chhostconnect -newkey`) if it may have been seen.
+
+## Dynamic I/O
+
+*Hercules extension.* The partitions of a running CPC can gain and lose
+devices without being reactivated. Hercules attaches or detaches each device
+and presents a channel report, so the operating system sees the change, and
+the SE posts an SE0085I hardware message that says which device and why.
+Each operating system then brings the device online in its own way, for
+example `VARY 2004,ONLINE` on z/OS, or `VARY ON 2004` and `ATTACH` on z/VM.
+
+### Storage volumes that come and go
+
+A running partition follows the volumes of its storage systems:
+
+* **A volume is created.** A partition whose I/O configuration already names
+  it, through IOCP (a 2107 control unit's CUADD and UNITADD) or a `ds8k:`
+  device file, gets the device attached. So an IOCDS can define a whole LCU
+  of devices before the volumes exist, as is usual, and each device appears
+  when its volume is created.
+* **A volume is deleted.** Its device is detached from every partition.
+* **A volume is expanded** (`chckdvol -cap`, `chfbvol -cap`, or **Expand**).
+  The device is detached and attached again, because Hercules reads a
+  device's geometry when it is attached, so the partition sees the new size.
+* **The host connection loses the volume**, for example when a volume is
+  removed from an Open Systems host's volume group. Its device is detached.
+
+A device whose channel path is configured off is not attached.
+
+### Activating an IOCDS dynamically
+
+The **Input/Output (I/O) Configuration** task has **Options > Activate
+Dynamically** (a Hercules extension). It makes the selected IOCDS the active
+one while the CPC runs, as HCD's ACTIVATE does on a real system:
+
+1. Build the new IOCDS (it can be the active one, edited and built again).
+2. Select it and choose **Activate Dynamically**. The SE shows what would
+   change in each running partition (the devices to attach and to detach)
+   and asks before it does it.
+3. Each running partition gets the new devices attached and the removed
+   ones detached. A device whose statement changed (another volume file, for
+   example) is detached and attached again. The IOCDS becomes the active
+   IOCDS, as after a power-on reset with it.
+
+Some changes cannot be made while the partitions run. Then the activation
+is refused, with the reasons, and nothing is changed:
+
+* **OSA, OSA-ICC and CTC devices** that would be added, removed or changed.
+  Their channels and connections are set up at activation.
+* **DASD shared through the SE's shared I/O controller** (devices of several
+  partitions on control units other than storage systems). The controller is
+  started at power-on reset.
+* **A running partition that the new IOCDS does not define.**
+* The CPC was not reset with an IOCDS, so its partitions' I/O comes from
+  their image profiles.
+
+Tape drives and unit record devices keep whatever is mounted on them.
+
+### z/VM DEFINE and DELETE
+
+z/VM's `DEFINE CHPID`, `DEFINE CNTLUNIT` and `DEFINE IODEVICE` commands (and
+`DELETE`) cannot be used. They change the I/O configuration with dynamic I/O
+CHSC commands, which Hercules does not have and whose formats are not
+published. Make the change in an IOCDS and activate it dynamically instead.
 
 ## The DSCLI
 

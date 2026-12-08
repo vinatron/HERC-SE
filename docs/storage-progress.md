@@ -5,18 +5,13 @@ from here. Branch: `dev`. Design and user decisions are at the end.
 
 ## Where to pick up
 
-**Current step: 6, Dynamic I/O.** Written (to be tested): `hmcse/dynio.py`
-(DynamicIO: `storage_changed` -> `sync_storage` attaches/detaches storage
-devices of running partitions; `plan`/`activate` for activating an IOCDS
-dynamically, refusing OSA/OSC/CTC changes, shared I/O changes and active
-partitions missing from the IOCDS; routes GET/POST
-`/api/cpcs/{cpc}/iocds/{slot}/dynamic`; messages SE0085I, SE0086W),
-wired in `se_server.py` (`img.dyn_lines` at activation, cleared at
-deactivation), and Options > Activate Dynamically in the IOCDS window
-(`web/app.js`). **Next: test** (scratchpad `val_dynio.py`: create/delete a
-volume on the storage console -> device attached/detached in running
-partitions; build a changed IOCDS and activate it dynamically; a refused
-plan), then document (chapter section + appendix SE0085I/SE0086W), commit.
+**Current step: 7 or 8** (ask the user whether to do the optional HMC
+view, step 7, or go on to the container, step 8). Step 6 is done and
+validated (scratchpad `val_dynio.py`: volumes created / deleted / expanded
+on the storage console are attached / detached / reattached in two running
+partitions; an IOCDS activated dynamically attaches and detaches the
+difference; refusals for a missing partition and an added OSA; the IOCDS
+window's dialog shows the reasons, no page errors).
 
 To validate what is done before going on:
 
@@ -40,12 +35,13 @@ or FB volumes cannot be reached from a client.
 | - | Volumes attached with `sf=` shadow names (for copy services) | done, sf+/sf- tested (e52595c) |
 | 4 | Storage Management GUI (`web/ds/`) | done, validated in Chromium |
 | 5 | done, validated: SE attachment: Storage Systems task (URL, attachment key, FICON CHPIDs); IOCP `CNTLUNIT UNIT=2107,CUADD=LL` + `IODEVICE UNITADD=VV` -> volume LLVV; profile lines `devnum 3390 ds8k:NAME/LLVV`; FB as 9336; activation warnings; SE side keeps `/api/attach/events` open and opens `/api/attach/tunnel` per Hercules connection (see `val_server.py`-style proxy) | to do |
-| 6 | **in progress:** Dynamic I/O: activate an IOCDS on a running CPC (attach/detach the difference, like HCD ACTIVATE); storage volume create/delete attaches/detaches live in partitions whose IOCDS defines them. z/VM DEFINE via CHSC cannot be emulated | to do |
+| 6 | done, validated: Dynamic I/O: activate an IOCDS on a running CPC (attach/detach the difference, like HCD ACTIVATE); storage volume create/delete attaches/detaches live in partitions whose IOCDS defines them. z/VM DEFINE via CHSC cannot be emulated | to do |
 | 7 | HMC: list storage systems and status (optional) | to do |
 | 8 | Container (`docker` branch): storage role, compose service, GNS3 template and symbol; **add the shared FBA sscanf patch to `container/Dockerfile`** | to do |
 | 9 | End-to-end test: two CPCs sharing volumes of one storage system | to do |
 | 10 | Docs: finish `docs/guide/storage.md` (GUI, attaching, dynamic I/O, messages), README, CHANGES, screenshots; PR dev -> main | to do |
 | 11 | Copy services: FlashCopy (freeze via tunnel + `sf+`, copy frozen base, `sf- vol merge`), Metro Mirror / Global Copy to a second storage console (forward SHRD_WRITE frames); `mkflash`/`mkpprc`...; never rsync a file Hercules has open | to do |
+| 12 | Storage console modes (asked by the user): IBM ESS 2105 "Shark" in S/390 mode (ESS Specialist-style interface, ESS CLI of its era, 3990-6 LCUs, 3390/3380, ESCON/FICON, CU type 2105) and RAMAC 2 Array for the S/370 era (3990-3 / 3880 emulation, 3380 volumes, operator-panel / 3270-style configuration). Same back end; mode chosen at setup (e.g. `--model`). Research period manuals first | to do |
 
 ## Design and decisions (from the user)
 
