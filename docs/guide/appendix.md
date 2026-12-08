@@ -42,6 +42,8 @@ itself (HHC*nnnnn*) appear too, under the image that issued them: see the Hercul
 | SE0082W | The SE cannot listen for a CTC connection to another CPC: its loopback address and port are in use by another program. | Free the port, or change the connection on the HMC so that it gets other ports. |
 | SE0083W | The SE could not join a shared OSA-Express channel's partitions on its port (a host bridge): it lacks the CAP_NET_ADMIN capability, the bridge or the uplink could not be set up, or a layer-3 partition cannot be routed because IP forwarding is off. | Start the SE with CAP_NET_ADMIN (the container does), correct the uplink in **Shared port settings**, or set `net.ipv4.ip_forward=1`. |
 | SE0084W | A tape drive was attached with no tape at activation or Configure Channel Path On: its file is mounted on another partition's drive (or on another drive of this partition). A tape file is used by one partition at a time. | When the other partition unloads the tape (Mount Media, or its operating system's rewind and unload) or is deactivated, mount it with **Mount Media**. |
+| SE0085I | Dynamic I/O (Hercules extension): a device was attached to or detached from a running partition, because a storage system volume was created, deleted, expanded or taken offline, or because an IOCDS was activated dynamically. The message says which and why. | The operating system sees a channel report: vary the device online or offline. |
+| SE0086W | Dynamic I/O could not attach a device to a running partition; the message gives Hercules' error. | Check the device's volume on the storage system, or activate the partition again. |
 
 ## Hardware Management Console
 

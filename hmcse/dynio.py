@@ -80,8 +80,19 @@ class DynamicIO:
 
     async def storage_changed(self, name: str, old: list, new: list):
         """A storage system's volumes changed: bring each running partition's
-        storage devices in step."""
+        storage devices in step.  A volume that was expanded is detached and
+        attached again: Hercules reads a device's geometry when it is
+        attached, and the operating system then sees the new size."""
+        size = lambda v: (v.get("cyl"), v.get("blocks"))
+        before = {v["id"]: size(v) for v in old}
+        grown = {f"ds8k:{name}/{v['id']}" for v in new if v["id"] in before and size(v) != before[v["id"]]}
         for img in self.running():
+            have = getattr(img, "dyn_lines", None) or {}
+            for key, line in list(have.items()):
+                label = self.se.storage.label(line.split()[2]) if len(line.split()) > 2 else ""
+                if label in grown:
+                    await self._detach(img, key, f"{label} was expanded")
+                    del have[key]
             await self.sync_storage(img)
 
     async def sync_storage(self, img):
