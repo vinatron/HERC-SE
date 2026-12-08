@@ -77,6 +77,8 @@ TASK_ROLES = {
     "ctc_connections": _SYS,                # HMC CTC Connections between CPCs (Hercules extension): view
     "ctc_connections_change": {_S},         # ... and change
     "shared_io": _OPS,                      # Shared I/O device controller (SE, CPC Configuration)
+    "storage_systems": _SYS,                # DS8884 storage systems (Hercules extension): view
+    "storage_systems_change": {_S},         # ... define, change, remove
     "storage_info": _OPS,                   # Storage Information (SE, CPC Configuration)
     "osa_facilities": _SYS,                 # OSA Advanced Facilities
     "media_library": _SYS,                  # Access Removable Media: upload, create, delete
