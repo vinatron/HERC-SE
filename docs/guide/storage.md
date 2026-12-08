@@ -12,8 +12,8 @@ CPC, and the HMC's Shared DASD Server.
 
 <!-- Chapter outline: written as each part is built.
   1. Concepts (done)
-  2. Starting the storage console (server.py)
-  3. Logging on; the setup wizard
+  2. Starting the storage console (done)
+  3. Logging on (done); the setup wizard
   4. The System page
   5. Pools (arrays by pool, Create Pool Pair, directories)
   6. Volumes (CKD, FB, aliases, expand, delete)
@@ -102,6 +102,46 @@ A CKD volume is created unformatted, as on a real DS8884: initialize it with
 ICKDSF from the partition that uses it. With `-volser` (a HERC-SE addition to
 `mkckdvol`) it is created with a VOL1 label and that volume serial, ready to
 use.
+
+## Starting the storage console
+
+The storage console is a third kind of console, beside the SE and the HMC. Run it on the
+machine that is to hold the volumes, with Hercules installed (it runs one
+Hercules process for each LCU):
+
+```sh
+python3 -m hmcse.storage.server --port 9970 \
+        --config ~/.hmcse/storage_config.json --data ~/.hmcse/storage_data
+```
+
+| Option | Default | What it is |
+|---|---|---|
+| `--port` | 9970 | The port of the Storage Management GUI, the DSCLI and the attachments. |
+| `--config` | `~/.hmcse/storage_config.json` | The storage system's configuration: users, pools, volumes, host connections. |
+| `--data` | `~/.hmcse/storage_data` | The default extent pool directories (`pools/`) and the device servers' working directories (`servers/`). |
+
+The first time it starts, the storage system is as delivered: array sites
+S1-S8, sixteen host ports (I0000-I0033 FICON, I0100-I0133 SCSI-FCP), no arrays,
+pools or volumes, and the user ID `admin`. It is given a serial number of its
+own (`75xxxxx`), so its storage image ID is `IBM.2107-75xxxxx`.
+
+## Logging on
+
+Open `http://`*storage-server*`:9970` in a browser, or use the `dscli` program.
+The factory user ID is `admin` with the password `admin`. As on a real DS8884,
+the first logon asks for a new password. The first time, it also asks for the
+**setup key** printed where the storage console was started:
+
+```
+  DS8884 storage console: log on as admin (password admin) and enter setup key 3F9A21C7
+```
+
+This means that whoever reaches the port first cannot claim the storage system.
+
+A password has at least 8 characters, with letters and at least one digit. A
+user ID is locked after 15 failed logons; an administrator unlocks it with
+`chuser -unlock`. A new user (`mkuser`) chooses a new password at the first
+logon. A GUI session ends after 30 minutes without activity (see *Settings*).
 
 ## The DSCLI
 
