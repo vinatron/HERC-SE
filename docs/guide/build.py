@@ -3,7 +3,8 @@
 
     python3 docs/guide/build.py [OUT.pdf]
 
-The guide is intro.md, the README (its screenshots made smaller, as JPEG), a
+The guide is intro.md, the README (its screenshots made smaller, as JPEG),
+storage.md (the DS8884 storage system), a
 task reference and a console action reference generated from the code (the
 task lists in web/app.js, the roles in hmcse/common.py), and appendix.md.
 Needs the Python packages markdown and Pillow, and Node.js with Playwright
@@ -177,7 +178,8 @@ a { color: #0a3a8a; text-decoration: none; }
 
 def main():
     out = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(ROOT, "docs", "HERC-SE-Guide.pdf")
-    parts = [open(os.path.join(HERE, "intro.md")).read(), readme_md(), task_reference(), console_reference(),
+    parts = [open(os.path.join(HERE, "intro.md")).read(), readme_md(),
+             open(os.path.join(HERE, "storage.md")).read(), task_reference(), console_reference(),
              open(os.path.join(HERE, "appendix.md")).read()]
     md = markdown.Markdown(extensions=["tables", "fenced_code", "toc"])
     body = md.convert("\n\n".join(parts))
