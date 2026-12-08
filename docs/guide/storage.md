@@ -13,14 +13,9 @@ CPC, and the HMC's Shared DASD Server.
 <!-- Chapter outline: written as each part is built.
   1. Concepts (done)
   2. Starting the storage console (done)
-  3. Logging on (done); the setup wizard
-  4. The System page
-  5. Pools (arrays by pool, Create Pool Pair, directories)
-  6. Volumes (CKD, FB, aliases, expand, delete)
-  7. Hosts and volume groups (attachment key)
-  8. Access (users and roles)
-  9. Settings, Monitoring (events, performance)
- 10. The DSCLI: embedded (GUI); the dscli program, scripts, profile (done)
+  3. Logging on, the setup wizard (done)
+  4-9. The Storage Management GUI (done; screenshots with step 10)
+ 10. The DSCLI: embedded, the dscli program, scripts, profile (done)
  11. Attaching a CPC: Storage Systems task; IOCP (2107, CUADD); profiles
  12. Dynamic I/O
  13. Messages and limits
@@ -142,6 +137,160 @@ A password has at least 8 characters, with letters and at least one digit. A
 user ID is locked after 15 failed logons; an administrator unlocks it with
 `chuser -unlock`. A new user (`mkuser`) chooses a new password at the first
 logon. A GUI session ends after 30 minutes without activity (see *Settings*).
+
+## The Storage Management GUI
+
+The GUI follows the layout of the DS8880 Storage Management GUI:
+
+* **The title bar** shows the system's name, with a link to the System page,
+  and where you are. It also has your user ID, with **Modify password** and
+  **Log out**, and **?** for **About** and the DSCLI command list.
+* **The icon menu on the left** opens a menu of pages for each area:
+  **Monitoring**, **Pools**, **Volumes**, **Hosts**, **Access** and
+  **Settings**.
+* **The pods at the bottom** show the allocated and total pool capacity, the
+  I/O rate, and the system's health. The health pod turns yellow for alerts
+  of the last day and red when a device server is down. Click a pod for its
+  page. The icon at the bottom right opens the **embedded DSCLI**.
+
+**Every change the GUI makes is a DSCLI command.** A task opens a window with
+a progress bar. **View more details** shows each command it ran, with its
+output, so the GUI also shows how to do the same with the DSCLI. If a command
+fails, the task stops there, and the details show the CMUN message.
+
+Lists can be sorted (click a column heading) and filtered. Select a row
+(Ctrl-click or Shift-click for several) and use **Actions**, or right-click
+it. Actions the user's role does not allow are greyed out.
+
+### The setup wizard
+
+The first time an administrator logs on, after choosing a new password, the
+**System Setup** wizard opens. It has four panes: **Welcome**, **System
+Name** (the name in the title bar and on the logon page), **Licensed
+Functions** (all are activated) and **Summary**. **Finish** saves the name
+with `chsi`.
+
+### Monitoring
+
+* **System:** a performance graph of the last hour, with the I/O operations,
+  bandwidth and open host connections (click one to graph it). Below it are
+  the capacity and configuration totals. On the right are the **System Health
+  Overview** (processor nodes, enclosures, the console, the LCU device
+  servers, attached hosts) and a drawing of the frame. Point at a part of the
+  frame to see what it is: the storage enclosures and their array sites, the
+  processor nodes and their rank groups, and the I/O enclosures and their host
+  ports.
+* **Events:** the event log, newest first: logons, every DSCLI change (from
+  the GUI, the embedded DSCLI or the dscli program), attachments, and refused
+  requests. **Export** saves it as CSV.
+* **Performance:** the three graphs at full width. The figures are counted on
+  the attachment tunnels: each request of a host to a volume counts as one I/O
+  operation.
+
+### Pools
+
+**Arrays by Pool** lists each extent pool with its node, capacity, allocation
+and directory, then the pool's arrays and ranks, then what is unassigned
+(arrays without a rank, and array sites without an array).
+
+**Create Pool Pair** makes two pools, one for each node:
+
+* **Open Systems** or **IBM Z** makes FB or CKD pools with RAID 6 arrays, the
+  default of the DS8880.
+* **Custom** chooses the RAID type (5, 6 or 10) and the storage type.
+* **Name prefix:** the pools are named *prefix*\_*number*.
+* **Arrays:** how many unassigned array sites to use. Each becomes an array
+  and a rank, and they are given to the two pools in turn.
+* **Directory (node 0)** and **(node 1):** existing directories on the storage
+  server for the two pools. Leave them blank for the defaults.
+
+The **Actions** are:
+
+* **Assign to pool:** an unassigned rank, array or array site goes to a pool.
+  An array site gets an array of the RAID type you choose.
+* **Unassign from pool** and **Delete array**.
+* **Rename pool**, **Delete pool** (a pool with no volumes), and
+  **Properties**, which shows the pool's directory, the free space of its
+  file system and the size of its volume files.
+
+**Volumes by Pool** lists the volumes under their pools.
+
+### Volumes
+
+**Volumes** lists every volume: its name, ID, type, capacity, pool, volume
+serial, base volume (for an alias), volume groups, and the size of its file.
+**Volumes by LSS** lists the LCUs and FB LSSs, with each one's SSID and
+device server, then the volumes by LSS. **Volumes by Host** lists the volumes
+each host connection may use.
+
+**Create Volumes** has two quick choices:
+
+* **IBM Z (CKD).** Choose the pool, the first volume ID, the quantity (the
+  volumes must fit in one LCU), the volume type (3390, 3390-A or 3380), the
+  capacity in cylinders or mod1 units, an optional name prefix and volume
+  serial prefix, and the number of aliases for each volume. The dialog says
+  whether the LCU exists; if not, it is created with SSID *LCU*00.
+* **Open Systems (FB).** Choose the pool, the first volume ID, the quantity,
+  the capacity in GiB, GB or blocks, an optional name prefix, and an
+  optional volume group to put the volumes in.
+
+The first volume ID suggested is the first free one in an LSS that suits the
+pool's node (even LSSs for node 0, odd for node 1).
+
+The volume **Actions** are **Create aliases**, **Rename**, **Expand** (the
+volume's device server detaches it while its file is copied to the new size,
+then attaches it again), **Map to volume group** (FB volumes), **Delete** (it
+deletes the volume files) and **Properties**. **Volumes by LSS** also has
+**Create LCUs**, **Modify SSID** and **Delete** for empty LCUs.
+
+### Hosts
+
+**Hosts** lists the host connections: the host type, WWPN, volume group, how
+many volumes the host may use, and whether a Support Element is attached
+(with how many device connections are open).
+
+**Add Host** has two choices:
+
+* **IBM Z (FICON):** a CPC. It may use every CKD volume, through volume group
+  V10.
+* **Open Systems / FCP:** choose a host type (the port profile), the host
+  port's WWPN and its volume group.
+
+When the host is added, its **attachment key** is shown. Give it, with the
+storage console's address, to the CPC's Support Element. **Show attachment
+key** shows it again. **New attachment key** replaces it, and Support
+Elements using the old key lose the volumes until they are given the new one.
+
+The other actions are **Assign volume group**, **Rename**, **Remove** and
+**Properties**. **Volume Groups** lists the volume groups, and creates and
+deletes them.
+
+### Access
+
+* **Users** lists the user IDs with their role, state and last logon. It
+  can **Create user** (the user chooses a new password at the first logon),
+  **Modify role**, **Reset password**, **Lock**, **Unlock** and **Delete**.
+* **Roles** lists the roles, with what each may do and how many users have
+  it.
+
+### Settings
+
+* **Network** lists the 16 Fibre Channel ports with their protocol and WWPN.
+  **Modify Fibre Channel Port Protocols** sets FICON, SCSI FCP or FC-AL
+  (`setioport`).
+* **System** shows the system's properties (name, serial number, WWNN, code
+  levels) with **Rename**, and the licensed functions.
+* **Device Servers** lists the Hercules process of each LCU and LSS: its
+  state, port and volumes. **Show log** shows its recent messages.
+* **GUI Preferences** sets the login message on the logon page, and the
+  number of minutes without activity after which a GUI session ends.
+
+### The embedded DSCLI
+
+The terminal icon at the bottom right opens a DSCLI window with a `dscli>`
+prompt. It runs DSCLI commands as the logged-on user, with command history
+on the arrow keys. A removal asks `[y/n]` there, as in the dscli program.
+The window can be moved by its title and resized from its corner.
 
 ## The DSCLI
 

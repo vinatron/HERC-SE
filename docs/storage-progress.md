@@ -5,14 +5,18 @@ from here. Branch: `dev`. Design and user decisions are at the end.
 
 ## Where to pick up
 
-**Current step: 4, Storage Management GUI (`web/ds/`).**
-Written: `ds.css`, `index.html`, `drawings.js`, `ds.js` (all pages, task
-dialogs, setup wizard, embedded DSCLI). **Next: validate `ds.js` in a
-browser** with Playwright (log on, password change with setup key, setup
-wizard, Create Pool Pair, Create Volumes CKD and FB, LCUs, hosts and
-attachment key, users, settings, DSCLI pane, no console errors), fix what
-is wrong, take screenshots, write the GUI sections of `docs/guide/storage.md`,
-commit, then step 5.
+**Current step: 5, SE attachment.** Step 4 (GUI) is done and validated
+with Playwright (`val_gui.js`-style run: logon, password change, wizard,
+pool pairs, CKD/FB volumes with LCU and aliases, volume groups, FICON and
+FCP hosts with attachment key, users, roles, settings, DSCLI pane, logical
+operator restrictions; no console errors). Its screenshots for the guide
+are taken in step 10.
+
+Next for step 5: an SE module (`hmcse/storage/attach.py`, used by
+`se_server.py`) and a Storage Systems task in `web/app.js`. Read
+`hmcse/hmc_shared.py` (SEEndpoint) for the pattern of loopback listeners
+and client statements, and `se_server.py` `device_lines()` /
+`iocp.partition_devices()` for where the device statements are made.
 
 To validate what is done before going on:
 
@@ -34,8 +38,8 @@ or FB volumes cannot be reached from a client.
 | 2 | Storage console server (`hmcse/storage/server.py`), LCU device servers (`devices.py`), attachment tunnel | done, validated end to end with Hercules clients (8020686) |
 | 3 | `dscli` program (`hmcse/storage/dscli_client.py`, `./dscli`), `storage.sh` | done, validated (c0b7385) |
 | - | Volumes attached with `sf=` shadow names (for copy services) | done, sf+/sf- tested (e52595c) |
-| 4 | Storage Management GUI (`web/ds/`) | **in progress** |
-| 5 | SE attachment: Storage Systems task (URL, attachment key, FICON CHPIDs); IOCP `CNTLUNIT UNIT=2107,CUADD=LL` + `IODEVICE UNITADD=VV` -> volume LLVV; profile lines `devnum 3390 ds8k:NAME/LLVV`; FB as 9336; activation warnings; SE side keeps `/api/attach/events` open and opens `/api/attach/tunnel` per Hercules connection (see `val_server.py`-style proxy) | to do |
+| 4 | Storage Management GUI (`web/ds/`) | done, validated in Chromium |
+| 5 | **in progress:** SE attachment: Storage Systems task (URL, attachment key, FICON CHPIDs); IOCP `CNTLUNIT UNIT=2107,CUADD=LL` + `IODEVICE UNITADD=VV` -> volume LLVV; profile lines `devnum 3390 ds8k:NAME/LLVV`; FB as 9336; activation warnings; SE side keeps `/api/attach/events` open and opens `/api/attach/tunnel` per Hercules connection (see `val_server.py`-style proxy) | to do |
 | 6 | Dynamic I/O: activate an IOCDS on a running CPC (attach/detach the difference, like HCD ACTIVATE); storage volume create/delete attaches/detaches live in partitions whose IOCDS defines them. z/VM DEFINE via CHSC cannot be emulated | to do |
 | 7 | HMC: list storage systems and status (optional) | to do |
 | 8 | Container (`docker` branch): storage role, compose service, GNS3 template and symbol; **add the shared FBA sscanf patch to `container/Dockerfile`** | to do |
