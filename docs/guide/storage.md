@@ -117,6 +117,12 @@ python3 -m hmcse.storage.server --port 9970 \
 | `--config` | `~/.hmcse/storage_config.json` | The storage system's configuration: users, pools, volumes, host connections. |
 | `--data` | `~/.hmcse/storage_data` | The default extent pool directories (`pools/`) and the device servers' working directories (`servers/`). |
 
+In the containers of the `docker-dev` branch (and of `docker` once this code
+is in `main`), the image's `storage` role runs it: `docker compose -f
+container/compose.yaml up` starts one at port 9970, already set up with a few
+volumes and attached to both CPCs (see `container/README.md`), and
+`container/GNS3.md` describes a **HERC-SE Storage** node for GNS3.
+
 The first time it starts, the storage system is as delivered: array sites
 S1-S8, sixteen host ports (I0000-I0033 FICON, I0100-I0133 SCSI-FCP), no arrays,
 pools or volumes, and the user ID `admin`. It is given a serial number of its

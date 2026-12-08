@@ -5,22 +5,15 @@ from here. Branch: `dev`. Design and user decisions are at the end.
 
 ## Where to pick up
 
-**Current step: 8, container.** Done on a local branch `docker-st`
-(worktree `/tmp/claude-0/dockerwt-st`, based on origin/docker; commit
-"Container: DS8884 storage console role (to be tested)", not pushed yet):
-Dockerfile (FBA sscanf patch, `storage.s[h] dscl[i]` copied when present,
-EXPOSE 9970), entrypoint `storage` role (says so and sleeps when the image
-has no storage code, as on `docker` until dev is merged), compose `storage`
-service + volume, autosetup (admin password STORAGE_PASSWORD, CKD pools,
-LCUs 80/81, volumes 8000-8003, 8100-8101, FICON host per CPC, DS01 on each
-SE, LINUX01 devices 0B80-0B81), container README and GNS3.md (Storage
-template, node 10.0.0.20, setup and attach steps). The test image is built
-from a `docker-dev` worktree (`/tmp/claude-0/dockerdev-st`) with these
-container files copied in. **Next:** finish the build, `docker compose up`,
-check the setup log, the attachments and a LINUX01 activation, then push
-`docker-st` to `origin/docker` (the Action copies container/ to docker-dev).
-If the worktrees are gone: recreate them and redo the container edits from
-this description.
+**Current step: 9, end-to-end test** (two CPCs sharing volumes of one
+storage system with a real guest: for example the Ubuntu s390x installer
+writing to a storage volume on one CPC and the other CPC reading it).
+Step 8 is done: pushed to `docker` (e96b9bf), copied by the Action to
+`docker-dev`. Validated with `docker compose` from a docker-dev tree
+(setup log, DS01 on both SEs, LINUX01 on both CPCs with 0B80-0B81 =
+volumes 8000-8001 at 10017 cylinders, dscli in the container) and with a
+main-based image (builds; storage service and autosetup say there is no
+storage console).
 
 To validate what is done before going on:
 
@@ -46,7 +39,7 @@ or FB volumes cannot be reached from a client.
 | 5 | done, validated: SE attachment: Storage Systems task (URL, attachment key, FICON CHPIDs); IOCP `CNTLUNIT UNIT=2107,CUADD=LL` + `IODEVICE UNITADD=VV` -> volume LLVV; profile lines `devnum 3390 ds8k:NAME/LLVV`; FB as 9336; activation warnings; SE side keeps `/api/attach/events` open and opens `/api/attach/tunnel` per Hercules connection (see `val_server.py`-style proxy) | to do |
 | 6 | done, validated: Dynamic I/O: activate an IOCDS on a running CPC (attach/detach the difference, like HCD ACTIVATE); storage volume create/delete attaches/detaches live in partitions whose IOCDS defines them. z/VM DEFINE via CHSC cannot be emulated | to do |
 | 7 | HMC: Storage Systems through the HMC (Configuration list), Activate Dynamically through the HMC | done, validated |
-| 8 | **in progress:** Container (`docker` branch): storage role, compose service, GNS3 template and symbol; **add the shared FBA sscanf patch to `container/Dockerfile`** | to do |
+| 8 | done, validated: Container (`docker` branch): storage role, compose service, GNS3 template and symbol; **add the shared FBA sscanf patch to `container/Dockerfile`** | to do |
 | 9 | End-to-end test: two CPCs sharing volumes of one storage system | to do |
 | 10 | Docs: finish `docs/guide/storage.md` (GUI, attaching, dynamic I/O, messages), README, CHANGES, screenshots; PR dev -> main | to do |
 | 11 | Copy services: FlashCopy (freeze via tunnel + `sf+`, copy frozen base, `sf- vol merge`), Metro Mirror / Global Copy to a second storage console (forward SHRD_WRITE frames); `mkflash`/`mkpprc`...; never rsync a file Hercules has open | to do |
