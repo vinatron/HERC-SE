@@ -29,6 +29,15 @@ their own version under Console Actions → What's New.
 - Change Object Definition (HMC): a defined CPC's SE address, API token or name.
 - Storage Information and Global OSA Status on the SE.
 
+### DS8884 storage system (Hercules extension)
+- A storage console (`storage.sh`, port 9970) modelled on an IBM DS8884: DASD for any number of CPCs. Array sites, RAID arrays and ranks give the extent pools their capacity; each extent pool is a directory on the storage server (or one you name), and each LCU (and FB LSS) has its own Hercules device server. CKD volumes (3390, 3390-A, 3380), PAV aliases and FB volumes; volume groups, host connections, I/O port protocols, users with the DS8000's roles.
+- Storage Management GUI in the style of the DS8880's: System page with performance, health and a frame drawing; Pools, Volumes, Hosts, Access and Settings; Create Pool Pair and Create Volumes; every change runs DSCLI commands, shown under View more details.
+- DSCLI: the ls/show/mk/ch/rm commands with DSCLI's report formats (default, delim, stanza, xml), banner, messages and return codes; embedded in the GUI, and the `dscli` program (interactive, single command, -script, profile).
+- Storage Systems (SE and HMC): attach a CPC with a host connection's attachment key. IOCP Mode maps a 2107 control unit's CUADD and UNITADD to a volume; profiles name volumes as `ds8k:NAME/LLVV`.
+- Dynamic I/O: running partitions get volumes attached and detached as they are created, deleted or expanded; Activate Dynamically makes an IOCDS active while the CPC runs (SE0085I, SE0086W).
+- `examples/shared-volume-test`: a standalone guest program that checks that two CPCs share a volume.
+- A sixth Hercules patch: a shared FBA device given as host:port:devnum works.
+
 ### Channels, I/O and media
 - Channel paths (CHPIDs), Configure Channel Path On/Off and Channel Problem Determination.
 - OSA Advanced Facilities, OSA/SF and OSC (OSA-ICC) channels, with 3215 mode.

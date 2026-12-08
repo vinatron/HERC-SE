@@ -10,6 +10,7 @@ const { chromium } = require("playwright");
 const path = require("path");
 
 const SE = "http://127.0.0.1:9950/", SE2 = "http://127.0.0.1:9951/", HMC = "http://127.0.0.1:9960/";
+const DS = "http://127.0.0.1:9970/";      // the DS8884 storage console (its own logon: admin / passw0rd)
 const net = require("net");
 const last = ".window:last-of-type";
 const cpc = (name) => `S.cpcs.find((c) => c.name === "${name}")`;
@@ -437,6 +438,75 @@ const SHOTS = {
     await p.evaluate(() => { consoleDefaultSettings(); });
     await p.waitForTimeout(800);
   }, { user: "ACSADMIN" }],
+  // The DS8884 storage console (Hercules extension) and its attachment to the SEs.
+  "95-ds-logon": [DS, async (p) => { await p.waitForTimeout(500); }, { noLogon: true }],
+  "96-ds-system": [DS, async (p) => {
+    await p.hover(".framebox [data-part=io1]");
+    await p.waitForTimeout(800);
+  }],
+  "97-ds-setup-wizard": [DS, async (p) => {
+    await p.evaluate(() => setupWizard());
+    await p.click(".dlg .ft .btn:nth-child(2)");
+    await p.waitForTimeout(600);
+  }],
+  "98-ds-arrays-by-pool": [DS, async (p) => { await p.evaluate(() => show("arrays")); await p.waitForTimeout(600); }],
+  "99-ds-create-pool-pair": [DS, async (p) => {
+    await p.evaluate(() => show("arrays"));
+    await p.click("text=Create Pool Pair");
+    await p.click('.tile[data-k="custom"]');
+    await p.fill("[name=prefix]", "zpool");
+    await p.fill("[name=dir0]", "/mnt/fastdisk/pool");
+    await p.waitForTimeout(600);
+  }],
+  "100-ds-volumes": [DS, async (p) => { await p.evaluate(() => show("volumes")); await p.waitForTimeout(600); }],
+  "101-ds-create-volumes": [DS, async (p) => {
+    await p.evaluate(() => show("volumes"));
+    await p.click("text=Create Volumes");
+    await p.click('.tile[data-k="ckd"]');
+    await p.fill("[name=qty]", "4");
+    await p.fill("[name=name]", "test");
+    await p.fill("[name=volser]", "TS");
+    await p.dispatchEvent("[name=first]", "input");
+    await p.waitForTimeout(600);
+  }],
+  "102-ds-task-details": [DS, async (p) => {
+    await p.evaluate(() => show("vollss"));
+    await p.evaluate(() => runTask("Create Volumes", ["mkckdvol -extpool P1 -cap 3339 -name work_#h -volser WK 8104-8105"]));
+    await p.waitForSelector(".task .status .ok");
+    await p.click(".task .more");
+    await p.waitForTimeout(500);
+  }],
+  "103-ds-hosts-key": [DS, async (p) => {
+    await p.evaluate(() => show("hosts"));
+    await p.evaluate(() => showKey(S.hosts[0]));
+    await p.waitForTimeout(800);
+  }],
+  "104-ds-users": [DS, async (p) => { await p.evaluate(() => show("users")); await p.waitForTimeout(600); }],
+  "105-ds-fc-ports": [DS, async (p) => { await p.evaluate(() => show("fcports")); await p.waitForTimeout(600); }],
+  "106-ds-device-servers": [DS, async (p) => { await p.evaluate(() => show("devservers")); await p.waitForTimeout(600); }],
+  "107-ds-dscli": [DS, async (p) => {
+    await p.evaluate(() => show("volumes"));
+    await p.click("#dsclibtn");
+    for (const c of ["lsextpool", "lsckdvol -lcu 80", "showlcu 80"]) {
+      await p.fill("#dsclipane input", c);
+      await p.press("#dsclipane input", "Enter");
+      await p.waitForTimeout(700);
+    }
+  }],
+  "108-se-storage-systems": [SE, async (p) => {
+    await p.evaluate(`(() => { storageSystemsWindow([{ kind: "cpc", cpc: ${cpc("03E5DE")} }]); })()`);
+    await p.waitForTimeout(1500);
+    await p.click("td:text-is('DS01')");
+    await p.waitForTimeout(600);
+  }],
+  "109-se-activate-dynamically": [SE2, async (p) => {
+    await p.evaluate(`(() => { ioConfigWindow([{ kind: "cpc", cpc: ${cpc("0714C7")} }]); })()`);
+    await p.waitForTimeout(1500);
+    await p.click("td:text-is('A1')");
+    await p.click("text=Options");
+    await p.click("text=Activate Dynamically...");
+    await p.waitForTimeout(1500);
+  }],
   "94-customize-api-settings": [HMC, async (p) => {
     await p.evaluate(() => { customizeApiSettings(); });
     await p.waitForTimeout(1200);
@@ -446,6 +516,22 @@ const SHOTS = {
     await p.waitForTimeout(3000);
   }],
 };
+
+// The storage console's own logon page (admin / passw0rd in the lab).
+async function dsLogon(browser, noLogon) {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 });
+  page.errors = [];
+  page.on("pageerror", (e) => page.errors.push(e.message));
+  await page.goto(DS);
+  await page.waitForSelector(".logon-card");
+  if (noLogon) return page;
+  await page.fill("[name=user]", "admin");
+  await page.fill("[name=password]", "passw0rd");
+  await page.click(".go");
+  await page.waitForSelector("#shell:not(.hidden) .page", { timeout: 15000 });
+  await page.waitForTimeout(1200);
+  return page;
+}
 
 async function logon(browser, url, user = "SYSPROG", password = "PASSWORD") {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 });
@@ -469,9 +555,13 @@ async function logon(browser, url, user = "SYSPROG", password = "PASSWORD") {
     if (names.length && !names.includes(name)) continue;
     let page;
     try {
-      page = await logon(browser, url, opts.user, opts.password);
-      // Close what opens at logon (Tip of the Day and the like).
-      await page.evaluate(() => { for (const w of [...WM.windows]) if (w !== S.workplace) w.close(); });
+      if (url === DS) {
+        page = await dsLogon(browser, opts.noLogon);
+      } else {
+        page = await logon(browser, url, opts.user, opts.password);
+        // Close what opens at logon (Tip of the Day and the like).
+        await page.evaluate(() => { for (const w of [...WM.windows]) if (w !== S.workplace) w.close(); });
+      }
       await Promise.race([steps(page), new Promise((_, no) => setTimeout(() => no(new Error("timed out")), 60000))]);
       await page.screenshot({ path: path.join(out, `${name}.png`) });
       if (page.done) page.done();
