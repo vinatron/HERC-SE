@@ -588,6 +588,93 @@ ONE"`, `write:two ... "TEXT TWO"`); write one to the source, FlashCopy it,
 write two to the source; the target then reads one (600D) and not two
 (0BA5).
 
+## Copy services: remote mirror and copy
+
+Metro Mirror and Global Copy keep volumes of this storage system (the
+primaries) copied to volumes of another storage console (the secondaries),
+for disaster recovery. Use them from the DSCLI or **Copy Services > Remote
+Mirror**.
+
+### Setting up
+
+1. **On the secondary storage console**, add a host connection for the
+   primary: **Hosts > Add Host > Remote mirror peer**, or `mkhostconnect
+   -profile "HERC-SE Remote Mirror" -host DS01 ds01_peer`. Its attachment
+   key lets the primary read and write the secondary's volumes, and nothing
+   else.
+2. **On the primary**, make a path from a source LSS to a target LSS of the
+   secondary. On a DS8000 a path names the remote storage image, its WWNN and
+   the FC ports. HERC-SE adds the secondary console's address and the
+   attachment key, which say how to reach it:
+
+   ```
+   dscli> mkpprcpath -remotedev IBM.2107-75DTH0Z -remotewwnn 5005076303FF1C2A -srclss 80 -tgtlss 80
+          -remoteurl http://storage2:9970 -remotekey <key> I0100:I0100
+   CMUC00149I mkpprcpath: Remote Mirror and Copy path 80:80 successfully established.
+   ```
+
+   The primary checks the address, the key, the storage image ID and the
+   WWNN (when given) before it saves the path. The key is kept in the
+   primary's configuration only: `lspprcpath` does not show it, and the
+   event log and the GUI's task details hide it, as they hide passwords.
+3. **Make the pairs** (the target volumes must exist on the secondary, be of
+   the same type and at least as large):
+
+   ```
+   dscli> mkpprc -remotedev IBM.2107-75DTH0Z -type mmir 8000:8000 8001:8001
+   ```
+
+### How the copy is made
+
+Establishing a pair (and resuming one) is like a FlashCopy whose target is
+on another storage console:
+
+1. The source is frozen for a moment, and its device server adds a shadow
+   file to it (`sf+`), which freezes its base file. From then on, every
+   write of a host to the source is queued for the secondary. The hosts go on.
+2. The frozen base file is sent to the secondary console, which puts it in
+   place of the target volume's file.
+3. The queued writes are replayed to the target, then each new write is
+   sent as it comes. The primary sends them through the secondary's
+   attachment tunnel to its LCU device server, as Hercules shared-device
+   write requests: the very requests the hosts send. Then the source's
+   shadow file is merged back (`sf- merge`).
+
+| Type | `-type` | Writes |
+|---|---|---|
+| Metro Mirror | `mmir` | Synchronous: a host's write reaches the primary only after the secondary has written it, so the secondary is always the same as the primary. |
+| Global Copy | `gcp` | Asynchronous: writes are sent in the background, so the hosts do not wait for the secondary. `lspprc -l` shows the writes not yet sent (OutOfSync). |
+
+While a volume is a target, the secondary's own hosts cannot use it.
+
+### States and commands
+
+| Command | Where | Effect |
+|---|---|---|
+| `lspprc` | either | The pairs: on the primary *Copy Pending*, *Full Duplex* or *Suspended* (with the reason), on the secondary *Target Full Duplex*. |
+| `pausepprc` | primary | Suspends pairs: writes are no longer sent. |
+| `resumepprc` | primary | Resumes suspended pairs. The volume is copied again (its writes while suspended are not tracked), then mirrored. |
+| `rmpprc` | primary | Ends pairs; both volumes keep their data, and the target becomes usable on the secondary again. |
+| `failoverpprc` | secondary | Makes targets usable by the secondary's hosts, when the primary is lost or to test the secondary: `failoverpprc -remotedev <primary> -type mmir 8000:8000` (pairs as target:source). |
+| `lspprcpath`, `rmpprcpath` | primary | The paths. |
+
+If the secondary cannot be reached or refuses a write, the pair is
+**suspended** (the event log says why) and the primary's hosts carry on
+undisturbed. Resume the pair once the secondary is back. When the primary
+storage console restarts, its pairs are suspended until they are resumed.
+
+The **Remote Mirror** page lists the paths and the pairs, including the
+volumes that are targets of another storage system. It can create paths and
+pairs (Metro Mirror or Global Copy, a range of sources onto targets in
+order), and suspend, resume and remove pairs. On a secondary it can
+**Failover** them.
+
+What is not emulated: failback (`failbackpprc`: after a failover, make new
+pairs in the other direction), Global Mirror sessions, consistency groups
+across pairs (`-consistgrp`), and copy services between LSSs of one storage
+system. Writes made while a pair is suspended are not tracked, so a resume
+copies the whole volume.
+
 ## The DSCLI
 
 The storage console has a DS command-line interface whose commands, parameters,
@@ -726,6 +813,7 @@ DS GUI calls them roles.
 | Volume groups | `mkvolgrp`, `chvolgrp`, `rmvolgrp`, `lsvolgrp`, `showvolgrp` |
 | Hosts and ports | `mkhostconnect`, `chhostconnect`, `rmhostconnect`, `lshostconnect`, `showhostconnect`, `lsportprof`, `lshosttype`, `lsioport`, `showioport`, `setioport` |
 | FlashCopy | `mkflash`, `lsflash`, `rmflash`, `resyncflash`, `reverseflash` |
+| Remote mirror and copy | `mkpprcpath`, `lspprcpath`, `rmpprcpath`, `mkpprc`, `lspprc`, `pausepprc`, `resumepprc`, `rmpprc`, `failoverpprc` |
 | Users | `mkuser`, `chuser`, `rmuser`, `lsuser`, `showuser`, `whoami`, `lsgroup` |
 | Session | `setoutput`, `setenv`, `echo`, `help` |
 
@@ -738,6 +826,10 @@ What HERC-SE adds to the IBM commands:
 * `mkhostconnect -profile "IBM System z - FICON"`: a CPC's FICON attachment.
   It needs no WWPN and always uses volume group V10.
 * `chhostconnect -newkey`: give a host connection a new attachment key.
+* `mkhostconnect -profile "HERC-SE Remote Mirror"`: a peer storage console
+  that mirrors volumes to this one.
+* `mkpprcpath -remoteurl -remotekey`: how to reach the secondary storage
+  console of a remote mirror and copy path.
 
 ### Example: a CKD configuration from scratch
 

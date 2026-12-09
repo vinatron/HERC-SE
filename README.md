@@ -1053,6 +1053,10 @@ Dynamically** in the IOCDS window). The guide's chapter *DS8884 storage
 system* describes all of it: pools, volumes, hosts, users, the DSCLI commands
 and formats, attaching CPCs, dynamic I/O, and
 `examples/shared-volume-test`, a check that two CPCs really share a volume.
+The storage console also has **copy services**: FlashCopy (point-in-time
+copies, while the hosts keep working) and Metro Mirror / Global Copy to
+another storage console, with failover; copies are made from a frozen file
+(a Hercules shadow file), never from a file Hercules is writing.
 
 ### IOCP Mode
 
