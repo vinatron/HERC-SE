@@ -50,6 +50,33 @@ DRIVE_RPM = 10000
 RAID_TYPES = {"5": ("5(6+P+S)", "5(7+P)", 6, 7), "6": ("6(5+P+Q+S)", "6(6+P+Q)", 5, 6),
               "10": ("10(3x2+2S)", "10(4x2)", 3, 4)}
 LCU_TYPES = ("3990-3", "3990-tpf", "3990-6", "bs2000")
+# The storage system models a console can be (storage.sh --model).  One back
+# end; each model has its own machine type, control unit type, rules and
+# console look (gui: the web/ directory of its interface).
+MODELS = {
+    "ds8884": {
+        "label": "DS8884", "product": "IBM DS8884", "mtm": "2834-984", "machine": "2107", "model": "984",
+        "cu": "2107", "iocp_cus": ("2107",), "fb_cus": (), "serial": "75", "wwnn": "5005076303FF",
+        "lcu_types": LCU_TYPES, "max_lcu": 0xFE, "ckd_types": ("3390", "3390-A", "3380"), "max_cyl": 65520, "cyl3380": (2226, 3339),
+        "fb": True, "fb_max_blocks": None, "copy": True, "raid": ("5", "6", "10"), "dkcap": 1200, "rpm": 10000,
+        "profiles": "ds", "gui": "ds", "era": "IBM Z (2016)", "nvs": "8.0 GB", "cache": "120.5 GB"},
+    "ess2105": {
+        "label": "ESS 2105-F20", "product": "IBM Enterprise Storage Server", "mtm": "2105-F20", "machine": "2105",
+        "model": "F20", "cu": "2105", "iocp_cus": ("2105",), "fb_cus": (), "serial": "FC", "wwnn": "5005076300C0",
+        "lcu_types": ("3990-3", "3990-tpf", "3990-6"), "max_lcu": 0x0F, "ckd_types": ("3390", "3380"),
+        "max_cyl": 10017, "cyl3380": (2226, 3339), "fb": True, "fb_max_blocks": None, "copy": True, "raid": ("5",), "dkcap": 36.4,
+        "rpm": 10000, "profiles": "ess", "gui": "ess", "era": "S/390 (2000)", "nvs": "384 MB", "cache": "16.0 GB"},
+    "ramac2": {
+        "label": "RAMAC 2 Array", "product": "IBM RAMAC 2 Array Subsystem", "mtm": "9394", "machine": "9394",
+        "model": "", "cu": None, "iocp_cus": ("3990",), "fb_cus": ("6310",), "serial": "02", "wwnn": "",
+        "lcu_types": ("3990-3", "3990-6"), "max_lcu": 0x0F, "ckd_types": ("3390", "3380"), "max_cyl": 3339,
+        "cyl3380": (885, 1770, 2655),           # 3380 models J, E and K
+        # 9336 model 20: 1,672,881 blocks of 512 bytes
+        "fb": True, "fb_max_blocks": 1672881, "copy": False, "raid": ("5",), "dkcap": 4.5, "rpm": 5400,
+        "profiles": "ramac", "gui": "ramac", "era": "S/370, S/390 (1995)", "nvs": "8 MB", "cache": "1.0 GB"},
+}
+# host profiles that are mainframe channels (all CKD volumes, no WWPN)
+MAINFRAME = ("FICON", "ESCON", "S370")
 VOLGRP_TYPES = {"scsimask": "SCSI Mask", "scsimap256": "SCSI Map 256", "os400mask": "OS400 Mask",
                 "os400map": "OS400 Map 256"}
 FICON_ALL = "V10"
@@ -64,6 +91,15 @@ PROFILES = {
     "VMWare - VMWare": "VMWare",
     "IBM System z - FICON": "FICON",
     "HERC-SE Remote Mirror": "PPRC",          # another storage console mirroring volumes to this one
+    "IBM S/390 - ESCON": "ESCON",             # ESS 2105
+    "IBM S/370 - Channel": "S370",            # RAMAC 2 (block multiplexer channels)
+}
+# the profiles each model offers
+MODEL_PROFILES = {
+    "ds": [p for p, t in PROFILES.items() if t not in ("ESCON", "S370")],
+    "ess": ["IBM S/390 - ESCON", "IBM System z - FICON", "IBM pSeries - AIX", "IBM zSeries - zLinux",
+            "Intel - Linux RHEL", "Intel - Windows 2012", "HERC-SE Remote Mirror"],
+    "ramac": ["IBM S/370 - Channel"],
 }
 HOSTTYPES = {v.lower(): k for k, v in PROFILES.items()}
 GROUPS = ("admin", "op_storage", "op_volume", "op_copy_services", "service", "monitor", "secadmin", "no_access")
@@ -130,24 +166,40 @@ def id_list(args, prefix: str = "", what: str = "ID", width: int = 4) -> list:
 class Storage:
     """The storage image, kept in the console's configuration ("ds")."""
 
-    def __init__(self, config, data_dir: str):
+    def __init__(self, config, data_dir: str, model: str | None = None):
         self.config = config
         self.data_dir = data_dir
         self.listeners = []         # fn(kind, ident) after volumes, LSSs and pools change
         self.copy = None            # the copy services (flash.FlashCopy), when the device servers run
         self.pprc = None            # remote mirror and copy (pprc.RemoteMirror)
         d = config.data.setdefault("ds", {})
+        model = (model or "").lower() or None
+        if model and model not in MODELS:
+            raise DSError("CMUN00013E", f"There is no storage system model {model}: {', '.join(MODELS)}.")
+        if d.get("serial") and model and d.get("product", "ds8884") != model:
+            if d["arrays"] or d["lcus"] or d["volumes"] or d["lss_fb"]:
+                raise DSError("CMUN00014E", f"This storage system ({MODELS[d.get('product', 'ds8884')]['label']}) "
+                                            "has a configuration; its model cannot be changed.")
+            users = d.get("users")
+            d.clear()
+            self._factory(d, model)
+            if users:
+                d["users"] = users
+                self.config.save()
         if not d.get("serial"):
-            self._factory(d)
+            self._factory(d, model or "ds8884")
 
     # ------------------------------------------------------------ factory
 
-    def _factory(self, d: dict):
-        serial = "75" + "".join(secrets.choice("0123456789ABCDEFGHJKLMNPRSTUVWXYZ") for _ in range(5))
+    def _factory(self, d: dict, model: str = "ds8884"):
+        m = MODELS[model]
+        serial = m["serial"] + "".join(secrets.choice("0123456789ABCDEFGHJKLMNPRSTUVWXYZ") for _ in range(5))
+        name = {"ds8884": f"DS8884-{serial[2:]}", "ess2105": f"ESS-{serial[2:]}", "ramac2": f"RAMAC-{serial[2:]}"}[model]
         d.update({
-            "serial": serial, "name": f"DS8884-{serial[2:]}", "desc": "", "signature": "-".join(
+            "product": model,
+            "serial": serial, "name": name, "desc": "", "signature": "-".join(
                 _h(serial + str(i), 4) for i in range(4)),
-            "wwnn": "5005076303FF" + _h(serial, 4), "installed": time.time(),
+            "wwnn": (m["wwnn"] + _h(serial, 4)) if m["wwnn"] else "", "installed": time.time(),
             "arraysites": {f"S{i}": {"da": "0" if i <= 4 else "2", "spare": i in (1, 2, 5, 6)} for i in range(1, 9)},
             "arrays": {}, "ranks": {}, "pools": {}, "lcus": {}, "lss_fb": {}, "volumes": {},
             "volgrps": {FICON_ALL: {"name": "FICON/ESCON All", "type": "ficonall", "vols": []}},
@@ -166,8 +218,30 @@ class Storage:
         return self.config.data["ds"]
 
     @property
+    def model(self) -> str:
+        return self.d.get("product", "ds8884")
+
+    @property
+    def m(self) -> dict:
+        return MODELS[self.model]
+
+    @property
     def image_id(self) -> str:
-        return f"IBM.2107-{self.d['serial']}"
+        return f"IBM.{self.m['machine']}-{self.d['serial']}"
+
+    def profiles(self) -> list:
+        return MODEL_PROFILES[self.m["profiles"]]
+
+    def cu_option(self, v: dict) -> str:
+        """The Hercules control unit (cu=) of a volume's device statement."""
+        if v["kind"] != "ckd":
+            return ""
+        cu = self.m["cu"] or self.d["lcus"].get(v["id"][:2], {}).get("type", "3990-6")
+        return cu if cu in ("2107", "2105", "3990-3", "3990-6") else "3990-6"
+
+    def need_copy(self, cmd: str):
+        if not self.m["copy"]:
+            raise DSError("CMUN00015E", f"{cmd}: the {self.m['label']} has no copy services.")
 
     def save(self):
         self.config.save()
@@ -192,7 +266,7 @@ class Storage:
 
     def arraysite_rows(self) -> list:
         arrays = {a["site"]: k for k, a in self.d["arrays"].items()}
-        return [{"id": s, "da": v["da"], "dkcap": DKCAP, "rpm": DRIVE_RPM, "array": arrays.get(s),
+        return [{"id": s, "da": v["da"], "dkcap": self.m["dkcap"], "rpm": self.m["rpm"], "array": arrays.get(s),
                  "state": "Assigned" if s in arrays else "Unassigned", "spare": v["spare"]}
                 for s, v in sorted(self.d["arraysites"].items(), key=lambda x: int(x[0][1:]))]
 
@@ -206,13 +280,14 @@ class Storage:
 
     def rank_extents(self, rank: dict) -> int:
         a = self.d["arrays"][rank["array"]]
-        usable = self.data_drives(a) * DKCAP * 10 ** 9 * 0.985
+        usable = self.data_drives(a) * self.m["dkcap"] * 10 ** 9 * 0.985
         return int(usable // (CKD_EXTENT_BYTES if rank["stgtype"] == "ckd" else FB_EXTENT_BYTES))
 
     def mkarray(self, raidtype: str, sites: list) -> list:
         raidtype = str(raidtype or "5").strip()
-        if raidtype not in RAID_TYPES:
-            raise DSError("CMUN00013E", f"mkarray: RAID type {raidtype} is not supported: give 5, 6 or 10.")
+        if raidtype not in RAID_TYPES or raidtype not in self.m["raid"]:
+            raise DSError("CMUN00013E", f"mkarray: RAID type {raidtype} is not supported: give "
+                                        f"{' or '.join(self.m['raid'])}.")
         msgs = []
         for s in sites:
             s = s.upper()
@@ -458,13 +533,13 @@ class Storage:
         if not re.match(r"^[0-9A-F]{1,4}$", ss):
             raise DSError("CMUN00012E", "mklcu: -ss is a subsystem identifier, 4 hexadecimal digits.")
         lcutype = (lcutype or "3990-6").lower()
-        if lcutype not in LCU_TYPES:
-            raise DSError("CMUN00013E", f"mklcu: -lcutype is {', '.join(LCU_TYPES)}.")
+        if lcutype not in self.m["lcu_types"]:
+            raise DSError("CMUN00013E", f"mklcu: -lcutype is {', '.join(self.m['lcu_types'])}.")
         msgs, ids = [], [f"{int(first, 16) + i:02X}" for i in range(qty)]
         used_ss = {l["ss"] for l in self.d["lcus"].values()}
         for i, lcu in enumerate(ids):
-            if int(lcu, 16) > 0xFE:
-                raise DSError("CMUN00012E", "mklcu: the LCUs go past FE.")
+            if int(lcu, 16) > self.m["max_lcu"]:
+                raise DSError("CMUN00012E", f"mklcu: the {self.m['label']} has LCUs 00-{self.m['max_lcu']:02X}.")
             if lcu in self.d["lcus"]:
                 raise DSError("CMUN02101E", f"mklcu: LCU {lcu} already exists.")
             if lcu in self.d["lss_fb"]:
@@ -499,8 +574,8 @@ class Storage:
                     raise DSError("CMUN02104E", f"chlcu: Subsystem identifier {ss} is already used.")
                 l["ss"] = ss.zfill(4)
             if lcutype:
-                if lcutype.lower() not in LCU_TYPES:
-                    raise DSError("CMUN00013E", f"chlcu: -lcutype is {', '.join(LCU_TYPES)}.")
+                if lcutype.lower() not in self.m["lcu_types"]:
+                    raise DSError("CMUN00013E", f"chlcu: -lcutype is {', '.join(self.m['lcu_types'])}.")
                 l["type"] = lcutype.lower()
             msgs.append(f"CMUC00018I chlcu: LCU {lcu} successfully modified.")
         self.save()
@@ -543,7 +618,8 @@ class Storage:
         elif v["kind"] == "fb":
             r["gib"] = v["blocks"] * 512 / GIB
             r["gb"] = v["blocks"] * 512 / 1e9
-            r["mtm"] = "2107-900"
+            r["mtm"] = {"ds8884": "2107-900", "ess2105": "2105-F20"}.get(
+                self.model, "9336-20" if v["blocks"] > 920115 else "9336-10")
         else:
             b = self.d["volumes"].get(v["base"], {})
             r["mtm"] = f"{b.get('datatype', '3390').split('-')[0]}-{self.ckd_model(b) if b else '3'}"
@@ -562,7 +638,7 @@ class Storage:
         if v.get("datatype") == "3390-A":
             return "A"
         if v.get("datatype") == "3380":
-            return {2226: "2", 3339: "3"}.get(v["cyl"], "3")
+            return {2226: "2", 3339: "3", 885: "J", 1770: "E", 2655: "K"}.get(v["cyl"], "3")
         return {1113: "1", 2226: "2", 3339: "3", 10017: "9", 30051: "27", 32760: "27", 60102: "54",
                 65520: "54"}.get(v["cyl"], "9" if v["cyl"] > 3339 else "3")
 
@@ -608,8 +684,8 @@ class Storage:
     def mkckdvol(self, ids: list, extpool: str, cap, datatype: str = "3390", name: str = "", volser: str = "",
                  sam: str = "standard") -> list:
         datatype = (datatype or "3390").upper()
-        if datatype not in ("3390", "3390-A", "3380"):
-            raise DSError("CMUN00013E", "mkckdvol: -datatype is 3390, 3390-A or 3380.")
+        if datatype not in self.m["ckd_types"]:
+            raise DSError("CMUN00013E", f"mkckdvol: -datatype is {', '.join(self.m['ckd_types'])}.")
         try:
             cyl = int(str(cap).strip())
         except (ValueError, TypeError):
@@ -617,11 +693,15 @@ class Storage:
                 cyl = int(str(cap)[3:] or 0) * 1113
             else:
                 raise DSError("CMUN00012E", "mkckdvol: -cap is a number of cylinders.")
-        if datatype == "3380" and cyl not in (2226, 3339):
-            raise DSError("CMUN02208E", "mkckdvol: a 3380 volume has 2226 or 3339 cylinders.")
-        if not 1 <= cyl <= MAX_CYL:
-            raise DSError("CMUN02209E", f"mkckdvol: -cap is 1-{MAX_CYL} cylinders (Hercules CKD images hold at most "
-                                        f"{MAX_CYL} cylinders, so 3390-A volumes are limited to that too).")
+        c3380 = self.m["cyl3380"]
+        if datatype == "3380" and cyl not in c3380:
+            raise DSError("CMUN02208E", f"mkckdvol: a 3380 volume has {', '.join(map(str, c3380[:-1]))} or "
+                                        f"{c3380[-1]} cylinders.")
+        max_cyl = self.m["max_cyl"]
+        if not 1 <= cyl <= max_cyl:
+            raise DSError("CMUN02209E", f"mkckdvol: -cap is 1-{max_cyl} cylinders" + (
+                f" (Hercules CKD images hold at most {MAX_CYL} cylinders, so 3390-A volumes are limited to that too)."
+                if max_cyl == MAX_CYL else f" on the {self.m['label']}."))
         if volser and not re.match(r"^[A-Z0-9#@$]{1,6}$", volser.upper()):
             raise DSError("CMUN00012E", "mkckdvol: -volser is 1-6 letters or digits.")
         pid = extpool.upper().split("/")[-1] if extpool else ""
@@ -707,8 +787,11 @@ class Storage:
                     raise DSError("CMUN00012E", "chckdvol: -cap is a number of cylinders.")
                 if cyl < v["cyl"]:
                     raise DSError("CMUN02216E", f"chckdvol: Volume {vid} cannot be made smaller ({v['cyl']} cylinders).")
-                if cyl > MAX_CYL:
-                    raise DSError("CMUN02209E", f"chckdvol: -cap is at most {MAX_CYL} cylinders.")
+                if cyl > self.m["max_cyl"]:
+                    raise DSError("CMUN02209E", f"chckdvol: -cap is at most {self.m['max_cyl']} cylinders.")
+                if v["datatype"] == "3380" and cyl not in self.m["cyl3380"]:
+                    raise DSError("CMUN02208E", f"chckdvol: a 3380 volume has "
+                                                f"{' or '.join(map(str, self.m['cyl3380']))} cylinders.")
                 more = math.ceil(cyl / CKD_EXTENT_CYL) - self.vol_extents(v)
                 if more > self.pool_extents(v["pool"]) - self.pool_used(v["pool"]):
                     raise DSError("CMUN02210E", f"chckdvol: Extent pool {v['pool']} does not have {more} more extents.")
@@ -823,8 +906,13 @@ class Storage:
             blocks = int(c)
         else:
             raise DSError("CMUN00013E", "mkfbvol: -type is ds, ess or blocks.")
+        if not self.m["fb"]:
+            raise DSError("CMUN00015E", f"mkfbvol: the {self.m['label']} has no FB volumes.")
         if blocks < 1 or blocks * 512 > 16 * (1 << 40):
             raise DSError("CMUN02219E", "mkfbvol: an FB volume is up to 16 TiB.")
+        if self.m["fb_max_blocks"] and blocks > self.m["fb_max_blocks"]:
+            raise DSError("CMUN02219E", f"mkfbvol: a 9336 volume of the {self.m['label']} is up to "
+                                        f"{self.m['fb_max_blocks']} blocks (9336 model 20).")
         pid = extpool.upper().split("/")[-1] if extpool else ""
         pool = self._pool(pid, "fb", "mkfbvol")
         ids = [volid(i) for i in id_list(ids)]
@@ -907,7 +995,8 @@ class Storage:
     def volgrp_vols(self, g: str) -> list:
         vg = self.d["volgrps"][g]
         if vg["type"] == "ficonall":
-            return sorted(k for k, v in self.d["volumes"].items() if v["kind"] in ("ckd", "alias"))
+            kinds = ("ckd", "alias", "fb") if self.model == "ramac2" else ("ckd", "alias")
+            return sorted(k for k, v in self.d["volumes"].items() if v["kind"] in kinds)
         return list(vg["vols"])
 
     def _volgrp(self, g: str, cmd: str) -> dict:
@@ -992,9 +1081,9 @@ class Storage:
             profile = HOSTTYPES.get(hosttype.lower(), "")
             if not profile:
                 raise DSError("CMUN00013E", f"mkhostconnect: unknown -hosttype {hosttype} (see lshosttype).")
-        if profile not in PROFILES:
+        if profile not in PROFILES or profile not in self.profiles():
             raise DSError("CMUN00013E", f"mkhostconnect: unknown -profile {profile or '(none)'} (see lsportprof).")
-        ficon = PROFILES[profile] in ("FICON", "PPRC")
+        ficon = PROFILES[profile] in MAINFRAME + ("PPRC",)
         if ficon:
             wwpn = wwpn or ("C05076" + _h(name + str(time.time()), 10))
             volgrp = FICON_ALL
@@ -1043,13 +1132,13 @@ class Storage:
                 h["volgrp"] = None
             else:
                 vg = self._volgrp(volgrp, "chhostconnect")
-                if (vg["type"] == "ficonall") != (PROFILES[h["profile"]] == "FICON"):
+                if (vg["type"] == "ficonall") != (PROFILES[h["profile"]] in MAINFRAME):
                     raise DSError("CMUN02402E", "chhostconnect: the volume group type does not suit the host.")
                 h["volgrp"] = volgrp.upper()
         if ioports is not None:
             h["ioports"] = self._ports(ioports, "chhostconnect")
         if profile:
-            if profile not in PROFILES or (PROFILES[profile] == "FICON") != (PROFILES[h["profile"]] == "FICON"):
+            if profile not in self.profiles() or (PROFILES[profile] in MAINFRAME) != (PROFILES[h["profile"]] in MAINFRAME):
                 raise DSError("CMUN00013E", f"chhostconnect: -profile {profile} does not suit the host.")
             h["profile"] = profile
         if newkey:
@@ -1226,7 +1315,7 @@ class Storage:
             r = self.pool_row(pid)
             tot += r["capgib"]
             used += r["capgib"] - r["availgib"]
-        raw = len(self.d["arraysites"]) * 8 * DKCAP * 1e9 / GIB
+        raw = len(self.d["arraysites"]) * 8 * self.m["dkcap"] * 1e9 / GIB
         return {"raw_gib": raw, "pool_gib": tot, "used_gib": used,
-                "unassigned_gib": sum(8 * DKCAP * 1e9 / GIB for s in self.arraysite_rows() if not s["array"]),
+                "unassigned_gib": sum(8 * self.m["dkcap"] * 1e9 / GIB for s in self.arraysite_rows() if not s["array"]),
                 "volumes": len(self.d["volumes"]), "hosts": len(self.d["hosts"]), "pools": len(self.d["pools"])}

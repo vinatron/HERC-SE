@@ -39,7 +39,7 @@ from . import dscli
 from .devices import SHRD_READ, SHRD_START, SHRD_WRITE, DeviceServers
 from .flash import FlashCopy
 from .pprc import RemoteMirror
-from .model import GROUP_NAMES, IOPORTS, PROFILES, VOLGRP_TYPES, DSError, Storage
+from .model import GROUP_NAMES, IOPORTS, MAINFRAME, MODELS, PROFILES, VOLGRP_TYPES, DSError, Storage
 
 WEB = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "web")
 SESSION_IDLE = 30 * 60
@@ -47,10 +47,10 @@ TUNNEL_HDR = struct.Struct(">BBHHH")
 
 
 class StorageConsole:
-    def __init__(self, config_path: str, data_dir: str):
+    def __init__(self, config_path: str, data_dir: str, model: str | None = None):
         self.config = ConfigFile(config_path, {})
         os.makedirs(data_dir, exist_ok=True)
-        self.storage = Storage(self.config, data_dir)
+        self.storage = Storage(self.config, data_dir, model)
         self.devices = DeviceServers(self.storage)
         FlashCopy(self.storage, self.devices)          # copy services (storage.copy)
         RemoteMirror(self.storage, self.devices)       # remote mirror and copy (storage.pprc)
@@ -153,7 +153,8 @@ class StorageConsole:
     async def info(self, request):
         """What the logon page shows, before logging on."""
         s = self._session(request)
-        return web.json_response({"name": self.d["name"], "image_id": self.storage.image_id, "mtm": "2834-984",
+        return web.json_response({"name": self.d["name"], "image_id": self.storage.image_id, "mtm": self.storage.m["mtm"],
+                                  "model": self.storage.model, "label": self.storage.m["label"],
                                   "login_message": self.d.get("login_message", ""),
                                   "setup_key_needed": not self.d.get("admin_changed"),
                                   "session": {"user": s["user"], "groups": s["groups"], "must_change": s["must_change"]}
@@ -187,7 +188,10 @@ class StorageConsole:
                           "tunnels": sum(1 for c in self.devices.connections.values() if c["host"] == hid)})
         return web.json_response({
             "system": {"name": d["name"], "desc": d["desc"], "image_id": st.image_id, "serial": d["serial"],
-                       "mtm": "2834-984", "wwnn": d["wwnn"], "signature": d["signature"], "lmc": dscli.LMC,
+                       "mtm": st.m["mtm"], "model": st.model, "label": st.m["label"], "product": st.m["product"],
+                       "rules": {k: st.m[k] for k in ("lcu_types", "max_lcu", "ckd_types", "max_cyl", "fb",
+                                                      "fb_max_blocks", "copy", "raid", "era")},
+                       "wwnn": d["wwnn"], "signature": d["signature"], "lmc": dscli.LMC,
                        "bundle": dscli.BUNDLE, "dscli": dscli.VERSION, "licensed": d["licensed"],
                        "installed": d.get("installed"), "login_message": d.get("login_message", ""),
                        "logout_minutes": d.get("logout_minutes", 30), "setup_done": d.get("setup_done", False)},
@@ -204,7 +208,7 @@ class StorageConsole:
             "volgrps": [{"id": g, "name": v["name"], "type": v["type"],
                          "type_name": VOLGRP_TYPES.get(v["type"], "FICON/ESCON All"), "vols": st.volgrp_vols(g)}
                         for g, v in sorted(d["volgrps"].items(), key=lambda x: int(x[0][1:]))],
-            "hosts": hosts, "profiles": list(PROFILES),
+            "hosts": hosts, "profiles": st.profiles(),
             "ioports": [{"id": p, "wwpn": st.wwpn(p), **d["ioports"][p]} for p in IOPORTS],
             "users": [{"name": n, "groups": u["groups"], "state": u["state"], "last_login": u.get("last_login")}
                       for n, u in sorted(d["users"].items())] if admin else [],
@@ -288,8 +292,9 @@ class StorageConsole:
             out.append(rec)
         aliases = sorted(k for k, v in self.d["volumes"].items() if v["kind"] == "alias"
                          and v["base"] in {r["id"] for r in out})
-        return {"image_id": st.image_id, "name": self.d["name"], "mtm": "2834-984", "wwnn": self.d["wwnn"],
-                "host": {"id": hid, "name": h["name"], "profile": h["profile"], "ficon": PROFILES[h["profile"]] == "FICON"},
+        return {"image_id": st.image_id, "name": self.d["name"], "mtm": st.m["mtm"], "wwnn": self.d["wwnn"],
+                "model": st.model, "cu_types": list(st.m["iocp_cus"]), "fb_cu_types": list(st.m["fb_cus"]),
+                "host": {"id": hid, "name": h["name"], "profile": h["profile"], "ficon": PROFILES[h["profile"]] in MAINFRAME},
                 "lcus": [{"id": l, "ss": x["ss"], "type": x["type"]} for l, x in sorted(self.d["lcus"].items())],
                 "volumes": out, "aliases": aliases}
 
@@ -462,13 +467,18 @@ class StorageConsole:
     # ---------------------------------------------------------------- app
 
     async def index(self, request):
-        return web.FileResponse(os.path.join(WEB, "ds", "index.html"))
+        # each model has its own console (web/ds, web/ess, web/ramac); the
+        # DS8000 Storage Management GUI stays at /ds/ for every model
+        gui = self.storage.m["gui"]
+        if request.query.get("gui") == "ds":
+            gui = "ds"
+        return web.FileResponse(os.path.join(WEB, gui, "index.html"))
 
     async def startup(self, app):
         await self.devices.start()
         await self.storage.pprc.start()
         if not self.d.get("admin_changed"):
-            print(f"\n  DS8884 storage console: log on as admin (password admin) and enter setup key "
+            print(f"\n  {self.storage.m['label']} storage console: log on as admin (password admin) and enter setup key "
                   f"{common.SETUP_KEY}\n", flush=True)
 
     async def cleanup(self, app):
@@ -479,7 +489,9 @@ class StorageConsole:
         app = web.Application(middlewares=[common.error_middleware], client_max_size=1 << 20)
         r = app.router
         r.add_get("/", self.index)
-        r.add_static("/ds/", os.path.join(WEB, "ds"))
+        for gui in sorted({m["gui"] for m in MODELS.values()}):
+            if os.path.isdir(os.path.join(WEB, gui)):
+                r.add_static(f"/{gui}/", os.path.join(WEB, gui))
         r.add_get("/api/info", self.info)
         r.add_post("/api/login", self.login)
         r.add_post("/api/logout", self.logout)
@@ -500,14 +512,20 @@ class StorageConsole:
 
 
 def main():
-    ap = argparse.ArgumentParser(description="DS8884 storage console for HERC-SE")
+    ap = argparse.ArgumentParser(description="Storage console for HERC-SE (DS8884, ESS 2105, RAMAC 2)")
     ap.add_argument("--config", default=os.path.expanduser("~/.hmcse/storage_config.json"))
     ap.add_argument("--data", default=os.path.expanduser("~/.hmcse/storage_data"),
                     help="the storage system's data directory (default extent pool directories, device servers)")
     ap.add_argument("--host", default="0.0.0.0")
     ap.add_argument("--port", type=int, default=9970)
+    ap.add_argument("--model", choices=sorted(MODELS), default=None,
+                    help="the storage system model, chosen when it is set up (default ds8884); a configured "
+                         "storage system keeps its model")
     args = ap.parse_args()
-    sc = StorageConsole(args.config, args.data)
+    try:
+        sc = StorageConsole(args.config, args.data, args.model)
+    except DSError as e:
+        raise SystemExit(f"{e.code} {e.text}")
     common.run(sc.build_app(), args.host, args.port)
 
 

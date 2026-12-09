@@ -72,7 +72,8 @@ class LssServer:
         shadow = os.path.join(os.path.dirname(path), ".shadow")
         os.makedirs(shadow, exist_ok=True)
         sf = os.path.join(shadow, f"{vid}_*{os.path.splitext(path)[1]}")
-        return f"{vid} {devtype} {path} sf={sf}" + (" cu=2107" if v["kind"] == "ckd" else "")
+        cu = self.owner.storage.cu_option(v)
+        return f"{vid} {devtype} {path} sf={sf}" + (f" cu={cu}" if cu else "")
 
     async def start(self):
         async with self.lock:

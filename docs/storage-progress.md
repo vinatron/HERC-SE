@@ -12,8 +12,34 @@ live writes and Global Copy reach the secondary; the secondary's hosts
 cannot use targets until failoverpprc; pause/resume; a failed secondary
 suspends the pair and the primary's hosts carry on; `val_gui_pprc.py`:
 the Remote Mirror page on both consoles; keys hidden in the event log).
-**Next:** step 12, the ESS 2105 (S/390 mode) and RAMAC 2 (S/370 era, with
-9336) storage console modes: research the period manuals first.
+**Step 12 in progress** (storage console models), split into:
+
+* 12a done, validated (`val_models.py ess2105|ramac2`, DS8884 regressions
+  `val_server.py`, `val_flash.py`): one back end, `storage.sh --model
+  ds8884|ess2105|ramac2` (chosen at setup; refused once configured).
+  `MODELS` in `model.py`: machine type (2107/2105/9394), CU type (cu=2107,
+  cu=2105, RAMAC LCU type 3990-3/3990-6), LCU types and range (ESS and RAMAC
+  00-0F), CKD types and sizes (ESS 3390/3380 up to 10017 cyl; RAMAC 3390-1/2/3
+  and 3380 J/E/K), RAID 5 only, 9336 FB on RAMAC up to 1,672,881 blocks
+  (9336-20), host profiles (ESS: S/390 ESCON + FICON + open; RAMAC: S/370
+  channel, which sees CKD and 9336 volumes), no copy services on RAMAC.
+  SE side: a RAMAC's 3990 / 6310 control units are its volumes (CUADD +
+  UNITADD) when the console says so (`cu_types` in attach info, kept in the
+  SE config); other 3990/6310 devices stay ordinary DASD.
+* 12b next: ESS Specialist-style console (`web/ess/`: Welcome, Status,
+  Storage Allocation, S/390 Storage with Configure LCU / Configure CKD Disk
+  Group / Add CKD Volumes, Open Systems Storage, Users, Copy Services with
+  Volumes, Paths, Tasks) and the ESS Copy Services CLI (`rsExecuteTask.sh`,
+  `rsQuery.sh`, `rsQueryComplete.sh`, `rsList2105s.sh`, `rsTestConnection.sh`,
+  `rsPrimeServer.sh`) running saved tasks (stored DSCLI lines).
+* 12c: RAMAC 2 console (`web/ramac/`, 3270-style operator panels).
+* 12d: SE end-to-end test (IOCP 2105 and 3990/6310), docs, screenshots.
+
+Research: ESS manuals from ps-2.kev009.com (SC26-7346 Web Interface, SC26-7295,
+GC26-7294, Copy Services CLI SC26-7449 era, SG24-6424, SG24-5465); RAMAC only
+from ICKDSF GC35-0033 (9394 = RAMAC Array Subsystem); "Using the IBM RAMAC
+Array Subsystem" GC26-7005 could not be found, so the RAMAC console is in the
+style of the period, not a copy of it.
 
 To validate what is done before going on:
 

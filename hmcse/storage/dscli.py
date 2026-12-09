@@ -24,7 +24,7 @@ import shlex
 import time
 from xml.sax.saxutils import escape
 
-from .model import (DS_MODEL, FICON_ALL, GROUP_NAMES, GROUPS, IOPORTS, PROFILES, RAID_TYPES, VOLGRP_TYPES,
+from .model import (MAINFRAME, FICON_ALL, GROUP_NAMES, GROUPS, IOPORTS, PROFILES, RAID_TYPES, VOLGRP_TYPES,
                     DSError, id_list, volid)
 
 VERSION = "7.8.50.0"
@@ -222,7 +222,7 @@ def c_lssi(st, s, a):
     if a.has("s"):
         return st.image_id
     cols = ["Name", "ID", "Storage Unit", "Model", "WWNN", "State", "ESSNet"]
-    row = [d["name"], st.image_id, st.image_id[:-1] + "0", DS_MODEL, d["wwnn"], "Online", "Enabled"]
+    row = [d["name"], st.image_id, st.image_id[:-1] + "0", st.m["model"] or "-", d["wwnn"] or "-", "Online", "Enabled"]
     if a.has("l"):
         cols += ["Volume Group", "desc"]
         row += ["-", d["desc"]]
@@ -234,9 +234,9 @@ def c_showsi(st, s, a):
     d = st.d
     return props(s, "StorageImage", [
         ("Name", d["name"]), ("desc", d["desc"]), ("ID", st.image_id), ("Storage Unit", st.image_id[:-1] + "0"),
-        ("Model", DS_MODEL), ("WWNN", d["wwnn"]), ("Signature", d["signature"]), ("State", "Online"),
-        ("ESSNet", "Enabled"), ("Volume Group", "-"), ("os400Serial", d["serial"][-3:]), ("NVS Memory", "8.0 GB"),
-        ("Cache Memory", "120.5 GB"), ("Processor Memory", "126.2 GB"), ("MTS", f"IBM.{d.get('mtm', '2834')[:4]}-{d['serial']}"),
+        ("Model", st.m["model"] or "-"), ("WWNN", d["wwnn"] or "-"), ("Signature", d["signature"]), ("State", "Online"),
+        ("ESSNet", "Enabled"), ("Volume Group", "-"), ("os400Serial", d["serial"][-3:]), ("NVS Memory", st.m["nvs"]),
+        ("Cache Memory", st.m["cache"]), ("Processor Memory", "126.2 GB"), ("MTS", f"IBM.{st.m['mtm'][:4]}-{d['serial']}"),
         ("numegsupported", "1"), ("ETAutoMode", "tiered"), ("ETMonitor", "all"), ("IOPMmode", "Disabled"),
         ("ETCCMode", "-"), ("ETHMTMode", "Enabled"), ("ETSRMMode", "Disabled"), ("ETTierOrder", "High performance"),
         ("ETAutoModeAccel", "Disabled")])
@@ -264,7 +264,7 @@ def c_lsserver(st, s, a):
 
 @command("lsframe", VIEW, "lsframe [-s | -l]", "Lists the frames.")
 def c_lsframe(st, s, a):
-    return table(s, "Frame", ["ID", "frm#", "Frame", "loc"], [[f"{st.image_id}/R1", "R1", "1", f"U2834.984.{st.d['serial']}"]])
+    return table(s, "Frame", ["ID", "frm#", "Frame", "loc"], [[f"{st.image_id}/R1", "R1", "1", f"U{st.m['mtm'].replace('-', '.')}.{st.d['serial']}"]])
 
 
 @command("lskey", VIEW, "lskey [storage_image_ID]", "Lists the licensed functions activated.")
@@ -788,7 +788,7 @@ def _host_rows(st, hids):
     for h in hids:
         x = st.d["hosts"][h]
         ports = "all" if x["ioports"] == "all" else ",".join(x["ioports"])
-        ficon = PROFILES[x["profile"]] == "FICON"
+        ficon = PROFILES[x["profile"]] in MAINFRAME
         out.append([x["name"], h, x["wwpn"], PROFILES[x["profile"]], "-" if ficon else "512",
                     "-" if ficon else "reportLUN", x["profile"], "0",
                     x.get("volgrp"), "-", ports, "Unknown", "-", x.get("host")])
@@ -856,15 +856,16 @@ def c_showhostconnect(st, s, a):
 
 @command("lsportprof", VIEW, "lsportprof storage_image_ID", "Lists the host port profiles.")
 def c_lsportprof(st, s, a):
-    return table(s, "PortProfile", ["Name", "AddrDiscovery", "LBS"], [[p, "reportLUN" if v != "FICON" else "-",
-                                                                     "512" if v != "FICON" else "-"]
-                                                                    for p, v in PROFILES.items()])
+    return table(s, "PortProfile", ["Name", "AddrDiscovery", "LBS"], [[p, "reportLUN" if v not in MAINFRAME else "-",
+                                                                     "512" if v not in MAINFRAME else "-"]
+                                                                    for p, v in PROFILES.items() if p in st.profiles()])
 
 
 @command("lshosttype", VIEW, "lshosttype [-type volume_group_type]", "Lists the host types.")
 def c_lshosttype(st, s, a):
     return table(s, "HostType", ["HostType", "Profile", "AddrDiscovery", "LBS"],
-                 [[v, p, "reportLUN" if v != "FICON" else "-", "512" if v != "FICON" else "-"] for p, v in PROFILES.items()])
+                 [[v, p, "reportLUN" if v not in MAINFRAME else "-", "512" if v not in MAINFRAME else "-"]
+                  for p, v in PROFILES.items() if p in st.profiles()])
 
 
 @command("lsioport", VIEW, "lsioport [-s | -l] [-topology ficon|scsifcp|fcal] [port_ID ...]", "Lists the I/O ports.")
