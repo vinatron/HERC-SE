@@ -63,6 +63,7 @@ PROFILES = {
     "Intel - Windows 2012": "Win2012",
     "VMWare - VMWare": "VMWare",
     "IBM System z - FICON": "FICON",
+    "HERC-SE Remote Mirror": "PPRC",          # another storage console mirroring volumes to this one
 }
 HOSTTYPES = {v.lower(): k for k, v in PROFILES.items()}
 GROUPS = ("admin", "op_storage", "op_volume", "op_copy_services", "service", "monitor", "secadmin", "no_access")
@@ -134,6 +135,7 @@ class Storage:
         self.data_dir = data_dir
         self.listeners = []         # fn(kind, ident) after volumes, LSSs and pools change
         self.copy = None            # the copy services (flash.FlashCopy), when the device servers run
+        self.pprc = None            # remote mirror and copy (pprc.RemoteMirror)
         d = config.data.setdefault("ds", {})
         if not d.get("serial"):
             self._factory(d)
@@ -766,6 +768,9 @@ class Storage:
     def rmvol(self, ids: list, kind: str, cmd: str) -> list:
         ids = [volid(i) for i in id_list(ids)]
         for vid in ids:
+            if any(vid in k.split(":") for k in self.d.get("pprc", {})) or vid in self.d.get("pprc_secondary", {}):
+                raise DSError("CMUN02220E", f"{cmd}: Volume {vid} is in a Remote Mirror and Copy relationship; "
+                                            "remove it with rmpprc first.")
             if self.flash_pairs_of(vid):
                 raise DSError("CMUN02219E", f"{cmd}: Volume {vid} is in FlashCopy relationship "
                                             f"{', '.join(self.flash_pairs_of(vid))}; remove it with rmflash first.")
@@ -989,7 +994,7 @@ class Storage:
                 raise DSError("CMUN00013E", f"mkhostconnect: unknown -hosttype {hosttype} (see lshosttype).")
         if profile not in PROFILES:
             raise DSError("CMUN00013E", f"mkhostconnect: unknown -profile {profile or '(none)'} (see lsportprof).")
-        ficon = PROFILES[profile] == "FICON"
+        ficon = PROFILES[profile] in ("FICON", "PPRC")
         if ficon:
             wwpn = wwpn or ("C05076" + _h(name + str(time.time()), 10))
             volgrp = FICON_ALL
@@ -1066,7 +1071,16 @@ class Storage:
         return msgs
 
     def host_volumes(self, hid: str) -> list:
-        """The volumes a host connection may reach (base CKD and FB volumes)."""
+        """The volumes a host connection may reach (base CKD and FB volumes).
+        A remote mirror peer reaches every volume; other hosts do not reach
+        a volume while it is a remote mirror target."""
+        h = self.d["hosts"].get(hid)
+        if h and PROFILES.get(h["profile"]) == "PPRC":
+            return sorted(k for k, v in self.d["volumes"].items() if v["kind"] in ("ckd", "fb"))
+        prot = self.pprc.protected if self.pprc else (lambda v: False)
+        return [v for v in self._host_volumes(hid) if not prot(v)]
+
+    def _host_volumes(self, hid: str) -> list:
         h = self.d["hosts"].get(hid)
         if not h or not h.get("volgrp") or h["volgrp"] not in self.d["volgrps"]:
             return []

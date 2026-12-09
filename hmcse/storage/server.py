@@ -38,6 +38,7 @@ from ..common import BrowserWebSocket, ConfigFile, Hub
 from . import dscli
 from .devices import SHRD_READ, SHRD_START, SHRD_WRITE, DeviceServers
 from .flash import FlashCopy
+from .pprc import RemoteMirror
 from .model import GROUP_NAMES, IOPORTS, PROFILES, VOLGRP_TYPES, DSError, Storage
 
 WEB = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "web")
@@ -52,6 +53,7 @@ class StorageConsole:
         self.storage = Storage(self.config, data_dir)
         self.devices = DeviceServers(self.storage)
         FlashCopy(self.storage, self.devices)          # copy services (storage.copy)
+        RemoteMirror(self.storage, self.devices)       # remote mirror and copy (storage.pprc)
         self.hub = Hub()
         self.sessions: dict[str, dict] = {}
         self.attach_streams: dict[str, set] = {}        # host connection ID -> websockets
@@ -207,6 +209,9 @@ class StorageConsole:
             "users": [{"name": n, "groups": u["groups"], "state": u["state"], "last_login": u.get("last_login")}
                       for n, u in sorted(d["users"].items())] if admin else [],
             "roles": [{"id": g, "name": n} for g, n in GROUP_NAMES.items()],
+            "pprc": [dict(r, id=k, source=k.split(":")[0], target=k.split(":")[1]) for k, r in sorted(d.get("pprc", {}).items())],
+            "pprc_secondary": [dict(r, id=k) for k, r in sorted(d.get("pprc_secondary", {}).items())],
+            "pprc_paths": [{k: v for k, v in dict(r, id=k2).items() if k != "key"} for k2, r in sorted(d.get("pprc_paths", {}).items())],
             "flash": [dict(r, id=k, source=k.split(":")[0], target=k.split(":")[1])
                       for k, r in sorted(d.get("flash", {}).items())],
             "events": d.get("events", [])[-200:],
@@ -283,7 +288,7 @@ class StorageConsole:
             out.append(rec)
         aliases = sorted(k for k, v in self.d["volumes"].items() if v["kind"] == "alias"
                          and v["base"] in {r["id"] for r in out})
-        return {"image_id": st.image_id, "name": self.d["name"], "mtm": "2834-984",
+        return {"image_id": st.image_id, "name": self.d["name"], "mtm": "2834-984", "wwnn": self.d["wwnn"],
                 "host": {"id": hid, "name": h["name"], "profile": h["profile"], "ficon": PROFILES[h["profile"]] == "FICON"},
                 "lcus": [{"id": l, "ss": x["ss"], "type": x["type"]} for l, x in sorted(self.d["lcus"].items())],
                 "volumes": out, "aliases": aliases}
@@ -322,6 +327,45 @@ class StorageConsole:
                     await ws.send_str(data)
                 except Exception:       # noqa: BLE001 - the SE reconnects
                     conns.discard(ws)
+
+    # ------------------------------------------------------ remote mirror
+
+    def _peer(self, request):
+        hid, h = self._host(request)
+        if PROFILES.get(h["profile"]) != "PPRC":
+            raise web.HTTPForbidden(text=json.dumps({"error": "Not a remote mirror host connection"}),
+                                    content_type="application/json")
+        vid = request.match_info["vid"].upper()
+        v = self.d["volumes"].get(vid)
+        if not v or v["kind"] == "alias":
+            raise web.HTTPNotFound(text=json.dumps({"error": f"There is no volume {vid}"}), content_type="application/json")
+        return h, vid, v
+
+    async def pprc_put(self, request):
+        """The primary's initial copy of a volume: it becomes a target."""
+        h, vid, v = self._peer(request)
+        data = await request.read()
+        server = self.devices.servers.get(vid[:2])
+        if server:
+            await server.detach(vid)
+        path = self.storage.vol_file(v)
+        with open(path + ".new", "wb") as f:
+            f.write(data)
+        os.replace(path + ".new", path)
+        self.d.setdefault("pprc_secondary", {})[vid] = {
+            "primary": request.query.get("primary", "?"), "type": request.query.get("type", "mmir"),
+            "state": "Target Full Duplex", "protected": True, "since": time.time(), "peer": h["name"]}
+        self.storage.event("info", f"Volume {vid} is the Remote Mirror and Copy target of {request.query.get('primary')}")
+        self.storage.save()
+        self.storage.notify("volume", vid)
+        return web.json_response({"ok": True})
+
+    async def pprc_delete(self, request):
+        _, vid, _ = self._peer(request)
+        self.d.setdefault("pprc_secondary", {}).pop(vid, None)
+        self.storage.save()
+        self.storage.notify("volume", vid)
+        return web.json_response({"ok": True})
 
     async def attach_tunnel(self, request):
         hid, h = self._host(request)
@@ -380,6 +424,15 @@ class StorageConsole:
                             await writer.drain()
                             out = bytearray()
                         await self.devices.thawed.wait()
+                    if cmd == SHRD_WRITE and self.storage.pprc.mirrored(vid):
+                        # remote mirror: the secondary gets the host's write
+                        # (Metro Mirror: before the primary does)
+                        if out:
+                            stats["bytes_in"] += len(out)
+                            writer.write(out)
+                            await writer.drain()
+                            out = bytearray()
+                        await self.storage.pprc.on_write(vid, code, bytes(buf[8:8 + ln]))
                     if cmd == SHRD_WRITE and self.storage.write_inhibited(vid):
                         self.storage.event("warning", f"Host {h['name']} wrote to volume {vid}, a FlashCopy target "
                                                       "with writes inhibited; the connection was closed")
@@ -413,11 +466,13 @@ class StorageConsole:
 
     async def startup(self, app):
         await self.devices.start()
+        await self.storage.pprc.start()
         if not self.d.get("admin_changed"):
             print(f"\n  DS8884 storage console: log on as admin (password admin) and enter setup key "
                   f"{common.SETUP_KEY}\n", flush=True)
 
     async def cleanup(self, app):
+        await self.storage.pprc.stop()
         await self.devices.stop()
 
     def build_app(self) -> web.Application:
@@ -437,6 +492,8 @@ class StorageConsole:
         r.add_get("/api/attach/info", self.attach_get)
         r.add_get("/api/attach/events", self.attach_events)
         r.add_get("/api/attach/tunnel", self.attach_tunnel)
+        r.add_put("/api/pprc/{vid}", self.pprc_put)
+        r.add_delete("/api/pprc/{vid}", self.pprc_delete)
         app.on_startup.append(self.startup)
         app.on_cleanup.append(self.cleanup)
         return app

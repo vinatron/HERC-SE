@@ -146,7 +146,8 @@ VALUE_FLAGS = {"dev", "fmt", "delim", "hdr", "bnr", "p", "r", "extpool", "cap", 
                "base", "order", "qty", "type", "volgrp", "volume", "action", "wwname", "profile", "hosttype", "ioport",
                "topology", "pw", "group", "id", "ss", "lcutype", "rankgrp", "stgtype", "raidtype", "arsite", "array",
                "desc", "threshold", "lcu", "lss", "path", "state", "voltype", "host", "hostconnect", "eam", "nvs", "v",
-               "addrgrp", "seqnum", "pmir"}
+               "addrgrp", "seqnum", "pmir", "remotedev", "remotewwnn", "srclss", "tgtlss", "remoteurl", "remotekey",
+               "mode"}
 
 
 def parse(line: str):
@@ -993,6 +994,117 @@ def c_lsflash(st, s, a):
         rows = [r + ["0", stamp(rel[k]["created"]), stamp(rel[k]["synced"]), "Valid", "Standard", "No"]
                 for r, k in zip(rows, keys)]
     return table(s, "FlashCopy", cols, rows)
+
+
+# --- copy services: remote mirror and copy (Metro Mirror, Global Copy)
+
+def _pprc(st, cmd):
+    if st.pprc is None:
+        raise DSError("CMUN03200E", f"{cmd}: Remote mirror and copy needs the storage console's device servers.")
+    return st.pprc
+
+
+@command("mkpprcpath", LOGIC, "mkpprcpath -remotedev storage_image_ID -remotewwnn wwnn -srclss source_LSS_ID "
+         "-tgtlss target_LSS_ID -remoteurl console_address -remotekey attachment_key source_port:target_port ...",
+         "Makes a remote mirror and copy path to an LSS of another storage system (-remoteurl, -remotekey: how to "
+         "reach its storage console).")
+def c_mkpprcpath(st, s, a):
+    return _join(_pprc(st, "mkpprcpath").mkpprcpath(a.need("remotedev"), a.get("remotewwnn", ""), a.need("srclss"),
+                                                    a.need("tgtlss"), [p.upper() for p in a.pos], a.get("remoteurl", ""),
+                                                    a.get("remotekey", "")))
+
+
+@command("lspprcpath", VIEW, "lspprcpath [-s | -l] [-remotedev storage_image_ID] [source_LSS_ID ...]", "Lists the remote mirror and copy paths.")
+def c_lspprcpath(st, s, a):
+    paths = st.d.get("pprc_paths", {})
+    keys = sorted(paths)
+    if a.pos:
+        keys = [k for k in keys if k[:2] in {p.upper() for p in a.pos}]
+    if a.get("remotedev"):
+        keys = [k for k in keys if paths[k]["remotedev"] == str(a.get("remotedev")).upper()]
+    if a.has("s"):
+        return "\n".join(f"{paths[k]['srclss']}:{paths[k]['tgtlss']}" for k in keys)
+    rows = []
+    for k in keys:
+        x = paths[k]
+        for port in x["ports"]:
+            sp, _, tp = port.partition(":")
+            rows.append([x["srclss"], x["tgtlss"], "Success", st.d["lcus"].get(x["srclss"], st.d["lss_fb"].get(x["srclss"], {})).get("ss", "-"),
+                         sp, "Enabled", x["wwnn"], x["remotedev"], x["url"]])
+    cols = ["Src", "Tgt", "State", "SS", "Port", "Attached Port", "Tgt WWNN"]
+    if a.has("l"):
+        return table(s, "PPRCPath", cols + ["Remote Dev", "Remote console"], rows)
+    return table(s, "PPRCPath", cols, [r[:7] for r in rows])
+
+
+@command("rmpprcpath", LOGIC, "rmpprcpath -remotedev storage_image_ID [-quiet] source_LSS_ID:target_LSS_ID ...", "Removes remote mirror and copy paths.")
+def c_rmpprcpath(st, s, a):
+    pairs = []
+    for arg in a.pos:
+        if ":" not in arg:
+            raise Usage(f"CMUN00012E rmpprcpath: {arg} is not source_LSS:target_LSS.")
+        pairs.append(tuple(x.upper() for x in arg.split(":", 1)))
+    if not pairs:
+        raise Usage("CMUN00011E rmpprcpath: Give the paths, source_LSS_ID:target_LSS_ID.")
+    q = _confirm(a, f"the Remote Mirror and Copy path {', '.join(':'.join(p) for p in pairs)}")
+    return q if q else "\n".join(_pprc(st, "rmpprcpath").rmpprcpath(a.need("remotedev"), pairs))
+
+
+@command("mkpprc", LOGIC, "mkpprc -remotedev storage_image_ID -type mmir|gcp [-mode full] source_volume_ID:target_volume_ID ...",
+         "Makes remote mirror and copy pairs: Metro Mirror (mmir, synchronous) or Global Copy (gcp).")
+def c_mkpprc(st, s, a):
+    return _join(_pprc(st, "mkpprc").mkpprc(a.need("remotedev"), a.get("type", "mmir"), _pairs(a)))
+
+
+@command("lspprc", VIEW, "lspprc [-s | -l] [-remotedev storage_image_ID] [volume_ID | source:target ...]",
+         "Lists the remote mirror and copy pairs of this storage system (as primary or as secondary).")
+def c_lspprc(st, s, a):
+    rows = []
+    for k, r in sorted(st.d.get("pprc", {}).items()):
+        rows.append([k, r["state"], r.get("reason", "-"), {"mmir": "Metro Mirror", "gcp": "Global Copy"}[r["type"]], k[:2],
+                     "60", "Disabled", "Invalid", "True" if r["state"] == "Full Duplex" else "False",
+                     str(r.get("outofsync", 0)), r["remotedev"]])
+    for vid, r in sorted(st.d.get("pprc_secondary", {}).items()):
+        src = str(r.get("primary", "?")).split("/")[-1]
+        rows.append([f"{src}:{vid}", r["state"], "-", {"mmir": "Metro Mirror", "gcp": "Global Copy"}.get(r.get("type"), "-"),
+                     src[:2], "-", "Disabled", "Invalid", "-", "-", str(r.get("primary", "?")).split("/")[0]])
+    if a.pos:
+        want = {p.upper() for p in " ".join(a.pos).replace(",", " ").split()}
+        rows = [r for r in rows if r[0] in want or r[0].split(":")[0] in want or r[0].split(":")[1] in want]
+    if a.get("remotedev"):
+        rows = [r for r in rows if r[10] == str(a.get("remotedev")).upper()]
+    if a.has("s"):
+        return "\n".join(r[0] for r in rows)
+    cols = ["ID", "State", "Reason", "Type", "SourceLSS", "Timeout (secs)", "Critical Mode", "First Pass Status"]
+    if a.has("l"):
+        return table(s, "PPRC", cols + ["Full Duplex", "OutOfSync", "Remote Dev"], [r[:7] + [r[7], r[8], r[9], r[10]] for r in rows])
+    return table(s, "PPRC", cols, [r[:8] for r in rows])
+
+
+@command("pausepprc", LOGIC, "pausepprc -remotedev storage_image_ID source_volume_ID:target_volume_ID ...", "Suspends remote mirror and copy pairs.")
+def c_pausepprc(st, s, a):
+    return _join(_pprc(st, "pausepprc").pausepprc(_pairs(a)))
+
+
+@command("resumepprc", LOGIC, "resumepprc -remotedev storage_image_ID [-type mmir|gcp] source_volume_ID:target_volume_ID ...",
+         "Resumes suspended remote mirror and copy pairs (the volumes are copied again).")
+def c_resumepprc(st, s, a):
+    return _join(_pprc(st, "resumepprc").resumepprc(_pairs(a), a.get("type", "")))
+
+
+@command("rmpprc", LOGIC, "rmpprc -remotedev storage_image_ID [-quiet] source_volume_ID:target_volume_ID ...", "Removes remote mirror and copy pairs.")
+def c_rmpprc(st, s, a):
+    pairs = _pairs(a)
+    q = _confirm(a, f"the Remote Mirror and Copy pair {', '.join(f'{x}:{y}' for x, y in pairs)}")
+    if q:
+        return q
+    return _join(_pprc(st, "rmpprc").rmpprc(pairs))
+
+
+@command("failoverpprc", LOGIC, "failoverpprc -remotedev storage_image_ID -type mmir|gcp target_volume_ID:source_volume_ID ...",
+         "On the secondary storage system: makes remote mirror and copy targets usable by its hosts.")
+def c_failoverpprc(st, s, a):
+    return "\n".join(_pprc(st, "failoverpprc").failoverpprc(_pairs(a)))
 
 
 # --- users
