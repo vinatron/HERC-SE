@@ -23,6 +23,9 @@ right, and a Views / Work Area / Tasks layout.
 * **Storage console** (optional, a Hercules extension): a DS8884 storage system
   that holds DASD for any number of CPCs, with a Storage Management GUI and the
   DSCLI. See [DS8884 storage system](#ds8884-storage-system-hercules-extension).
+  It can also be an ESS 2105 "Shark" for the S/390 era (ESS Specialist-style
+  console, ESS Copy Services CLI) or a RAMAC 2 Array for the S/370 era (3270-style
+  operator console, 3990 LCUs, 3380/3390 and 9336 devices): `--model`.
 
 The [user's guide](docs/HERC-SE-Guide.pdf) (PDF) has this README with every
 screenshot, a chapter on the DS8884 storage system, and a reference of every
@@ -1057,6 +1060,19 @@ The storage console also has **copy services**: FlashCopy (point-in-time
 copies, while the hosts keep working) and Metro Mirror / Global Copy to
 another storage console, with failover; copies are made from a frozen file
 (a Hercules shadow file), never from a file Hercules is writing.
+
+**Older models.** `./storage.sh --model ess2105` makes the storage console an
+ESS 2105-F20 (S/390 era): an ESS Specialist-style console (S/390 Storage with
+LCUs, CKD disk groups and PAV; Open System Storage; Copy Services panels with
+saved tasks) and the ESS Copy Services CLI in `esscli/` (`rsExecuteTask.sh`,
+`rsQuery.sh`, `rsQueryComplete.sh`, ...); IOCP `CNTLUNIT UNIT=2105`.
+`--model ramac2` makes it a RAMAC 2 Array (S/370 era) with a 3270-style
+operator console: 3990-3/3990-6 LCUs (`UNIT=3990`), 3390 and 3380 devices, and
+9336 FBA devices on 6310 control units (`UNIT=6310`).
+
+| ESS Specialist | RAMAC 2 operator console |
+|---|---|
+| ![ESS Specialist](screenshots/111-ess-s390.png) | ![RAMAC 2](screenshots/115-ramac-ckd.png) |
 
 ### IOCP Mode
 

@@ -208,7 +208,10 @@ class Storage:
             "users": {"admin": {"password": hash_password("admin"), "groups": ["admin"], "state": "active",
                                 "must_change": True, "failed": 0}},
             "policy": {"min_length": 8, "max_failures": 15, "expire_days": 365},
-            "licensed": ["Operating environment", "Base function", "z-synergy services", "Copy services"],
+            "licensed": {"ds8884": ["Operating environment", "Base function", "z-synergy services", "Copy services"],
+                         "ess2105": ["ESS base function", "Parallel Access Volumes", "FlashCopy",
+                                     "Peer-to-Peer Remote Copy (PPRC)", "PPRC Extended Distance"],
+                         "ramac2": ["RAMAC 2 Array base function", "9336 FBA attachment (6310)"]}[model],
             "events": [], "setup_done": False, "login_message": "",
         })
         self.config.save()
