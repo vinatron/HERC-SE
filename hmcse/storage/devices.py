@@ -50,6 +50,7 @@ class LssServer:
         self.stopping = False
         self.tasks = []
         self.lock = asyncio.Lock()
+        self.waiters: set = set()        # queues that get each log line (command_wait)
 
     @property
     def running(self) -> bool:
@@ -136,6 +137,8 @@ class LssServer:
                 t = line.decode(errors="replace").rstrip()
                 if t:
                     self.log.append(t)
+                    for q in list(self.waiters):
+                        q.put_nowait(t)
 
     async def _watch(self, proc):
         rc = await proc.wait()
@@ -156,6 +159,31 @@ class LssServer:
             await asyncio.sleep(2)
             if self.lss in self.owner.servers and self.owner.active:
                 await self.start()
+
+    async def command_wait(self, text: str, ok: str, bad: str, timeout: float = 60) -> tuple[bool, str]:
+        """Run a Hercules command and wait for a log line matching ok (True)
+        or bad (False); (False, why) when it does not come in time."""
+        if not self.running:
+            return False, f"the device server of LSS {self.lss} is not running"
+        q = asyncio.Queue()
+        self.waiters.add(q)
+        try:
+            await self.command(text)
+            end = asyncio.get_running_loop().time() + timeout
+            while True:
+                left = end - asyncio.get_running_loop().time()
+                if left <= 0:
+                    return False, f"no answer to {text}"
+                try:
+                    line = await asyncio.wait_for(q.get(), left)
+                except asyncio.TimeoutError:
+                    return False, f"no answer to {text}"
+                if re.search(bad, line):
+                    return False, line
+                if re.search(ok, line):
+                    return True, line
+        finally:
+            self.waiters.discard(q)
 
     async def command(self, text: str):
         if self.running:
@@ -192,6 +220,11 @@ class DeviceServers:
         self.stats = collections.defaultdict(lambda: {"ops": 0, "read": 0, "write": 0, "bytes_in": 0, "bytes_out": 0})
         self.samples = collections.deque(maxlen=360)       # (time, ops, bytes) every 10 s
         self.connections: dict[str, dict] = {}
+        # Copy services freeze volumes: the attachment tunnels hold their
+        # hosts' requests for them until thawed (a consistency group).
+        self.frozen: set = set()
+        self.thawed = asyncio.Event()
+        self.thawed.set()
         storage.listeners.append(self._changed)
 
     def lsss(self) -> list:
@@ -238,6 +271,18 @@ class DeviceServers:
                 s.proc.stdin.write(f"detach {ident}\n".encode())
                 s.attached.pop(ident, None)
                 time.sleep(1.5)
+
+    def freeze(self, vids):
+        self.frozen |= set(vids)
+        self.thawed.clear()
+
+    def thaw(self):
+        self.frozen = set()
+        self.thawed.set()
+
+    def server_of(self, vid: str):
+        s = self.servers.get(vid[:2])
+        return s if s and s.running and vid in s.attached else None
 
     def port_of(self, vid: str):
         s = self.servers.get(vid[:2])

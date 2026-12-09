@@ -16,7 +16,13 @@ record yet), 0BA5 the data differs.
 
 WRITE OVERWRITES CYLINDER 1 HEAD 0 OF THE VOLUME: use a scratch volume.
 
-    python3 mkprog.py OUTDIR write|read [DEVNUM]      (DEVNUM: default 0B80)
+    python3 mkprog.py OUTDIR write|read [DEVNUM [TEXT]]   (DEVNUM: default 0B80)
+
+TEXT (up to 80 characters) is what write writes and read expects; the
+default is a fixed sentence.  With different TEXTs, a FlashCopy can be
+checked too: write one text, FlashCopy the volume, write another, and read
+the first from the target.  The files are named write.ins / read.ins, or
+write-TAG.ins / read-TAG.ins with a TAG given as  write:TAG / read:TAG.
 
 Activate an image with architecture mode ESA/390 that has the device, and
 Load from OUTDIR/write.ins on one CPC, then OUTDIR/read.ins on the other.
@@ -25,6 +31,7 @@ import os
 import sys
 
 out, mode = sys.argv[1], sys.argv[2]
+mode, _, tag = mode.partition(":")
 devnum = int(sys.argv[3], 16) if len(sys.argv) > 3 else 0x0B80
 mem = bytearray(0x1000)
 
@@ -37,7 +44,8 @@ def h(x, n):
     return x.to_bytes(n, "big")
 
 
-MARK = b"HERC-SE DS8884 shared volume: written by one CPC, read by another".ljust(80, b".")
+MARK = (sys.argv[4].encode()[:80] if len(sys.argv) > 4 else
+        b"HERC-SE DS8884 shared volume: written by one CPC, read by another").ljust(80, b".")
 SCHIB, ORB, IRB, CCWS, SEEK, SRCH, COUNT, DATA, BUF = 0x800, 0x880, 0x900, 0xA00, 0xB00, 0xB10, 0xB20, 0xB28, 0xC00
 SSID, DEVN, LIMIT, OKPSW = 0xB80, 0xB84, 0xB88, 0xB90
 FAILPSW = {1: 0xBA0, 2: 0xBA8, 3: 0xBB0, 4: 0xBB8, 5: 0xBC0}
@@ -138,6 +146,7 @@ put(0x200, code)
 assert 0x200 + len(code) < SCHIB
 
 os.makedirs(out, exist_ok=True)
-open(os.path.join(out, f"{mode}.bin"), "wb").write(mem)
-open(os.path.join(out, f"{mode}.ins"), "w").write(f"{mode}.bin 0x00000000\n")
-print(f"{out}/{mode}.ins: {len(code)} bytes of code")
+name = f"{mode}-{tag}" if tag else mode
+open(os.path.join(out, f"{name}.bin"), "wb").write(mem)
+open(os.path.join(out, f"{name}.ins"), "w").write(f"{name}.bin 0x00000000\n")
+print(f"{out}/{name}.ins: {len(code)} bytes of code")
