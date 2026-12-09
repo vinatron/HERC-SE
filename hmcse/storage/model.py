@@ -133,6 +133,7 @@ class Storage:
         self.config = config
         self.data_dir = data_dir
         self.listeners = []         # fn(kind, ident) after volumes, LSSs and pools change
+        self.copy = None            # the copy services (flash.FlashCopy), when the device servers run
         d = config.data.setdefault("ds", {})
         if not d.get("serial"):
             self._factory(d)
@@ -734,9 +735,40 @@ class Storage:
                                         f"{p.returncode}.")
         os.replace(tmp, path)
 
+    def flash_pairs_of(self, vid: str) -> list:
+        return [k for k in self.d.get("flash", {}) if vid in k.split(":")]
+
+    def write_inhibited(self, vid: str) -> bool:
+        return any(k.split(":")[1] == vid and r.get("tgtinhibit") for k, r in self.d.get("flash", {}).items())
+
+    def copy_volume_file(self, src: dict, tgt: dict):
+        """FlashCopy: the source's file (its base file, frozen by a shadow
+        file while it is in use) copied over the target's, at the target's
+        size.  Runs in a thread."""
+        path, dest = self.vol_file(src), self.vol_file(tgt)
+        tmp = dest + ".new"
+        size = ["-cyls", str(tgt["cyl"])] if tgt["kind"] == "ckd" else ["-blks", str(tgt["blocks"])]
+        try:
+            tool = utility("dasdcopy64" if tgt["kind"] == "fb" else "dasdcopy")
+        except RuntimeError:
+            raise DSError("CMUN02206E", "The Hercules utility dasdcopy is not installed on the storage server.")
+        p = subprocess.run([tool, "-q", "-r", "-z", *size, path, tmp], capture_output=True, text=True, timeout=3600)
+        if p.returncode != 0 or not os.path.exists(tmp):
+            if os.path.exists(tmp):
+                os.remove(tmp)
+            raise DSError("CMUN03113E", f"Volume {src['id']} could not be copied to {tgt['id']}: dasdcopy ended "
+                                        f"with {p.returncode}.")
+        os.replace(tmp, dest)
+        if tgt["kind"] == "ckd":
+            tgt["volser"] = src.get("volser", "")       # the copy has the source's label
+        self.save()
+
     def rmvol(self, ids: list, kind: str, cmd: str) -> list:
         ids = [volid(i) for i in id_list(ids)]
         for vid in ids:
+            if self.flash_pairs_of(vid):
+                raise DSError("CMUN02219E", f"{cmd}: Volume {vid} is in FlashCopy relationship "
+                                            f"{', '.join(self.flash_pairs_of(vid))}; remove it with rmflash first.")
             v = self.d["volumes"].get(vid)
             if not v or (kind == "ckd" and v["kind"] == "fb") or (kind == "fb" and v["kind"] != "fb"):
                 raise DSError("CMUN02214E", f"{cmd}: {'CKD' if kind == 'ckd' else 'FB'} volume {vid} does not exist.")
@@ -753,10 +785,18 @@ class Storage:
                     g["vols"].remove(vid)
             if v["kind"] != "alias":
                 self.notify("volume-gone", vid)
+                path = self.vol_file(dict(v, base=None)) if v.get("pool") else ""
                 try:
-                    os.remove(self.vol_file(dict(v, base=None)) if v.get("pool") else "")
+                    os.remove(path)
                 except OSError:
                     pass
+                shadow = os.path.join(os.path.dirname(path), ".shadow")      # copy services' shadow files
+                for f in (os.listdir(shadow) if path and os.path.isdir(shadow) else []):
+                    if f.startswith(vid + "_"):
+                        try:
+                            os.remove(os.path.join(shadow, f))
+                        except OSError:
+                            pass
             msgs.append(f"CMUC000{28 if kind == 'fb' else 24}I {cmd}: {'FB' if kind == 'fb' else 'CKD'} volume "
                         f"{vid} successfully deleted.")
         self.save()

@@ -5,12 +5,18 @@ from here. Branch: `dev`. Design and user decisions are at the end.
 
 ## Where to pick up
 
-**Steps 1-10 are done** (DS8884 storage system: in PR #7, dev -> main, for
-the owner to merge). Step 10 validated: all 104 screenshots retaken from
-the documentation lab (which now has a storage console) with no page
-errors, the new shots 95-109 checked by eye, the PDF rebuilt (79 pages,
-the chapter included). **Next, when the user chooses:** step 11 (copy
-services) or step 12 (ESS 2105 and RAMAC 2 modes, the latter with 9336).
+**Steps 1-10 are done** (in PR #7). **Current: step 11, copy services.**
+11a FlashCopy back end done and validated (scratchpad `val_flash.py`: live
+device servers, guest programs as hosts; a host stays connected during the
+copy; the target keeps the point-in-time data after the source changes;
+shadow files merged; persist/record pairs, resyncflash, reverseflash,
+rmflash, FB pairs, refusals). Code: `hmcse/storage/flash.py` (freeze via
+the tunnel, sf+, dasdcopy of the frozen base, sf- merge), DSCLI mkflash /
+lsflash / rmflash / resyncflash / reverseflash (dscli.run_async: commands
+may be coroutines), model copy_volume_file / write_inhibited / rmvol checks.
+**Next:** a Copy Services page in the GUI (FlashCopy list, create, resync,
+reverse, remove), docs; then 11b remote mirroring (Metro Mirror / Global
+Copy to a second storage console).
 
 To validate what is done before going on:
 

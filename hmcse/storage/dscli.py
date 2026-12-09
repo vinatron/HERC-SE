@@ -17,6 +17,8 @@ The storage console runs the commands for its embedded DSCLI, the DS GUI's
 tasks and the dscli client program.
 """
 
+import asyncio
+import inspect
 import shlex
 import time
 from xml.sax.saxutils import escape
@@ -144,7 +146,7 @@ VALUE_FLAGS = {"dev", "fmt", "delim", "hdr", "bnr", "p", "r", "extpool", "cap", 
                "base", "order", "qty", "type", "volgrp", "volume", "action", "wwname", "profile", "hosttype", "ioport",
                "topology", "pw", "group", "id", "ss", "lcutype", "rankgrp", "stgtype", "raidtype", "arsite", "array",
                "desc", "threshold", "lcu", "lss", "path", "state", "voltype", "host", "hostconnect", "eam", "nvs", "v",
-               "addrgrp"}
+               "addrgrp", "seqnum", "pmir"}
 
 
 def parse(line: str):
@@ -907,6 +909,92 @@ def c_setioport(st, s, a):
     return "\n".join(st.setioport(" ".join(a.pos).replace(",", " ").split(), a.need("topology")))
 
 
+# --- copy services: FlashCopy
+
+def _pairs(a: Args) -> list:
+    """source:target pairs; ranges pair up in order (0100-0103:0200-0203)."""
+    if not a.pos:
+        raise Usage(f"CMUN00011E {a.cmd}: Give the FlashCopy pairs, source_volume_ID:target_volume_ID.")
+    out = []
+    for arg in " ".join(a.pos).replace(",", " ").split():
+        if ":" not in arg:
+            raise Usage(f"CMUN00012E {a.cmd}: {arg} is not a volume pair source:target.")
+        src, tgt = arg.split(":", 1)
+        ss, ts = id_list([src]), id_list([tgt])
+        if len(ss) != len(ts):
+            raise Usage(f"CMUN00012E {a.cmd}: {arg}: the source and target ranges have different lengths.")
+        out += [(volid(x), volid(y)) for x, y in zip(ss, ts)]
+    return out
+
+
+def _copy(st, cmd):
+    if st.copy is None:
+        raise DSError("CMUN03100E", f"{cmd}: Copy services need the storage console's device servers.")
+    return st.copy
+
+
+@command("mkflash", LOGIC, "mkflash [-persist] [-record] [-nocp | -cp] [-tgtinhibit] [-freeze] [-seqnum number] "
+         "source_volume_ID:target_volume_ID ...",
+         "Makes FlashCopy point-in-time copies; the sources are copied at one instant (a consistency group).")
+def c_mkflash(st, s, a):
+    opts = {k: a.has(k) for k in ("persist", "record", "nocp", "tgtinhibit")}
+    return _join(_copy(st, "mkflash").mkflash(_pairs(a), opts, str(a.get("seqnum") or "")))
+
+
+@command("resyncflash", LOGIC, "resyncflash [-record] [-persist] [-seqnum number] source_volume_ID:target_volume_ID ...",
+         "Copies a -record FlashCopy pair's source to its target again (a new point in time).")
+def c_resyncflash(st, s, a):
+    return _join(_copy(st, "resyncflash").resyncflash(_pairs(a), str(a.get("seqnum") or "")))
+
+
+@command("reverseflash", LOGIC, "reverseflash [-record] [-persist] [-seqnum number] source_volume_ID:target_volume_ID ...",
+         "Copies a -record FlashCopy pair's target back onto its source; the pair becomes target:source.")
+def c_reverseflash(st, s, a):
+    return _join(_copy(st, "reverseflash").reverseflash(_pairs(a), str(a.get("seqnum") or "")))
+
+
+async def _join(coro):
+    return "\n".join(await coro)
+
+
+@command("rmflash", LOGIC, "rmflash [-quiet] source_volume_ID:target_volume_ID ...", "Removes FlashCopy relationships.")
+def c_rmflash(st, s, a):
+    pairs = _pairs(a)
+    q = _confirm(a, f"the FlashCopy pair {', '.join(f'{x}:{y}' for x, y in pairs)}")
+    if q:
+        return q.replace("delete the FlashCopy", "remove the FlashCopy")
+    return "\n".join(_copy(st, "rmflash").rmflash(pairs))
+
+
+@command("lsflash", VIEW, "lsflash [-s | -l] [-seqnum number] [volume_ID | source:target ...]", "Lists the FlashCopy relationships.")
+def c_lsflash(st, s, a):
+    rel = st.d.get("flash", {})
+    keys = sorted(rel)
+    if a.pos:
+        want = set()
+        for arg in " ".join(a.pos).replace(",", " ").split():
+            if ":" in arg:
+                want |= {f"{x}:{y}" for x, y in _pairs(Args(a.cmd, {}, [arg]))}
+            else:
+                want |= {k for k in keys for v in id_list([arg]) if k.split(":")[0] == v.upper() or k.split(":")[1] == v.upper()}
+        keys = [k for k in keys if k in want]
+    if a.get("seqnum"):
+        keys = [k for k in keys if rel[k]["seq"] == str(a.get("seqnum"))]
+    if a.has("s"):
+        return "\n".join(keys)
+    en = lambda b: "Enabled" if b else "Disabled"
+    stamp = lambda t: time.strftime("%m/%d/%Y %H:%M:%S", time.localtime(t))
+    cols = ["ID", "SrcLSS", "SequenceNum", "Timeout", "ActiveCopy", "Recording", "Persistent", "Revertible",
+            "SourceWriteEnabled", "TargetWriteEnabled", "BackgroundCopy"]
+    rows = [[k, k[:2], rel[k]["seq"], "60", "Disabled", en(rel[k]["record"]), en(rel[k]["persist"]),
+             en(rel[k]["revertible"]), "Enabled", en(not rel[k]["tgtinhibit"]), en(not rel[k]["nocp"])] for k in keys]
+    if a.has("l"):
+        cols += ["OutOfSyncTracks", "DateCreated", "DateSynced", "State", "isTgtSE", "Pmir"]
+        rows = [r + ["0", stamp(rel[k]["created"]), stamp(rel[k]["synced"]), "Valid", "Standard", "No"]
+                for r, k in zip(rows, keys)]
+    return table(s, "FlashCopy", cols, rows)
+
+
 # --- users
 
 @command("mkuser", USERS, "mkuser -pw password -group group[,group...] user_name", "Creates a user (who changes the password at first login).")
@@ -1031,7 +1119,14 @@ NO_BANNER = {"help", "setoutput", "setenv", "echo", "ver"}
 
 
 def run(storage, sess: Session, line: str, confirmed: bool = False):
-    """Run one command line: (text, return code, confirmation question)."""
+    """run_async outside an event loop (scripts, tests)."""
+    return asyncio.run(run_async(storage, sess, line, confirmed))
+
+
+async def run_async(storage, sess: Session, line: str, confirmed: bool = False):
+    """Run one command line: (text, return code, confirmation question).
+    A command may be a coroutine (the copy services wait for the device
+    servers); it is awaited here."""
     line = line.strip()
     if not line or line.startswith("#"):
         return "", RC_OK, None
@@ -1054,6 +1149,8 @@ def run(storage, sess: Session, line: str, confirmed: bool = False):
             a.flags["quiet"] = True
         try:
             text = c["fn"](storage, sess, a)
+            if inspect.isawaitable(text):
+                text = await text
         finally:
             if a.cmd not in ("setoutput", "setenv"):
                 sess.fmt, sess.delim, sess.hdr, sess.bnr = saved

@@ -37,6 +37,7 @@ from .. import common
 from ..common import BrowserWebSocket, ConfigFile, Hub
 from . import dscli
 from .devices import SHRD_READ, SHRD_START, SHRD_WRITE, DeviceServers
+from .flash import FlashCopy
 from .model import GROUP_NAMES, IOPORTS, PROFILES, VOLGRP_TYPES, DSError, Storage
 
 WEB = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "web")
@@ -50,6 +51,7 @@ class StorageConsole:
         os.makedirs(data_dir, exist_ok=True)
         self.storage = Storage(self.config, data_dir)
         self.devices = DeviceServers(self.storage)
+        FlashCopy(self.storage, self.devices)          # copy services (storage.copy)
         self.hub = Hub()
         self.sessions: dict[str, dict] = {}
         self.attach_streams: dict[str, set] = {}        # host connection ID -> websockets
@@ -163,7 +165,7 @@ class StorageConsole:
         line = str(body.get("command", ""))[:4000]
         # in the event loop: the model tells the device servers and the
         # attachments about each change as it is made
-        text, rc, confirm = dscli.run(self.storage, s["dscli"], line, bool(body.get("confirmed")))
+        text, rc, confirm = await dscli.run_async(self.storage, s["dscli"], line, bool(body.get("confirmed")))
         return web.json_response({"output": text, "rc": rc, "confirm": confirm})
 
     # ----------------------------------------------------------------- state
@@ -366,6 +368,19 @@ class StorageConsole:
                         self.devices.connections[conn_id] = rec
                         task = asyncio.create_task(down())
                     elif dev != vid or vid not in self.storage.host_volumes(hid):
+                        return ws
+                    if vid in self.devices.frozen:
+                        # a copy service is freezing the volume: send what is
+                        # held so far, and the rest once it is thawed
+                        if out:
+                            stats["bytes_in"] += len(out)
+                            writer.write(out)
+                            await writer.drain()
+                            out = bytearray()
+                        await self.devices.thawed.wait()
+                    if cmd == SHRD_WRITE and self.storage.write_inhibited(vid):
+                        self.storage.event("warning", f"Host {h['name']} wrote to volume {vid}, a FlashCopy target "
+                                                      "with writes inhibited; the connection was closed")
                         return ws
                     if cmd in (SHRD_READ, SHRD_WRITE, SHRD_START):
                         stats["ops"] += 1
