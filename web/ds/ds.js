@@ -114,6 +114,7 @@ const MENU = [
   ["pools", "Pools", [["arrays", "Arrays by Pool"], ["volbypool", "Volumes by Pool"]]],
   ["volumes", "Volumes", [["volumes", "Volumes"], ["vollss", "Volumes by LSS"], ["volbyhost", "Volumes by Host"]]],
   ["hosts", "Hosts", [["hosts", "Hosts"], ["volgrps", "Volume Groups"]]],
+  ["copy", "Copy Services", [["flashcopy", "FlashCopy"]]],
   ["access", "Access", [["users", "Users"], ["roles", "Roles"]]],
   ["settings", "Settings", [["fcports", "Network"], ["sysset", "System"], ["devservers", "Device Servers"], ["prefs", "GUI Preferences"]]],
 ];
@@ -946,6 +947,61 @@ PAGES.volgrps = (p) => {
       ["Delete", () => confirmTask(`Delete volume group ${sel[0].id}?`, "Delete volume group", [`rmvolgrp -quiet ${sel[0].id}`]), can(...LOGIC) && sel.length === 1 && sel[0].type !== "ficonall"]],
   });
 };
+
+// --- copy services
+
+PAGES.flashcopy = (p) => {
+  p.innerHTML = `<h3>FlashCopy</h3><p class="muted" style="margin-top:-4px">Point-in-time copies. The sources of one Create FlashCopy are copied at the same instant, while their hosts keep working. A FlashCopy that is not persistent ends when its copy is complete, so only persistent (or no-copy) relationships are listed.</p>`;
+  const en = (b) => (b ? "Yes" : "No");
+  grid(p, {
+    cols: [{ h: "Source", k: "source" }, { h: "Target", k: "target" }, { h: "Sequence", k: "seq" },
+      { h: "Incremental (record)", text: (r) => en(r.record) }, { h: "Persistent", text: (r) => en(r.persist) },
+      { h: "Background copy", text: (r) => en(!r.nocp) }, { h: "Target writes", text: (r) => (r.tgtinhibit ? "Inhibited" : "Allowed") },
+      { h: "Created", text: (r) => when(r.created), sort: (r) => r.created }, { h: "Last copied", text: (r) => when(r.synced), sort: (r) => r.synced }],
+    rows: S.flash, key: (r) => r.id, empty: "No persistent FlashCopy relationships",
+    toolbar: [["&#x2795; Create FlashCopy", createFlash, can(...LOGIC)]],
+    actions: (sel) => [["Create FlashCopy", createFlash, can(...LOGIC)], "-",
+      ["Resynchronize (copy again)", () => runTask("Resynchronize FlashCopy", [`resyncflash ${sel.map((r) => r.id).join(" ")}`]),
+        can(...LOGIC) && sel.length > 0 && sel.every((r) => r.record)],
+      ["Reverse (target onto source)", () => confirmTask(`Copy the target of ${sel.map((r) => r.id).join(", ")} back onto the source? The source's data is replaced.`,
+        "Reverse FlashCopy", [`reverseflash ${sel.map((r) => r.id).join(" ")}`]), can(...LOGIC) && sel.length > 0 && sel.every((r) => r.record)],
+      ["Remove relationship", () => confirmTask(`Remove FlashCopy relationship ${sel.map((r) => r.id).join(", ")}? The volumes keep their data.`,
+        "Remove FlashCopy", [`rmflash -quiet ${sel.map((r) => r.id).join(" ")}`]), can(...LOGIC) && sel.length > 0]],
+  });
+};
+
+function createFlash() {
+  const vols = S.volumes.filter((v) => v.kind !== "alias");
+  const opt = (v) => `<option value="${v.id}">${v.id} ${esc(v.name || "")} (${volType(v)}, ${esc(volCap(v))})</option>`;
+  const v = dialog("Create FlashCopy", `<div class="form">
+      <label>Source volumes:</label><span><select name="src">${vols.map(opt).join("")}</select> to <select name="srcend">${vols.map(opt).join("")}</select></span>
+      <label>First target volume:</label><select name="tgt">${vols.map(opt).join("")}</select>
+      <span class="hint">Each source in the range is copied to the next target in order (the targets must exist, be of the same type and at least as large).</span>
+      <label>Options:</label><span>
+        <label style="font-weight:normal"><input type="checkbox" name="record"> Incremental (record changes; allows Resynchronize and Reverse)</label><br>
+        <label style="font-weight:normal"><input type="checkbox" name="persist"> Persistent (keep the relationship after the copy)</label><br>
+        <label style="font-weight:normal"><input type="checkbox" name="tgtinhibit"> Inhibit writes to the targets</label></span>
+      <label>Sequence number:</label><input type="text" name="seq" placeholder="optional" maxlength="8">
+    </div><div class="pv muted" style="margin-top:8px"></div>`,
+    [["Create", () => {
+      const pairs = flashPairs(v);
+      if (!pairs.length) throw new Error("Choose the source and target volumes.");
+      const flags = ["record", "persist", "tgtinhibit"].filter((f) => val(v, f)).map((f) => `-${f}`).join(" ");
+      runTask("Create FlashCopy", [`mkflash ${flags}${val(v, "seq") ? ` -seqnum ${val(v, "seq")}` : ""} ${pairs.join(" ")}`]);
+    }], ["Cancel", null, true]]);
+  const upd = () => {
+    const pairs = flashPairs(v);
+    $(".pv", v).textContent = pairs.length ? `Pairs: ${pairs.join(", ")}` : "The last source comes before the first.";
+  };
+  v.querySelectorAll("select,input").forEach((e) => (e.onchange = upd));
+  upd();
+}
+function flashPairs(v) {
+  const ids = S.volumes.filter((x) => x.kind !== "alias").map((x) => x.id);
+  const a = ids.indexOf(val(v, "src")), b = ids.indexOf(val(v, "srcend")), t = ids.indexOf(val(v, "tgt"));
+  if (a < 0 || b < a || t < 0) return [];
+  return ids.slice(a, b + 1).map((s, i) => `${s}:${ids[t + i] || "?"}`);
+}
 
 // --- access
 

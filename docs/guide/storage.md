@@ -532,6 +532,62 @@ z/VM's `DEFINE CHPID`, `DEFINE CNTLUNIT` and `DEFINE IODEVICE` commands (and
 CHSC commands, which Hercules does not have and whose formats are not
 published. Make the change in an IOCDS and activate it dynamically instead.
 
+## Copy services: FlashCopy
+
+FlashCopy makes a point-in-time copy of volumes onto other volumes of the
+storage system: `mkflash`, or **Copy Services > FlashCopy > Create
+FlashCopy** in the GUI. The hosts using the source volumes keep working
+while they are copied, and the copy is of one instant:
+
+1. The attachment tunnels hold the hosts' requests for the source volumes
+   for a moment, so that all the sources of one `mkflash` are copied at the
+   same instant (a consistency group).
+2. Each source's device server adds a Hercules shadow file to it (`sf+`).
+   Hercules writes out its cached tracks, and from then on the volume's base
+   file does not change: new writes go to the shadow file. The hosts'
+   requests are let through again.
+3. Each frozen base file is copied onto its target volume, at the target's
+   size. The target is detached from its device server meanwhile.
+4. Each source's shadow file is merged back into its base file
+   (`sf- merge`), while the hosts go on using it.
+
+No file that Hercules is writing is ever copied. The target then holds the
+source's data as it was at step 2, whatever the hosts write to the source
+afterwards. A CKD target also gets the source's volume label.
+
+```
+dscli> mkflash -record -persist -seqnum 42 8000:8002 8001:8003
+CMUC00137I mkflash: FlashCopy pair 8000:8002 successfully created.
+CMUC00137I mkflash: FlashCopy pair 8001:8003 successfully created.
+```
+
+The targets must exist, be of the same type as their sources (3390, 3380 or
+FB) and be at least as large. A target cannot be a source or a target of
+another relationship, and a source can have up to 12 relationships. A
+host that uses a target while it is being copied gets I/O errors for that
+moment, as with a real target that is online to a host; vary the targets
+offline first.
+
+| Option | Effect |
+|---|---|
+| (none) | The copy is complete when the command ends, so the relationship ends then, as a real FlashCopy does when its background copy completes. |
+| `-persist` | Keep the relationship (listed by `lsflash`) until `rmflash`. |
+| `-record` | An incremental relationship (and persistent): `resyncflash` copies the source again, to a new point in time; `reverseflash` copies the target back onto the source, and the pair becomes target:source. |
+| `-nocp` | Recorded, and the relationship is kept, as with a real no-background-copy relationship. The copy itself is made in full, as with `-cp`. |
+| `-tgtinhibit` | Hosts may not write to the target: a write closes the host's connection to it (and the storage console logs an event). |
+| `-seqnum` *n* | A sequence number, shown by `lsflash`. |
+
+`lsflash` lists the relationships, and `rmflash` removes them; the volumes
+keep their data. A volume in a relationship cannot be deleted. The GUI's
+FlashCopy page lists the persistent relationships, and its actions are
+**Resynchronize**, **Reverse** and **Remove relationship**.
+
+`examples/shared-volume-test/mkprog.py` can check a FlashCopy's point in
+time: make write and read programs with two texts (`write:one ... "TEXT
+ONE"`, `write:two ... "TEXT TWO"`); write one to the source, FlashCopy it,
+write two to the source; the target then reads one (600D) and not two
+(0BA5).
+
 ## The DSCLI
 
 The storage console has a DS command-line interface whose commands, parameters,
@@ -669,6 +725,7 @@ DS GUI calls them roles.
 | FB volumes | `mkfbvol`, `chfbvol`, `rmfbvol`, `lsfbvol`, `showfbvol` |
 | Volume groups | `mkvolgrp`, `chvolgrp`, `rmvolgrp`, `lsvolgrp`, `showvolgrp` |
 | Hosts and ports | `mkhostconnect`, `chhostconnect`, `rmhostconnect`, `lshostconnect`, `showhostconnect`, `lsportprof`, `lshosttype`, `lsioport`, `showioport`, `setioport` |
+| FlashCopy | `mkflash`, `lsflash`, `rmflash`, `resyncflash`, `reverseflash` |
 | Users | `mkuser`, `chuser`, `rmuser`, `lsuser`, `showuser`, `whoami`, `lsgroup` |
 | Session | `setoutput`, `setenv`, `echo`, `help` |
 

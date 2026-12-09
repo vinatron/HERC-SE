@@ -207,6 +207,8 @@ class StorageConsole:
             "users": [{"name": n, "groups": u["groups"], "state": u["state"], "last_login": u.get("last_login")}
                       for n, u in sorted(d["users"].items())] if admin else [],
             "roles": [{"id": g, "name": n} for g, n in GROUP_NAMES.items()],
+            "flash": [dict(r, id=k, source=k.split(":")[0], target=k.split(":")[1])
+                      for k, r in sorted(d.get("flash", {}).items())],
             "events": d.get("events", [])[-200:],
             "servers": self.devices.status(),
             "performance": list(self.devices.samples),

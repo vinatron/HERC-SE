@@ -14,9 +14,12 @@ rmflash, FB pairs, refusals). Code: `hmcse/storage/flash.py` (freeze via
 the tunnel, sf+, dasdcopy of the frozen base, sf- merge), DSCLI mkflash /
 lsflash / rmflash / resyncflash / reverseflash (dscli.run_async: commands
 may be coroutines), model copy_volume_file / write_inhibited / rmvol checks.
-**Next:** a Copy Services page in the GUI (FlashCopy list, create, resync,
-reverse, remove), docs; then 11b remote mirroring (Metro Mirror / Global
-Copy to a second storage console).
+GUI Copy Services > FlashCopy page done and validated in Chromium
+(scratchpad `val_gui_flash.py`), chapter section written. **Next: 11b
+remote mirroring** (Metro Mirror / Global Copy to a second storage
+console: DSCLI mkpprcpath / lspprcpath / mkpprc / lspprc / rmpprc /
+pausepprc / resumepprc / failoverpprc; initial copy by the FlashCopy freeze
+and copy of the base file, then forward SHRD_WRITE frames from the tunnel).
 
 To validate what is done before going on:
 
