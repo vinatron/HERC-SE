@@ -143,6 +143,7 @@ class FlashCopy:
                                 "revertible": False}
 
     async def mkflash(self, pairs: list, opts: dict, seq: str = "") -> list:
+        self.storage.need_copy("mkflash")
         self.check(pairs, "mkflash", True)
         problems = await self.establish(pairs, "mkflash")
         if problems:

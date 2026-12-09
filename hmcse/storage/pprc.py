@@ -205,6 +205,7 @@ class RemoteMirror:
 
     async def mkpprcpath(self, remotedev: str, wwnn: str, srclss: str, tgtlss: str, ports: list,
                          url: str, key: str) -> list:
+        self.storage.need_copy("mkpprcpath")
         srclss, tgtlss = srclss.upper(), tgtlss.upper()
         for l in (srclss, tgtlss):
             if not re.match(r"^[0-9A-F]{2}$", l):
@@ -254,6 +255,7 @@ class RemoteMirror:
     # -------------------------------------------------------------- pairs
 
     async def mkpprc(self, remotedev: str, ptype: str, pairs: list) -> list:
+        self.storage.need_copy("mkpprc")
         ptype = (ptype or "mmir").lower()
         if ptype not in ("mmir", "gcp"):
             raise DSError("CMUN00013E", "mkpprc: -type is mmir (Metro Mirror) or gcp (Global Copy).")

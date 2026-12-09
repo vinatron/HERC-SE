@@ -36,7 +36,11 @@ import time
 import aiohttp
 from aiohttp import web
 
-STORAGE_CUS = {"2107", "2105", "1750"}          # DS8000, ESS 800, DS6000 control unit types
+STORAGE_CUS = {"2107", "2105", "1750"}          # DS8000, ESS, DS6000 control unit types
+# control unit types that are a storage system's only when it says so (a
+# RAMAC 2 Array's 3990 LCUs and 6310 for its 9336 volumes); other devices on
+# them are ordinary DASD
+OLD_CUS = {"3990", "3880", "6310"}
 NAME_RE = re.compile(r"^[A-Z0-9][A-Z0-9_-]{0,7}$")
 FILE_RE = re.compile(r"^ds8k:([A-Za-z0-9][A-Za-z0-9_-]{0,7})/([0-9A-Fa-f]{4})$")
 CKD_TYPES = {"3390", "3380"}
@@ -123,6 +127,10 @@ class StorageSystems:
                         old = (st["info"] or {}).get("volumes", [])
                         first = not st["connected"]
                         st.update(connected=True, info=data, error="", since=st["since"] or time.time())
+                        cus = sorted(set(data.get("cu_types") or []) | set(data.get("fb_cu_types") or []))
+                        if c.get("cu_types") != cus:
+                            c["cu_types"] = cus             # known while the console cannot be reached
+                            self.se.config.save()
                         if first:
                             self.se.console.log_event("SE", f"Storage system {name} ({data.get('image_id')}) attached: "
                                                             f"{len(data.get('volumes', []))} volumes")
@@ -278,14 +286,16 @@ class StorageSystems:
         """For iocp.partition_devices: a DASD device on a storage control unit."""
         def resolve(d, devtype):
             cu = cfg["cus"].get(d["cus"][0], {})
-            if cu.get("unit") not in STORAGE_CUS:
+            unit = cu.get("unit")
+            if unit not in STORAGE_CUS and unit not in OLD_CUS:
                 return None
-            chpid = d["partitions"][image]
             name = None
             for key in cu["paths"]:
                 name = self.for_chpid(key.split(".")[-1])
                 if name:
                     break
+            if unit in OLD_CUS and (not name or unit not in self.cfg[name].get("cu_types", [])):
+                return None         # an ordinary 3990 / 6310 device (device map)
             if not name:
                 return None, (f"Device {d['devnum']}: control unit {d['cus'][0]} (UNIT={cu.get('unit')}) is not on a "
                               f"CHPID of a storage system (Storage Systems task); the device is not defined")
