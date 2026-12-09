@@ -12,7 +12,7 @@ live writes and Global Copy reach the secondary; the secondary's hosts
 cannot use targets until failoverpprc; pause/resume; a failed secondary
 suspends the pair and the primary's hosts carry on; `val_gui_pprc.py`:
 the Remote Mirror page on both consoles; keys hidden in the event log).
-**Step 12 in progress** (storage console models), split into:
+**Step 12 done** (storage console models), in these parts:
 
 * 12a done, validated (`val_models.py ess2105|ramac2`, DS8884 regressions
   `val_server.py`, `val_flash.py`): one back end, `storage.sh --model
@@ -51,8 +51,7 @@ the Remote Mirror page on both consoles; keys hidden in the event log).
   CKD volume's `cu` and the SE's client statement adds `cu=` (ESS volumes and
   DS8884 3380 volumes could not be used before). Also: device servers' CPU
   serial is now hex (from a hash of the serial).
-* Left for step 12: rerun regressions (`val_server.py`, `val_guest.py`,
-  `val_dynio.py`), commit, PDF rebuild, PR #7 description.
+* Regressions after the cu= fix: `val_server.py`, `val_guest.py`, `val_dynio.py` pass (dynamic I/O statements now carry cu=2107). ESS job and task-saved windows mask -pw and -remotekey (found by `val_ess.py`).
 
 Research: ESS manuals from ps-2.kev009.com (SC26-7346 Web Interface, SC26-7295,
 GC26-7294, Copy Services CLI SC26-7449 era, SG24-6424, SG24-5465); RAMAC only
@@ -88,7 +87,7 @@ or FB volumes cannot be reached from a client.
 | 9 | End-to-end test: two CPCs sharing volumes of one storage system | done, validated with a guest program (`examples/shared-volume-test`) |
 | 10 | done: Docs: finish `docs/guide/storage.md` (GUI, attaching, dynamic I/O, messages), README, CHANGES, screenshots; PR dev -> main | to do |
 | 11 | done, validated: Copy services: FlashCopy (freeze via tunnel + `sf+`, copy frozen base, `sf- vol merge`), Metro Mirror / Global Copy to a second storage console (forward SHRD_WRITE frames); `mkflash`/`mkpprc`...; never rsync a file Hercules has open | to do |
-| 12 | Storage console modes (asked by the user): IBM ESS 2105 "Shark" in S/390 mode (ESS Specialist-style interface, ESS CLI of its era, 3990-6 LCUs, 3390/3380, ESCON/FICON, CU type 2105) and RAMAC 2 Array for the S/370 era (3990-3 / 3880 emulation, 3380 volumes, and 9336 FBA volumes as the user asked (9336 attaches through a 6310 control unit), operator-panel / 3270-style configuration). Same back end; mode chosen at setup (e.g. `--model`). Research period manuals first | to do |
+| 12 | done, validated: Storage console modes (asked by the user): IBM ESS 2105 "Shark" in S/390 mode (ESS Specialist-style interface, ESS CLI of its era, 3990-6 LCUs, 3390/3380, ESCON/FICON, CU type 2105) and RAMAC 2 Array for the S/370 era (3990-3 / 3880 emulation, 3380 volumes, and 9336 FBA volumes as the user asked (9336 attaches through a 6310 control unit), operator-panel / 3270-style configuration). Same back end; mode chosen at setup (e.g. `--model`). Research period manuals first | to do |
 
 ## Design and decisions (from the user)
 
