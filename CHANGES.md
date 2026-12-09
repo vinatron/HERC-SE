@@ -35,6 +35,7 @@ their own version under Console Actions → What's New.
 - DSCLI: the ls/show/mk/ch/rm commands with DSCLI's report formats (default, delim, stanza, xml), banner, messages and return codes; embedded in the GUI, and the `dscli` program (interactive, single command, -script, profile).
 - Storage Systems (SE and HMC): attach a CPC with a host connection's attachment key. IOCP Mode maps a 2107 control unit's CUADD and UNITADD to a volume; profiles name volumes as `ds8k:NAME/LLVV`.
 - Dynamic I/O: running partitions get volumes attached and detached as they are created, deleted or expanded; Activate Dynamically makes an IOCDS active while the CPC runs (SE0085I, SE0086W).
+- Copy services: FlashCopy (mkflash, lsflash, rmflash, resyncflash, reverseflash) makes point-in-time copies of volumes while their hosts work, from a base file frozen by a Hercules shadow file; Metro Mirror and Global Copy (mkpprcpath, mkpprc, lspprc, pausepprc, resumepprc, rmpprc, failoverpprc) mirror volumes to another storage console, sending the hosts' own write requests; Copy Services > FlashCopy and Remote Mirror pages in the GUI. Passwords and keys are hidden in the event log.
 - `examples/shared-volume-test`: a standalone guest program that checks that two CPCs share a volume.
 - A sixth Hercules patch: a shared FBA device given as host:port:devnum works.
 

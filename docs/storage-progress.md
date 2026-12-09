@@ -5,21 +5,15 @@ from here. Branch: `dev`. Design and user decisions are at the end.
 
 ## Where to pick up
 
-**Steps 1-10 are done** (in PR #7). **Current: step 11, copy services.**
-11a FlashCopy back end done and validated (scratchpad `val_flash.py`: live
-device servers, guest programs as hosts; a host stays connected during the
-copy; the target keeps the point-in-time data after the source changes;
-shadow files merged; persist/record pairs, resyncflash, reverseflash,
-rmflash, FB pairs, refusals). Code: `hmcse/storage/flash.py` (freeze via
-the tunnel, sf+, dasdcopy of the frozen base, sf- merge), DSCLI mkflash /
-lsflash / rmflash / resyncflash / reverseflash (dscli.run_async: commands
-may be coroutines), model copy_volume_file / write_inhibited / rmvol checks.
-GUI Copy Services > FlashCopy page done and validated in Chromium
-(scratchpad `val_gui_flash.py`), chapter section written. **Next: 11b
-remote mirroring** (Metro Mirror / Global Copy to a second storage
-console: DSCLI mkpprcpath / lspprcpath / mkpprc / lspprc / rmpprc /
-pausepprc / resumepprc / failoverpprc; initial copy by the FlashCopy freeze
-and copy of the base file, then forward SHRD_WRITE frames from the tunnel).
+**Steps 1-11 are done** (in PR #7). Step 11 (copy services) validated:
+FlashCopy (`val_flash.py`, `val_gui_flash.py`) and remote mirror and copy
+(`val_pprc.py`: two storage consoles, guest programs as hosts; Metro Mirror
+live writes and Global Copy reach the secondary; the secondary's hosts
+cannot use targets until failoverpprc; pause/resume; a failed secondary
+suspends the pair and the primary's hosts carry on; `val_gui_pprc.py`:
+the Remote Mirror page on both consoles; keys hidden in the event log).
+**Next:** step 12, the ESS 2105 (S/390 mode) and RAMAC 2 (S/370 era, with
+9336) storage console modes: research the period manuals first.
 
 To validate what is done before going on:
 
@@ -48,7 +42,7 @@ or FB volumes cannot be reached from a client.
 | 8 | done, validated: Container (`docker` branch): storage role, compose service, GNS3 template and symbol; **add the shared FBA sscanf patch to `container/Dockerfile`** | to do |
 | 9 | End-to-end test: two CPCs sharing volumes of one storage system | done, validated with a guest program (`examples/shared-volume-test`) |
 | 10 | done: Docs: finish `docs/guide/storage.md` (GUI, attaching, dynamic I/O, messages), README, CHANGES, screenshots; PR dev -> main | to do |
-| 11 | Copy services: FlashCopy (freeze via tunnel + `sf+`, copy frozen base, `sf- vol merge`), Metro Mirror / Global Copy to a second storage console (forward SHRD_WRITE frames); `mkflash`/`mkpprc`...; never rsync a file Hercules has open | to do |
+| 11 | done, validated: Copy services: FlashCopy (freeze via tunnel + `sf+`, copy frozen base, `sf- vol merge`), Metro Mirror / Global Copy to a second storage console (forward SHRD_WRITE frames); `mkflash`/`mkpprc`...; never rsync a file Hercules has open | to do |
 | 12 | Storage console modes (asked by the user): IBM ESS 2105 "Shark" in S/390 mode (ESS Specialist-style interface, ESS CLI of its era, 3990-6 LCUs, 3390/3380, ESCON/FICON, CU type 2105) and RAMAC 2 Array for the S/370 era (3990-3 / 3880 emulation, 3380 volumes, and 9336 FBA volumes as the user asked (9336 attaches through a 6310 control unit), operator-panel / 3270-style configuration). Same back end; mode chosen at setup (e.g. `--model`). Research period manuals first | to do |
 
 ## Design and decisions (from the user)

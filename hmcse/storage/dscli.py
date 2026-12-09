@@ -19,6 +19,7 @@ tasks and the dscli client program.
 
 import asyncio
 import inspect
+import re
 import shlex
 import time
 from xml.sax.saxutils import escape
@@ -1227,6 +1228,14 @@ def c_help(st, s, a):
     return "\n".join("".join(n.ljust(16) for n in names[i:i + cols]).rstrip() for i in range(0, len(names), cols))
 
 
+SECRET_FLAGS = ("pw", "remotekey")
+
+
+def redacted(line: str) -> str:
+    """A command line as the event log keeps it: passwords and keys hidden."""
+    return re.sub(r"(-(?:%s))\s+(\"[^\"]*\"|'[^']*'|\S+)" % "|".join(SECRET_FLAGS), r"\1 ********", line, flags=re.I)
+
+
 NO_BANNER = {"help", "setoutput", "setenv", "echo", "ver"}
 
 
@@ -1269,7 +1278,7 @@ async def run_async(storage, sess: Session, line: str, confirmed: bool = False):
         if isinstance(text, str) and text.endswith("[y/n]:") and not confirmed:
             return "", RC_OK, text
         if a.cmd[:2] in ("mk", "ch", "rm", "se") and a.cmd not in ("setoutput", "setenv"):
-            storage.event("info", f"DSCLI: {line[:200]}", sess.user)
+            storage.event("info", f"DSCLI: {redacted(line)[:200]}", sess.user)
             storage.save()
         if sess.bnr and a.cmd not in NO_BANNER and text and not (a.has("bnr") and not a.onoff("bnr")):
             text = banner(storage) + "\n" + text

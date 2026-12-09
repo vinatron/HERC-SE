@@ -114,7 +114,7 @@ const MENU = [
   ["pools", "Pools", [["arrays", "Arrays by Pool"], ["volbypool", "Volumes by Pool"]]],
   ["volumes", "Volumes", [["volumes", "Volumes"], ["vollss", "Volumes by LSS"], ["volbyhost", "Volumes by Host"]]],
   ["hosts", "Hosts", [["hosts", "Hosts"], ["volgrps", "Volume Groups"]]],
-  ["copy", "Copy Services", [["flashcopy", "FlashCopy"]]],
+  ["copy", "Copy Services", [["flashcopy", "FlashCopy"], ["mirror", "Remote Mirror"]]],
   ["access", "Access", [["users", "Users"], ["roles", "Roles"]]],
   ["settings", "Settings", [["fcports", "Network"], ["sysset", "System"], ["devservers", "Device Servers"], ["prefs", "GUI Preferences"]]],
 ];
@@ -262,7 +262,7 @@ function runTask(title, commands, after) {
       for (let i = 0; i < commands.length; i++) {
         const c = commands[i];
         $(".status", v).textContent = `Running command ${i + 1} of ${commands.length}`;
-        pre.textContent += `dscli> ${c}\n`;
+        pre.textContent += `dscli> ${c.replace(/(-(?:pw|remotekey))\s+("[^"]*"|\S+)/gi, "$1 ********")}\n`;
         let r;
         try { r = await dscli(c); } catch (x) { r = { output: x.message, rc: 6 }; }
         pre.textContent += (r.output || "").split("\n").filter((l) => !l.startsWith("Date/Time:")).join("\n") + "\n";
@@ -898,7 +898,8 @@ PAGES.hosts = (p) => {
 function addHost() {
   let kind = "ficon";
   const v = dialog("Add Host", `<div class="tiles"><fieldset><legend>Host type</legend>
-      <div class="tile on" data-k="ficon">${DRAW.tiles.zhost}IBM Z (FICON)</div><div class="tile" data-k="fcp">${DRAW.tiles.ohost}Open Systems / FCP</div></fieldset></div>
+      <div class="tile on" data-k="ficon">${DRAW.tiles.zhost}IBM Z (FICON)</div><div class="tile" data-k="fcp">${DRAW.tiles.ohost}Open Systems / FCP</div>
+      <div class="tile" data-k="pprc">${DRAW.tiles.custom}Remote mirror peer</div></fieldset></div>
     <div class="form"><label>Name:</label><input type="text" name="name" maxlength="16" placeholder="for example the CPC's name">
       <label class="fcp hidden">Host type:</label><select class="fcp hidden" name="profile">${S.profiles.filter((p) => !p.includes("FICON")).map((p) => `<option>${esc(p)}</option>`).join("")}</select>
       <label class="fcp hidden">Host port WWPN:</label><input class="fcp hidden" type="text" name="wwpn" maxlength="16" placeholder="16 hexadecimal digits">
@@ -909,6 +910,7 @@ function addHost() {
       const name = val(v, "name");
       if (!name) throw new Error("Give the host a name.");
       const cmd = kind === "ficon" ? `mkhostconnect -profile "IBM System z - FICON" -host "${name}" "${name}"`
+        : kind === "pprc" ? `mkhostconnect -profile "HERC-SE Remote Mirror" -host "${name}" "${name}"`
         : `mkhostconnect -wwname ${val(v, "wwpn")} -profile "${val(v, "profile")}"${val(v, "vg") ? ` -volgrp ${val(v, "vg")}` : ""} "${name}"`;
       runTask("Add Host", [cmd], (ok) => { if (ok) { const h = S.hosts.find((x) => x.name === name); if (h) showKey(h); } });
     }], ["Cancel", null, true]]);
@@ -1001,6 +1003,84 @@ function flashPairs(v) {
   const a = ids.indexOf(val(v, "src")), b = ids.indexOf(val(v, "srcend")), t = ids.indexOf(val(v, "tgt"));
   if (a < 0 || b < a || t < 0) return [];
   return ids.slice(a, b + 1).map((s, i) => `${s}:${ids[t + i] || "?"}`);
+}
+
+PAGES.mirror = (p) => {
+  p.innerHTML = `<h3>Remote Mirror and Copy</h3><p class="muted" style="margin-top:-4px">Metro Mirror (synchronous) and Global Copy to another storage console. A path says how to reach it: its address and the key of a <b>HERC-SE Remote Mirror</b> host connection made there for this storage system.</p><h4>Paths</h4>`;
+  grid(p, {
+    cols: [{ h: "Source LSS", k: "srclss" }, { h: "Target LSS", k: "tgtlss" }, { h: "Remote storage system", k: "remotedev" },
+      { h: "Remote WWNN", k: "wwnn" }, { h: "Ports", text: (x) => x.ports.join(", ") }, { h: "Remote console", k: "url" }],
+    rows: S.pprc_paths, key: (x) => x.id, filter: false, empty: "No paths",
+    toolbar: [["&#x2795; Create Path", createPath, can(...LOGIC)]],
+    actions: (sel) => [["Create path", createPath, can(...LOGIC)],
+      ["Remove", () => confirmTask(`Remove path ${sel[0].srclss}:${sel[0].tgtlss} to ${sel[0].remotedev}?`, "Remove path",
+        [`rmpprcpath -quiet -remotedev ${sel[0].remotedev} ${sel[0].srclss}:${sel[0].tgtlss}`]), can(...LOGIC) && sel.length === 1]],
+  });
+  const h = document.createElement("h4");
+  h.textContent = "Volume pairs";
+  p.appendChild(h);
+  const rows = S.pprc.map((x) => ({ ...x, role: "Primary" })).concat(S.pprc_secondary.map((x) => ({
+    id: `${String(x.primary).split("/").pop()}:${x.id}`, source: String(x.primary).split("/").pop(), target: x.id, role: "Secondary",
+    state: x.state, reason: "-", type: x.type, remotedev: String(x.primary).split("/")[0] })));
+  const tname = { mmir: "Metro Mirror", gcp: "Global Copy" };
+  grid(p, {
+    cols: [{ h: "Pair", k: "id" }, { h: "This system is", k: "role" }, { h: "Type", text: (x) => tname[x.type] || "-" },
+      { h: "State", html: (x) => (/Full Duplex/.test(x.state) ? `<span class="ok">${esc(x.state)}</span>` : /Suspended/.test(x.state) ? `<span class="warn">${esc(x.state)}</span>` : esc(x.state)) },
+      { h: "Reason", text: (x) => x.reason || "-" }, { h: "Remote storage system", k: "remotedev" }],
+    rows, key: (x) => x.id, empty: "No pairs",
+    toolbar: [["&#x2795; Create Pairs", createPairs, can(...LOGIC) && S.pprc_paths.length > 0]],
+    actions: (sel) => {
+      const prim = sel.filter((x) => x.role === "Primary"), sec = sel.filter((x) => x.role === "Secondary");
+      const dev = sel[0]?.remotedev;
+      return [["Create pairs", createPairs, can(...LOGIC) && S.pprc_paths.length > 0], "-",
+        ["Suspend", () => runTask("Suspend pairs", [`pausepprc -remotedev ${dev} ${prim.map((x) => x.id).join(" ")}`]),
+          can(...LOGIC) && prim.length === sel.length && sel.length > 0 && prim.every((x) => x.state === "Full Duplex")],
+        ["Resume (copy again)", () => runTask("Resume pairs", [`resumepprc -remotedev ${dev} ${prim.map((x) => x.id).join(" ")}`]),
+          can(...LOGIC) && prim.length === sel.length && sel.length > 0 && prim.every((x) => x.state === "Suspended")],
+        ["Remove pairs", () => confirmTask(`Remove pairs ${prim.map((x) => x.id).join(", ")}? Both volumes keep their data.`, "Remove pairs",
+          [`rmpprc -quiet -remotedev ${dev} ${prim.map((x) => x.id).join(" ")}`]), can(...LOGIC) && prim.length === sel.length && sel.length > 0],
+        "-",
+        ["Failover (make the targets usable here)", () => confirmTask(`Make ${sec.map((x) => x.target).join(", ")} usable by this storage system's hosts? Do it when the primary is lost, or to test the secondary.`,
+          "Failover", [`failoverpprc -remotedev ${dev} -type ${sec[0].type || "mmir"} ${sec.map((x) => `${x.target}:${x.source}`).join(" ")}`]),
+          can(...LOGIC) && sec.length === sel.length && sel.length > 0 && sec.every((x) => x.state === "Target Full Duplex")]];
+    },
+  });
+};
+
+function createPath() {
+  const lss = S.lcus.map((l) => l.id).concat(S.lss_fb.map((l) => l.id));
+  dialog("Create Path", `<div class="form">
+      <label>Source LSS:</label><select name="src">${lss.map((l) => `<option>${l}</option>`).join("")}</select>
+      <label>Target LSS:</label><input type="text" name="tgt" maxlength="2" placeholder="for example 80">
+      <label>Remote storage image:</label><input type="text" name="dev" placeholder="IBM.2107-75xxxxx">
+      <label>Remote WWNN:</label><input type="text" name="wwnn" placeholder="optional, checked when given">
+      <label>Remote console:</label><input type="text" name="url" value="http://">
+      <label>Attachment key:</label><input type="password" name="key">
+      <span class="hint">The key of a host connection of type HERC-SE Remote Mirror on the remote storage console.</span>
+      <label>Ports:</label><input type="text" name="ports" value="I0100:I0100"></div>`,
+    [["Create", (v) => {
+      runTask("Create Path", [`mkpprcpath -remotedev ${val(v, "dev")}${val(v, "wwnn") ? ` -remotewwnn ${val(v, "wwnn")}` : ""} -srclss ${val(v, "src")} -tgtlss ${val(v, "tgt") || val(v, "src")} -remoteurl ${val(v, "url")} -remotekey ${val(v, "key")} ${val(v, "ports")}`]);
+    }], ["Cancel", null, true]]);
+}
+
+function createPairs() {
+  const vols = S.volumes.filter((v) => v.kind !== "alias");
+  const devs = [...new Set(S.pprc_paths.map((x) => x.remotedev))];
+  dialog("Create Pairs", `<div class="tiles"><fieldset><legend>Type</legend>
+      <label class="tile on" style="height:auto;padding:8px"><input type="radio" name="type" value="mmir" checked> Metro Mirror<br><small class="muted">synchronous</small></label>
+      <label class="tile" style="height:auto;padding:8px"><input type="radio" name="type" value="gcp"> Global Copy<br><small class="muted">asynchronous</small></label></fieldset></div>
+    <div class="form"><label>Remote storage image:</label><select name="dev">${devs.map((d) => `<option>${d}</option>`).join("")}</select>
+      <label>Source volumes:</label><span><select name="src">${vols.map((v) => `<option>${v.id}</option>`).join("")}</select> to <select name="srcend">${vols.map((v) => `<option>${v.id}</option>`).join("")}</select></span>
+      <label>First target volume:</label><input type="text" name="tgt" maxlength="4" placeholder="the remote volume ID, for example 8000">
+      <span class="hint">Each source is paired with the next remote volume in order. The remote volumes must exist and be at least as large; while they are targets, the remote system's hosts cannot use them.</span></div>`,
+    [["Create", (v) => {
+      const ids = vols.map((x) => x.id), a = ids.indexOf(val(v, "src")), b = ids.indexOf(val(v, "srcend"));
+      const t0 = parseInt(val(v, "tgt"), 16);
+      if (a < 0 || b < a || Number.isNaN(t0)) throw new Error("Choose the source volumes and the first target volume.");
+      const pairs = ids.slice(a, b + 1).map((s, i) => `${s}:${(t0 + i).toString(16).toUpperCase().padStart(4, "0")}`);
+      const type = v.querySelector("[name=type]:checked").value;
+      runTask("Create Pairs", [`mkpprc -remotedev ${val(v, "dev")} -type ${type} ${pairs.join(" ")}`]);
+    }], ["Cancel", null, true]]);
 }
 
 // --- access
