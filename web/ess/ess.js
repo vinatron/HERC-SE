@@ -80,9 +80,10 @@ async function job(title, fn) {
   show(PAGE);
   await dialog(title, `<p class="${ok ? "ok" : "err"}">${ok ? "The configuration update completed successfully."
     : "The configuration update did not complete."}</p>
-    <pre>${log.map((l) => (l.cmd ? `dscli> ${esc(l.cmd)}\n` : "") + esc(l.out)).join("\n")}</pre>`);
+    <pre>${log.map((l) => (l.cmd ? `dscli> ${esc(masked(l.cmd))}\n` : "") + esc(l.out)).join("\n")}</pre>`);
   return ok;
 }
+const masked = (cmd) => cmd.replace(/(-remotekey|-pw)\s+("[^"]*"|\S+)/g, "$1 ********");
 const idOf = (out, re) => (out.match(re) || [])[1];
 
 // --------------------------------------------------------------- logon
@@ -790,7 +791,7 @@ async function saveTask(name, desc, commands, group) {
     await api(`/api/cs/tasks/${encodeURIComponent(name)}`, { method: "PUT", body: group ? { desc, group } : { desc, commands } });
     await refresh();
     show("copy");
-    await dialog("ESS Copy Services", `<p class="ok">Task ${esc(name)} was saved.</p><pre>${esc((commands || group).join("\n"))}</pre>`);
+    await dialog("ESS Copy Services", `<p class="ok">Task ${esc(name)} was saved.</p><pre>${esc((commands || group).join("\n").split("\n").map(masked).join("\n"))}</pre>`);
   } catch (e) { await dialog("ESS Copy Services", `<p class="err">${esc(e.message)}</p>`); }
 }
 
