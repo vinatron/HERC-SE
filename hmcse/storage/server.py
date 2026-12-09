@@ -25,6 +25,7 @@ import asyncio
 import hmac
 import json
 import os
+import re
 import secrets
 import struct
 import sys
@@ -40,6 +41,9 @@ from .devices import SHRD_READ, SHRD_START, SHRD_WRITE, DeviceServers
 from .flash import FlashCopy
 from .pprc import RemoteMirror
 from .model import GROUP_NAMES, IOPORTS, MAINFRAME, MODELS, PROFILES, VOLGRP_TYPES, DSError, Storage
+
+CS_COMMANDS = {"mkflash", "rmflash", "resyncflash", "reverseflash", "mkpprcpath", "rmpprcpath", "mkpprc",
+               "pausepprc", "resumepprc", "rmpprc", "failoverpprc"}
 
 WEB = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "web")
 SESSION_IDLE = 30 * 60
@@ -231,6 +235,92 @@ class StorageConsole:
             return web.json_response({"error": "No such host connection"}, status=404)
         return web.json_response({"key": h["key"]})
 
+    # ------------------------------------------- copy services tasks (ESS)
+    #
+    # The ESS Copy Services panels save what they would do as a named task;
+    # the ESS Copy Services CLI (rsExecuteTask.sh) runs saved tasks.  A task
+    # is DSCLI copy services command lines, or a group of other tasks.
+
+    def _cs_tasks(self) -> dict:
+        return self.d.setdefault("cs_tasks", {})
+
+    def _task_lines(self, name: str, seen=()) -> list:
+        t = self._cs_tasks().get(name)
+        if not t:
+            raise web.HTTPNotFound(text=json.dumps({"error": f"There is no task {name}"}), content_type="application/json")
+        if t.get("group"):
+            out = []
+            for sub in t["group"]:
+                if sub in seen:
+                    continue
+                out += self._task_lines(sub, seen + (name,))
+            return out
+        return list(t["commands"])
+
+    async def cs_tasks(self, request):
+        self.require(request)
+        return web.json_response([{"name": k, "desc": t.get("desc", ""), "group": t.get("group"),
+                                   "commands": [dscli.redacted(c) for c in t.get("commands", [])],
+                                   "created": t.get("created"), "last_run": t.get("last_run"),
+                                   "last_rc": t.get("last_rc")} for k, t in sorted(self._cs_tasks().items())])
+
+    async def cs_task_put(self, request):
+        s = self.require(request, {"admin", "op_copy_services"})
+        name = request.match_info["name"]
+        if not re.match(r"^[A-Za-z0-9_.#@$-]{1,16}$", name):
+            return web.json_response({"error": "A task name is 1-16 letters, digits and _ . - # @ $"}, status=400)
+        body = await request.json()
+        group = body.get("group")
+        if group:
+            if not isinstance(group, list) or not all(g in self._cs_tasks() and g != name for g in group):
+                return web.json_response({"error": "A group task holds other saved tasks"}, status=400)
+            rec = {"group": [str(g) for g in group]}
+        else:
+            cmds = [str(c).strip() for c in body.get("commands") or [] if str(c).strip()]
+            if not cmds:
+                return web.json_response({"error": "A task holds at least one copy services command"}, status=400)
+            for c in cmds:
+                if c.split()[0].lower() not in CS_COMMANDS:
+                    return web.json_response({"error": f"{c.split()[0]} is not a copy services command"}, status=400)
+            rec = {"commands": cmds}
+        rec.update(desc=str(body.get("desc", ""))[:64], created=time.time())
+        self._cs_tasks()[name] = rec
+        self.storage.event("info", f"Copy services task {name} saved", s["user"])
+        self.storage.save()
+        self.storage.notify("task", name)
+        return web.json_response({"ok": True})
+
+    async def cs_task_delete(self, request):
+        s = self.require(request, {"admin", "op_copy_services"})
+        name = request.match_info["name"]
+        if self._cs_tasks().pop(name, None) is None:
+            return web.json_response({"error": f"There is no task {name}"}, status=404)
+        for t in self._cs_tasks().values():
+            if t.get("group") and name in t["group"]:
+                t["group"].remove(name)
+        self.storage.event("info", f"Copy services task {name} removed", s["user"])
+        self.storage.save()
+        self.storage.notify("task", name)
+        return web.json_response({"ok": True})
+
+    async def cs_task_run(self, request):
+        s = self.require(request, {"admin", "op_copy_services"})
+        name = request.match_info["name"]
+        lines = self._task_lines(name)
+        out, rc = [], 0
+        for line in lines:
+            text, rc, _ = await dscli.run_async(self.storage, s["dscli"], line, True)
+            out.append({"command": dscli.redacted(line), "output": text, "rc": rc})
+            if rc:
+                break
+        t = self._cs_tasks().get(name)
+        if t:
+            t.update(last_run=time.time(), last_rc=rc)
+        self.storage.event("info" if not rc else "warning",
+                           f"Copy services task {name} {'completed' if not rc else 'failed'}", s["user"])
+        self.storage.save()
+        return web.json_response({"ok": not rc, "rc": rc, "results": out})
+
     async def settings(self, request):
         s = self.require(request, {"admin"})
         body = await request.json()
@@ -287,6 +377,9 @@ class StorageConsole:
                    "online": self.devices.port_of(vid) is not None}
             if v["kind"] == "ckd":
                 rec.update(devtype=v["datatype"].split("-")[0], cyl=v["cyl"], ss=self.d["lcus"][vid[:2]]["ss"])
+                # the client must name the server's control unit (Hercules
+                # refuses a shared CKD device whose CU type differs)
+                rec["cu"] = st.cu_option(v)
             else:
                 rec.update(devtype="9336", blocks=v["blocks"])
             out.append(rec)
@@ -504,6 +597,10 @@ class StorageConsole:
         r.add_get("/api/attach/info", self.attach_get)
         r.add_get("/api/attach/events", self.attach_events)
         r.add_get("/api/attach/tunnel", self.attach_tunnel)
+        r.add_get("/api/cs/tasks", self.cs_tasks)
+        r.add_put("/api/cs/tasks/{name}", self.cs_task_put)
+        r.add_delete("/api/cs/tasks/{name}", self.cs_task_delete)
+        r.add_post("/api/cs/tasks/{name}/run", self.cs_task_run)
         r.add_put("/api/pprc/{vid}", self.pprc_put)
         r.add_delete("/api/pprc/{vid}", self.pprc_delete)
         app.on_startup.append(self.startup)

@@ -251,7 +251,8 @@ class StorageSystems:
                           f"{'CKD' if v['kind'] == 'ckd' else 'FB'} volume, not a {devtype}; the device is not defined")
         if not v.get("online"):
             return None, f"Device {devnum}: volume {vid} of {name} is not online; the device is not defined"
-        return f"{devnum} {devtype} 127.0.0.1:{c['port']}:{vid}", None
+        cu = f" cu={v['cu']}" if v.get("cu") and want_ckd else ""
+        return f"{devnum} {devtype} 127.0.0.1:{c['port']}:{vid}{cu}", None
 
     def resolve_lines(self, lines: list) -> tuple[list, list, set]:
         """Replace profile / device map statements whose file is
@@ -299,6 +300,10 @@ class StorageSystems:
             if not name:
                 return None, (f"Device {d['devnum']}: control unit {d['cus'][0]} (UNIT={cu.get('unit')}) is not on a "
                               f"CHPID of a storage system (Storage Systems task); the device is not defined")
+            known = self.cfg[name].get("cu_types")
+            if known and unit not in known:
+                return None, (f"Device {d['devnum']}: control unit {d['cus'][0]} is UNIT={unit}, but storage system "
+                              f"{name} is reached as UNIT={'/'.join(known)}; the device is not defined")
             vid = (cu.get("cuadd") or "00") + d["unitadd"]
             return self.client(name, d["devnum"], devtype, vid)
         return resolve

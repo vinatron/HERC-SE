@@ -26,14 +26,33 @@ the Remote Mirror page on both consoles; keys hidden in the event log).
   SE side: a RAMAC's 3990 / 6310 control units are its volumes (CUADD +
   UNITADD) when the console says so (`cu_types` in attach info, kept in the
   SE config); other 3990/6310 devices stay ordinary DASD.
-* 12b next: ESS Specialist-style console (`web/ess/`: Welcome, Status,
-  Storage Allocation, S/390 Storage with Configure LCU / Configure CKD Disk
-  Group / Add CKD Volumes, Open Systems Storage, Users, Copy Services with
-  Volumes, Paths, Tasks) and the ESS Copy Services CLI (`rsExecuteTask.sh`,
-  `rsQuery.sh`, `rsQueryComplete.sh`, `rsList2105s.sh`, `rsTestConnection.sh`,
-  `rsPrimeServer.sh`) running saved tasks (stored DSCLI lines).
-* 12c: RAMAC 2 console (`web/ramac/`, 3270-style operator panels).
-* 12d: SE end-to-end test (IOCP 2105 and 3990/6310), docs, screenshots.
+* 12b done, validated (`val_ess.py` + `val_ess.js`: two ESS consoles; the
+  Specialist panels in Chromium: Configure LCU, CKD disk group, Add Volumes
+  (3390-3 x2, 3380-track), PAV aliases FF/FE, ESCON and AIX hosts, FB disk
+  group and volume assigned through a volume group, attachment key,
+  FlashCopy Do It, path saved as a task and run, PPRC pair saved as a task,
+  user; then `esscli/rs*.sh`: rsTestConnection (ok, rc 40), rsExecuteTask
+  (wrong password rc 2, no user rc 1, run, unknown task rc 80),
+  rsQueryComplete 100 %, rsQuery (primary full duplex; rc 25 not found),
+  rsList2105s, rsPrimeServer via backup server; key not in the event log).
+  Server: `/api/cs/tasks` (saved tasks: DSCLI copy services lines or groups).
+* 12c done, validated (`val_ramac.py` + `val_ramac.js`): the RAMAC 2 3270-style
+  console: logon with first password change, LCUs (3990-3, 3990-6), drawers
+  (LCU / FBA group / release, bad input refused), CKD ADD/DEL (3390-3 with
+  VOLSER prefix, 3380-K; 3390-9 refused), FBA 9336-10/-20 (LSS 10-1F), channel
+  attachments with KEY, users, help, log off; all volumes online.
+* 12d done, validated: `val_ramac_se.py` (SE resolver: UNIT=3990 CUADD 00 ->
+  volume 00uu, UNIT=6310 CUADD 10 -> 9336 volume 10uu, wrong type refused,
+  3990 on other CHPIDs left to the device map, UNIT=2105 on a RAMAC CHPID
+  refused; ds8k:RAMAC1/... lines; guest write/read 600D on 3390 and 3380 via
+  the tunnel) and `val_cu.py ess2105|ds8884`. **Bug found and fixed:** the
+  Hercules shared client checks the server's CU type, and takes its own from
+  its device table (3390 -> 2107, 3380 -> 3880): attach info now gives each
+  CKD volume's `cu` and the SE's client statement adds `cu=` (ESS volumes and
+  DS8884 3380 volumes could not be used before). Also: device servers' CPU
+  serial is now hex (from a hash of the serial).
+* Left for step 12: rerun regressions (`val_server.py`, `val_guest.py`,
+  `val_dynio.py`), commit, PDF rebuild, PR #7 description.
 
 Research: ESS manuals from ps-2.kev009.com (SC26-7346 Web Interface, SC26-7295,
 GC26-7294, Copy Services CLI SC26-7449 era, SG24-6424, SG24-5465); RAMAC only

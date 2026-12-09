@@ -20,6 +20,7 @@ CPC, and the HMC's Shared DASD Server.
  12. Dynamic I/O (done)
  13. Messages and limits
  14. Checking shared volumes (done: examples/shared-volume-test)
+ 15. Storage system models: ESS 2105, RAMAC 2 (done)
 -->
 
 ## Concepts
@@ -127,7 +128,9 @@ volumes and attached to both CPCs (see `container/README.md`), and
 The first time it starts, the storage system is as delivered: array sites
 S1-S8, sixteen host ports (I0000-I0033 FICON, I0100-I0133 SCSI-FCP), no arrays,
 pools or volumes, and the user ID `admin`. It is given a serial number of its
-own (`75xxxxx`), so its storage image ID is `IBM.2107-75xxxxx`.
+own (`75xxxxx`), so its storage image ID is `IBM.2107-75xxxxx`. With
+`--model ess2105` or `--model ramac2` it is an ESS 2105 or a RAMAC 2 Array
+instead (see [Storage system models](#storage-system-models-ess-2105-and-ramac-2)).
 
 ## Logging on
 
@@ -674,6 +677,158 @@ pairs in the other direction), Global Mirror sessions, consistency groups
 across pairs (`-consistgrp`), and copy services between LSSs of one storage
 system. Writes made while a pair is suspended are not tracked, so a resume
 copies the whole volume.
+
+## Storage system models: ESS 2105 and RAMAC 2
+
+The storage console can also be an older storage system, for the S/390 and
+S/370 eras. The model is chosen when the storage system is set up, with
+`--model`, and kept: a storage system that has arrays, LCUs or volumes keeps
+its model.
+
+```sh
+./storage.sh --model ess2105 --port 9970 --config ~/.hmcse/ess.json --data ~/.hmcse/ess
+./storage.sh --model ramac2  --port 9970 --config ~/.hmcse/ramac.json --data ~/.hmcse/ramac
+```
+
+| | DS8884 (`ds8884`, default) | ESS 2105-F20 (`ess2105`) | RAMAC 2 Array (`ramac2`) |
+|---|---|---|---|
+| Storage image | `IBM.2107-75xxxxx` | `IBM.2105-FCxxxxx` | `IBM.9394-02xxxxx` |
+| Console | Storage Management GUI | ESS Specialist | Operator console (3270 style) |
+| Command line | DSCLI | DSCLI, and the ESS Copy Services CLI (`esscli/rs*.sh`) | DSCLI |
+| LCUs | 00-FE: 3990-3, 3990-TPF, 3990-6, BS2000 | 00-0F: 3990-3, 3990-3 TPF, 3990-6 | 00-0F: 3990-3, 3990-6 |
+| IOCP control unit | `UNIT=2107` | `UNIT=2105` | `UNIT=3990` (CKD), `UNIT=6310` (9336) |
+| Hercules `cu=` | 2107 | 2105 | the LCU's type: 3990-3 or 3990-6 |
+| CKD volumes | 3390, 3390-A up to 65520 cylinders; 3380 (2226, 3339) | 3390 up to 10017 cylinders (3390-9); 3380-track (2226, 3339) | 3390-1/2/3 (up to 3339 cylinders); 3380-J, -E, -K (885, 1770, 2655) |
+| FB volumes | FB 512, up to 16 TiB (9336 to Hercules) | FB 512 (9336 to Hercules) | 9336-10 (920,115 blocks) and 9336-20 (1,672,881 blocks) |
+| RAID | 5, 6, 10 | 5 | 5 |
+| Copy services | FlashCopy, Metro Mirror, Global Copy | FlashCopy, PPRC, PPRC Extended Distance | none |
+| Host profiles | FICON, open systems, remote mirror peer | S/390 ESCON, FICON, open systems, remote mirror peer | S/370 channel (sees CKD and 9336 volumes) |
+
+The DS8000 Storage Management GUI is still there for every model, at
+`http://host:9970/?gui=ds`, and the DSCLI works with every model, with that
+model's rules.
+
+### The ESS Specialist (ess2105)
+
+The ESS console is in the manner of the ESS Specialist of the 2105 E and F
+models: a navigation frame (Introduction, Status, Problem Notification,
+Communications, Storage Allocation, Users, Licensed Internal Code, Copy
+Services) beside the panels. Each change is made with DSCLI commands, which
+the window that reports the change shows.
+
+| | |
+|---|---|
+| ![ESS Specialist Welcome](screenshots/110-ess-welcome.png) | ![S/390 Storage](screenshots/111-ess-s390.png) |
+
+* **Storage Allocation** draws the host systems, the host adapter ports and
+  the disk groups of the two clusters; its buttons open **S/390 Storage** and
+  **Open System Storage**.
+* **S/390 Storage** lists the 16 LCUs (location, emulation, SSID, device IDs,
+  disk groups, free cylinders) and the devices of the LCU selected.
+  *Configure LCU* sets the emulation mode and SSID (`mklcu`, `chlcu`).
+  *Configure CKD Disk Groups* makes an array site a RAID-5 array for that
+  LCU: an array, a rank and the extent pool `LCU nn`. *Add CKD Volumes* takes
+  the volume types and counts of the Add Volumes panel (3390-1, -2, -3, -9, a
+  custom size, or 3380-track volumes) and makes them in the LCU's next free
+  unit addresses. *Modify PAV Assignments* gives base volumes alias addresses
+  from FF downward.
+* **Open System Storage** lists the host systems (S/390 ESCON and FICON hosts
+  as well as open hosts); *Modify Host Systems* adds and removes them,
+  *Attachment Key* shows what a Support Element needs, *Configure Host Adapter
+  Ports* sets the port protocols, *Configure Fixed Block Disk Groups* and *Add
+  Volumes* make FB volumes (LSS 10 and 11) and assign them to an open host.
+* **Users** has the ESS access levels: View, Operation (copy services),
+  Configuration and Administration.
+* **Copy Services** has the ESS Copy Services panels. *Volumes*: choose a
+  source LSS and volume and a target storage server, LSS and volume (a
+  remote one is any storage system a path leads to), then *Select Task Type*:
+  establish or withdraw a FlashCopy pair, establish a synchronous PPRC or a
+  PPRC Extended Distance pair, suspend, re-establish or terminate a PPRC
+  pair. *Do It* runs it; *Save* keeps it as a named task. *Paths* establishes
+  PPRC paths to another storage console (its address, image, target LSS and
+  the attachment key of its "HERC-SE Remote Mirror" host). *Tasks* runs,
+  groups and removes saved tasks. *Logical Subsystems* and *Configuration*
+  show the LSSs, pairs and servers.
+
+![Copy Services tasks](screenshots/113-ess-copy-tasks.png)
+
+In IOCP mode an ESS LCU is `CNTLUNIT ... UNIT=2105,CUADD=nn`, and its devices
+`IODEVICE ... UNIT=3390,UNITADD=uu` are volumes `nnuu`, over the CHPIDs given
+in the SE's Storage Systems task, as for the DS8884.
+
+### The ESS Copy Services CLI
+
+`esscli/` holds the commands of the ESS Copy Services command-line
+interface. They sign on to the storage console as one of its users and run
+the tasks saved in the Copy Services panels:
+
+```sh
+esscli/rsTestConnection.sh -v -s ess01:9970
+esscli/rsExecuteTask.sh -v -u admin -p secret -s ess01:9970 flash_db2 pprc_db2
+esscli/rsQueryComplete.sh -v -a ~/ess.sec -m 1 -t 100 -s ess01:9970 pprc_db2
+esscli/rsQuery.sh -v -a ~/ess.sec -q 0000F2A1 -s ess01:9970
+esscli/rsList2105s.sh -s ess01:9970 -u admin -p secret
+esscli/rsPrimeServer.sh -a ~/ess.sec -s ess01:9970 -b ess02:9970
+```
+
+| Flag | Meaning |
+|---|---|
+| `-s`, `-b` | The primary and backup Copy Services server (a host name or host:port; port 9970 when none is given). The backup is tried when the primary cannot be reached. |
+| `-u`, `-p`, `-a` | A user and password of the storage console, or a file holding `user password`. |
+| `-v` | Show every response of the server; otherwise only the results. |
+| `-q`, `-f` (rsQuery) | One volume, or a file of volumes (one or two per line). A volume is its serial (volume ID and the last four characters of the storage serial, as rsList2105s shows) or the volume ID. |
+| `-m`, `-t` (rsQueryComplete) | Minutes between samples (default 1) and the percentage of the task's PPRC pairs in full duplex to wait for (default 100). |
+
+The return codes are those of the ESS CLI: 0 successful; 1 and 2 no user or
+password (or a wrong one); 3 no server; 4 no task; 10-27 errors in the
+command line or files (25: a volume was not found); 40-45 the server cannot
+be reached; 50 the heartbeat failed; 80 the command failed (a task that is
+not saved, or one whose commands failed).
+
+### The RAMAC 2 operator console (ramac2)
+
+The RAMAC console is a 3270-style display of 24 rows and 80 columns, in the
+style of the operator panels of the period (the RAMAC's own manual, *Using
+the IBM RAMAC Array Subsystem*, GC26-7005, was not available, so the panels
+are not a copy of the subsystem's). Type in the fields and press Enter; F1
+is help, F3 ends a panel (on the menu, logs off), F7 and F8 scroll, F12
+cancels. On any command line, `=n` jumps to option *n* of the menu.
+
+| | |
+|---|---|
+| ![RAMAC menu](screenshots/114-ramac-menu.png) | ![CKD devices](screenshots/115-ramac-ckd.png) |
+
+| Option | Panel | What it does |
+|---|---|---|
+| 1 | Subsystem status | The drawers, LCUs, devices, channel attachments and active paths. |
+| 2 | Array drawer configuration | Each drawer (array site) becomes a RAID-5 array for an LCU's CKD devices (type the LCU number) or for FBA group 0 or 1 (`F0`, `F1`); `--` releases an unused drawer. |
+| 3 | Storage control (LCU) definition | LCUs 00-0F, as 3990-3 or 3990-6 storage controls, with their SSIDs. |
+| 4 | CKD device definition | `ADD ua type [COUNT n] [VOLSER xx]` with type 3390-1, -2, -3, 3380-J, -E, -K; `DEL ua [ua2]`. |
+| 5 | FBA device definition | 9336 devices for a 6310 control unit: `ADD lluu 9336-10|9336-20 [COUNT n]` in LSS 10-1F (even LSSs in FBA group 0, odd in group 1); `DEL lluu`. |
+| 6 | Channel attachments | One for each CPC: `ADD name`, `DEL id`, and `KEY id` shows the attachment key its Support Element needs. |
+| 7 | Operator user IDs | `ADD userid VIEW|OPER|CONFIG|ADMIN` with the password field, `DEL userid`, `PW userid`. |
+| 8 | Event log | The subsystem's events. |
+
+![Array drawers](screenshots/116-ramac-arrays.png)
+
+A RAMAC's devices reach S/370 and S/390 partitions through the SE's Storage
+Systems task like any storage system's. In IOCP mode an LCU is a 3990 storage
+control and the FBA devices sit on a 6310:
+
+```
+CNTLUNIT CUNUMBR=0300,PATH=((CSS(0),20)),UNIT=3990,CUADD=00,UNITADD=((00,16))
+IODEVICE ADDRESS=(300,16),CUNUMBR=0300,UNIT=3390,UNITADD=00
+CNTLUNIT CUNUMBR=0310,PATH=((CSS(0),20)),UNIT=6310,CUADD=10,UNITADD=((00,8))
+IODEVICE ADDRESS=(310,8),CUNUMBR=0310,UNIT=9336,UNITADD=00
+```
+
+Device 0300 is volume 0000 and device 0310 is the 9336 volume 1000. A 3990 or
+6310 control unit is the RAMAC's only when its CHPIDs are those of a RAMAC
+storage system in the Storage Systems task (or no CHPIDs are listed there);
+the SE learns that from the console and remembers it. Other 3990 and 6310
+devices are ordinary DASD from the device map, as before. In an image profile,
+`0300 3390 ds8k:RAMAC1/0000` and `0310 9336 ds8k:RAMAC1/1000` name the same
+volumes.
 
 ## The DSCLI
 

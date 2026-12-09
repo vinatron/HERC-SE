@@ -34,7 +34,7 @@ const when = (t) => (t ? new Date(t * 1000).toLocaleString() : "-");
 
 async function start() {
   INFO = await api("/api/info", { anon: true });
-  document.title = `${INFO.name} - DS8884 Storage Management`;
+  document.title = `${INFO.name} - ${INFO.label || "DS8884"} Storage Management`;
   if (INFO.session && !INFO.session.must_change) return enterShell();
   showLogon();
 }
@@ -45,7 +45,7 @@ function showLogon(message = "", stage = "logon", ctx = {}) {
   L.classList.remove("hidden");
   const change = stage === "change";
   L.innerHTML = `<div class="logon-card">
-    <h1>DS8884</h1><h2>Storage Management<span>(${esc(INFO.name)})</span></h2>
+    <h1>${esc(INFO.label || "DS8884")}</h1><h2>Storage Management<span>(${esc(INFO.name)})</span></h2>
     <form autocomplete="off">
       ${change ? `<div style="font-size:12px;color:#fd8">Your password has expired. Choose a new password.</div>
         <label>New password:</label><input type="password" name="new" autofocus>
@@ -124,7 +124,7 @@ function buildChrome() {
   const me = S.me;
   const role = S.roles.find((r) => r.id === me.groups[0])?.name || me.groups[0];
   $("#titlebar").innerHTML = `<span class="home" title="System">${DRAW.icons.home}<span>${esc(S.system.name)}</span></span>
-    <span class="crumb"></span><span class="center">${esc(S.system.image_id)} &middot; DS8884 (2834-984)</span>
+    <span class="crumb"></span><span class="center">${esc(S.system.image_id)} &middot; ${esc(S.system.label)} (${esc(S.system.mtm)})</span>
     <span class="user">${esc(me.user)} (${esc(role)}) &#x25BE;</span><span class="help" title="Help">?</span>`;
   $("#titlebar .home").onclick = () => show("system");
   $("#titlebar .user").onclick = (e) => popMenu(e, [["Modify password", modifyPassword], ["Log out", logout]]);
@@ -397,7 +397,7 @@ PAGES.system = (p) => {
         ${tile("Unassigned array sites", S.arraysites.filter((a) => !a.array).length)}${tile("LCUs / LSSs", `${S.lcus.length} / ${S.lss_fb.length}`)}
       </div></div>
     <div><div class="health"><h4>System Health Overview</h4>
-      <div class="muted" style="font-size:11px">${esc(S.system.image_id)}<br>Release 8.5 &middot; bundle ${esc(S.system.bundle)}<br>MTM 2834-984</div>
+      <div class="muted" style="font-size:11px">${esc(S.system.image_id)}<br>Release 8.5 &middot; bundle ${esc(S.system.bundle)}<br>MTM ${esc(S.system.mtm)}</div>
       ${hrow("Processor nodes", "2 online", "")}
       ${hrow("Storage enclosures", "4 online", "")}
       ${hrow("I/O enclosures", "2 online", "")}
@@ -1233,7 +1233,7 @@ function setupWizard() {
 }
 
 function about() {
-  propsDialog("About", [["Product", "DS8884 Storage Management (HERC-SE)"], ["Storage image", S.system.image_id], ["Machine type-model", "2834-984"],
+  propsDialog("About", [["Product", `${S.system.label} Storage Management (HERC-SE)`], ["Storage image", S.system.image_id], ["Machine type-model", S.system.mtm],
     ["Code level", S.system.lmc], ["DSCLI", S.system.dscli]],
   `<p class="muted" style="margin-top:12px">A HERC-SE console modelled on the DS8880 Storage Management GUI. Volumes are Hercules DASD images; each extent pool is a directory on the storage server.</p>`);
 }

@@ -1,0 +1,90 @@
+/* Enterprise Storage Server Specialist look (HERC-SE): a navigation frame of
+   light blue buttons, a dark blue title bar, white panels with serif titles,
+   grey tables and bevelled grey buttons, as browsers drew them about 2000. */
+* { box-sizing: border-box; }
+body { margin: 0; font: 12px Arial, Helvetica, sans-serif; color: #000; background: #fff;
+  display: grid; grid-template-columns: 158px 1fr; grid-template-rows: 30px 1fr; height: 100vh; }
+.hidden { display: none !important; }
+#banner { grid-column: 1 / 3; display: flex; background: linear-gradient(#6f8fc0, #3d5d94); color: #fff;
+  border-bottom: 2px solid #26406e; }
+#corner { width: 158px; padding: 2px 8px; font: italic bold 13px Georgia, "Times New Roman", serif; line-height: 12px;
+  background: linear-gradient(#a9bfdf, #7d9ccc); color: #fff; text-shadow: 1px 1px 0 #34507f; border-right: 2px solid #26406e; }
+#corner small { font: italic 10px Georgia, serif; }
+#bannertitle { padding: 6px 10px; font: 15px Arial, sans-serif; letter-spacing: .5px; text-shadow: 1px 1px 0 #1d3157; }
+#nav { background: #b9cbe5; border-right: 2px solid #7d9ccc; padding: 10px 6px; overflow: auto; }
+#nav button { display: block; width: 100%; margin: 0 0 7px; padding: 5px 6px; text-align: left; cursor: pointer;
+  font: bold 11px Arial, sans-serif; color: #fff; text-shadow: 1px 1px 0 #4a6797; background: #9db5da;
+  border: 2px outset #d7e2f2; }
+#nav button.on { background: #6f8fc0; border-style: inset; }
+#nav .who { margin-top: 18px; font-size: 10px; color: #26406e; }
+#nav .who a { color: #26406e; }
+#main { overflow: auto; padding: 10px 16px 30px; }
+h1.panel { font: bold 22px "Times New Roman", Times, serif; margin: 2px 0 6px; }
+h2.sub { font: bold 14px "Times New Roman", Times, serif; margin: 14px 0 4px; }
+.titlebar { display: flex; align-items: flex-end; gap: 6px; border-bottom: 1px solid #999; margin-bottom: 6px; }
+.titlebar h1 { flex: 1; margin-bottom: 2px; }
+.btn { font: bold 11px Arial, sans-serif; padding: 3px 10px; background: #d4d0c8; border: 2px outset #f4f2ee; cursor: pointer; }
+.btn:active { border-style: inset; }
+.btn[disabled] { color: #888; cursor: default; }
+.btn.blue { background: #6f8fc0; color: #fff; border-color: #a9bfdf; }
+.bar { display: flex; gap: 8px; margin: 8px 0; flex-wrap: wrap; }
+.bar.bottom { justify-content: space-between; background: #c9c9c9; padding: 4px; border: 1px solid #999; }
+.bar.bottom .btn { flex: 1; }
+table.t { border-collapse: collapse; width: 100%; background: #fff; }
+table.t th { background: #c9c9c9; border: 1px solid #888; padding: 2px 5px; text-align: left; font-size: 11px; }
+table.t td { border: 1px solid #b8b8b8; padding: 2px 5px; font-size: 11px; vertical-align: top; }
+table.t tr.sel td { background: #0a246a; color: #fff; }
+table.t tbody tr { cursor: default; }
+.scroll { max-height: 230px; overflow: auto; border: 2px inset #ddd; }
+.mono { font-family: "Courier New", monospace; }
+.note { font-size: 11px; color: #333; margin: 6px 0; max-width: 780px; }
+.err { color: #b00000; font-weight: bold; }
+.ok { color: #006000; font-weight: bold; }
+fieldset { border: 1px solid #999; margin: 8px 0; padding: 6px 10px; }
+legend { font-weight: bold; }
+label.f { display: inline-block; min-width: 170px; }
+.row { margin: 5px 0; }
+input[type=text], input[type=password], input[type=number], select { font: 12px Arial, sans-serif; }
+/* welcome */
+.welcome { display: grid; grid-template-columns: 330px 1fr; gap: 18px; align-items: start; border: 2px solid #7d9ccc; padding: 10px; max-width: 820px; }
+.welcome h1 { font: bold 22px Arial, sans-serif; color: #2a3f8f; text-align: center; margin: 10px 0; }
+.welcome .mt { font: 13px "Courier New", monospace; margin-top: 18px; }
+.welcome .mt div { display: grid; grid-template-columns: 150px 1fr; }
+/* modal */
+#modal { position: fixed; inset: 0; background: rgba(0,0,0,.25); display: flex; align-items: center; justify-content: center; }
+.dlg { background: #d4d0c8; border: 2px outset #fff; min-width: 420px; max-width: 760px; max-height: 90vh; overflow: auto; }
+.dlg .cap { background: linear-gradient(90deg, #0a246a, #a6caf0); color: #fff; font-weight: bold; padding: 3px 6px; }
+.dlg .body { padding: 10px; background: #fff; margin: 4px; border: 2px inset #eee; }
+.dlg .bar { justify-content: flex-end; padding: 0 6px 6px; }
+.dlg pre { white-space: pre-wrap; font: 11px "Courier New", monospace; background: #f6f6f6; border: 1px solid #ccc; padding: 4px; max-height: 300px; overflow: auto; }
+/* storage allocation (graphical) */
+.alloc { border: 2px inset #ddd; padding: 8px; background: #f4f6fa; }
+.alloc .lane { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0; align-items: center; }
+.alloc .lbl { width: 110px; font-weight: bold; font-size: 11px; }
+.alloc .box { border: 1px solid #456; padding: 3px 5px; font-size: 10px; background: #fff; min-width: 70px; text-align: center; }
+.alloc .box.host { background: #e7eefb; }
+.alloc .box.port { background: #e8e8e8; }
+.alloc .box.dg { background: #fff; }
+.alloc .box.dg.ckd { background: #d6ebd6; }
+.alloc .box.dg.fb { background: #f5e2c6; }
+.alloc .cl { flex: 1; border: 1px dashed #789; padding: 4px; }
+.legend span { display: inline-block; width: 12px; height: 10px; border: 1px solid #456; margin: 0 4px 0 12px; vertical-align: middle; }
+/* copy services */
+.cstabs { display: flex; gap: 2px; margin: 4px 0 8px; }
+.cstabs button { font: bold 11px Arial, sans-serif; padding: 4px 14px; background: #d4d0c8; border: 2px outset #f4f2ee; cursor: pointer; }
+.cstabs button.on { background: #fff; border-bottom-color: #fff; border-style: inset; }
+.volpanes { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.vlist { height: 300px; overflow: auto; border: 2px inset #ddd; background: #fff; }
+.vlist div { padding: 2px 4px; cursor: pointer; font: 11px "Courier New", monospace; display: flex; gap: 6px; align-items: center; }
+.vlist div.src { background: #0a246a; color: #fff; }
+.vlist div.tgt { background: #8a1c1c; color: #fff; }
+.vicon { display: inline-block; width: 14px; height: 12px; border: 1px solid #333; border-radius: 2px; }
+.vicon.simplex { background: #c8c8c8; }
+.vicon.fsrc { background: #3a8fd8; }
+.vicon.ftgt { background: #9fd0ff; }
+.vicon.ppri { background: #2aa02a; }
+.vicon.psec { background: #b4e6b4; }
+.vicon.susp { background: #e0a000; }
+/* logon */
+.logon { max-width: 420px; margin: 40px auto; }
+.logon .dlg { min-width: 0; }

@@ -15,6 +15,7 @@ performance graphs.
 """
 
 import asyncio
+import hashlib
 import collections
 import os
 import re
@@ -88,7 +89,7 @@ class LssServer:
             with open(cfg, "w") as f:
                 f.write(build_config({
                     "archmode": "z/Arch", "mainsize": 2, "numcpu": 0, "maxcpu": 0, "cpumodel": "2834",
-                    "cpuserial": st.d["serial"][-6:].replace("O", "0"), "lparname": f"DSLSS{self.lss}",
+                    "cpuserial": hashlib.sha1(st.d["serial"].encode()).hexdigest()[:6].upper(), "lparname": f"DSLSS{self.lss}",
                     "lparnum": "01", "statements": [f"SHRDPORT  {self.port}"],
                     "devices": [self.statement(v, p) for v, p in sorted(wanted.items())],
                 }))
