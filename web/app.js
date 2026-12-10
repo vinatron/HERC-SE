@@ -4057,6 +4057,27 @@ async function tapeLibrariesWindow(sel) {
     const rmB = h("button", { onclick: remove }, "Remove");
     const mountB = h("button", { onclick: mount }, "Mount Volume..."), unloadB = h("button", { onclick: unload }, "Unload");
     const autoB = h("button", { onclick: automount }, "Automatic Mounts...");
+    const reqB = h("button", { onclick: libRequest }, "Library Request...");
+    async function libRequest() {
+      if (!chosen) return showError("Select a tape library first.", T);
+      const kw = h("input", { type: "text", value: "STATUS", style: { width: "100%", textTransform: "uppercase" } });
+      const out = h("pre", { class: "mono sunken", style: { background: "#fff", padding: "6px", margin: 0, flex: 1, overflow: "auto", whiteSpace: "pre-wrap", userSelect: "text" } });
+      const go = async () => {
+        try {
+          const r = await api("POST", `${path}/${encodeURIComponent(chosen.name)}/request`, { keywords: kw.value.split(",").map((k) => k.trim()).filter(Boolean) });
+          out.textContent += `LI REQ,${chosen.library_id},${kw.value.toUpperCase()}\n` + r.lines.map((l, i) => (i ? "         " : "CBR1280I ") + l).join("\n") + "\n\n";
+        } catch (e) { out.textContent += e.message + "\n\n"; }
+        out.scrollTop = out.scrollHeight;
+      };
+      kw.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
+      WM.create({
+        title: `Library Request - ${chosen.name}`, width: 760, height: 460, icon: ICONS.tapeLib,
+        content: (c) => c.append(h("p", {}, `A LIBRARY REQUEST host console command for ${chosen.name} (library ID ${chosen.library_id}): keywords separated by commas, for example STATUS,GRID, LVOL,volser, CACHE, HELP. Partitions can also issue it on their console: LI REQ,${chosen.library_id},STATUS.`),
+          h("div", { class: "form" }, ...field("Keywords", kw)), out,
+          h("div", { class: "buttons right" }, h("button", { class: "default", onclick: go }, "Issue"))),
+      });
+      go();
+    }
     async function automount() {
       let a;
       try { a = await api("GET", `/api/cpcs/${encodeURIComponent(cpc.id)}/tape-automount`); } catch (e) { return showError(e.message, T); }
@@ -4173,7 +4194,7 @@ async function tapeLibrariesWindow(sel) {
         h("p", { style: { margin: "8px 0 4px" } }, drvTitle),
         h("div", { class: "listbox sunken", style: { flex: 1 } }, h("table", { class: "details" },
           h("thead", {}, h("tr", {}, ...["Partition", "Device", "Virtual drive", "Device file", "Volume", "Mounted since"].map((t) => h("th", {}, t)))), drvBody)),
-        h("div", { class: "buttons right" }, mountB, unloadB, autoB, addB, chgB, rmB, h("button", { onclick: fill }, "Refresh"), h("button", { class: "default", onclick: () => win.close() }, "OK"))),
+        h("div", { class: "buttons right" }, mountB, unloadB, reqB, autoB, addB, chgB, rmB, h("button", { onclick: fill }, "Refresh"), h("button", { class: "default", onclick: () => win.close() }, "OK"))),
     });
     const handler = (ev) => { if (ev.type === "tape_libraries" || ev.type === "media") fill(); };
     S.listeners.add(handler);

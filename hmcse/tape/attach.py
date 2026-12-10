@@ -42,6 +42,8 @@ BUSY_MSG = re.compile(r"^HHC02231E \d+:([0-9A-Fa-f]{4}) busy or interrupt pendin
 # IEC501A / IEC501E (open), "M devnum,volser,..."; SCRTCH and PRIVAT ask for
 # a scratch volume
 MOUNT_MSG = re.compile(r"\b(IEF233A|IEF233D|IEC501A|IEC501E)\s+M\s+([0-9A-Fa-f]{3,4}),([A-Za-z0-9#@$]{1,6})")
+# the LIBRARY REQUEST (LI REQ) host console command, as the console echoes it
+LIREQ_MSG = re.compile(r"\b(?:LIBRARY|LI)\s+(?:REQUEST|REQ),([A-Za-z0-9#@$_-]{1,8}),([A-Za-z0-9#@$,]+)", re.I)
 TAPE_MSG = re.compile(r"^HHC00(?:224|201)I \d+:([0-9A-Fa-f]{4}) Tape file (\S+?),? type \w+:?( tape closed)?", re.I)
 POLL = 3.0
 
@@ -355,9 +357,54 @@ class TapeLibraries:
         d = self.se.config.data.get("tape_automount") or {}
         return {"enabled": d.get("enabled", True) is not False, "scratch": d.get("scratch") or "0002"}
 
+    def library_named(self, name: str):
+        """A library by the name the host uses (1-8 characters): the SE's name
+        for it (TL01), or its distributed or composite library ID."""
+        name = name.upper()
+        for n in self.cfg:
+            i = self.state.get(n, {}).get("info") or {}
+            if name in (n, str(i.get("library_id", "")).upper(), str(i.get("composite_id", "")).upper()):
+                return n
+        return None
+
+    async def request(self, name: str, keywords: list) -> list:
+        if not self.state.get(name, {}).get("connected"):
+            raise RuntimeError(f"Tape library {name} is not reachable")
+        r = await self._call(name, "POST", "/api/attach/request", json={"keywords": keywords})
+        return r["lines"]
+
+    async def _host_request(self, image: str, lib: str, keywords: list):
+        img = self.se.images.get(image)
+        if not img:
+            return
+        name = self.library_named(lib)
+        try:
+            if not name:
+                raise RuntimeError(f"no tape library {lib.upper()} is attached to this CPC")
+            lines = await self.request(name, keywords)
+        except Exception as e:      # noqa: BLE001 - answered on the console
+            lines = [f"LIBRARY REQUEST {','.join(keywords).upper()} FAILED: {e}"]
+        # the answer, a multiline CBR1280I message, in the partition's
+        # Operating System Messages
+        self.answering = True           # our own lines are not requests
+        try:
+            for i, line in enumerate(lines):
+                await img._os(("CBR1280I " if i == 0 else "         ") + line)
+        finally:
+            self.answering = False
+
     def on_os(self, image: str, text: str):
         """An operating system message of an image: a mount request for a
-        library drive is answered by mounting the volume (Automatic Mounts)."""
+        library drive is answered by mounting the volume (Automatic Mounts);
+        a LIBRARY REQUEST command is passed to the library and its answer
+        shown on the partition's console messages."""
+        if getattr(self, "answering", False):
+            return
+        q = LIREQ_MSG.search(text)
+        if q:
+            kws = [k for k in q.group(2).split(",") if k][:4]
+            asyncio.get_event_loop().create_task(self._host_request(image, q.group(1), kws))
+            return
         m = MOUNT_MSG.search(text)
         if not m or not self.automount["enabled"]:
             return
@@ -596,6 +643,20 @@ class TapeLibraries:
             return web.json_response({"error": f"Tape library {name}: {e}"}, status=502)
         return web.json_response({**body, "automount": self.automount})
 
+    async def request_api(self, request):
+        """Tape Libraries, Library Request: {keywords} for a library."""
+        self._check(request, "tape_libraries")
+        name = request.match_info["name"].upper()
+        if name not in self.cfg:
+            return web.json_response({"error": f"There is no tape library {name}"}, status=404)
+        body = await request.json()
+        kws = [str(k).strip().upper() for k in (body.get("keywords") or []) if str(k).strip()]
+        try:
+            lines = await self.request(name, kws)
+        except Exception as e:      # noqa: BLE001
+            return web.json_response({"error": str(e)}, status=409)
+        return web.json_response({"lines": lines})
+
     async def automount_get(self, request):
         self._check(request, "tape_libraries")
         return web.json_response(self.automount)
@@ -619,5 +680,6 @@ class TapeLibraries:
         r.add_delete("/api/cpcs/{cpc}/tape-libraries/{name}", self.delete)
         r.add_post("/api/cpcs/{cpc}/tape-libraries-mount", self.mount_api)
         r.add_get("/api/cpcs/{cpc}/tape-libraries/{name}/volumes", self.volumes_api)
+        r.add_post("/api/cpcs/{cpc}/tape-libraries/{name}/request", self.request_api)
         r.add_get("/api/cpcs/{cpc}/tape-automount", self.automount_get)
         r.add_put("/api/cpcs/{cpc}/tape-automount", self.automount_put)
