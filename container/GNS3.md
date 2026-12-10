@@ -1,6 +1,6 @@
 # Running HERC-SE in GNS3
 
-These steps put the Support Elements, the HMC and the DS8884 storage console of
+These steps put the Support Elements, the HMC and the storage console (DS8884, ESS 2105 or RAMAC 2) of
 this image into a GNS3 project as Docker nodes, so they can sit on a GNS3 network with routers, switches and other
 hosts. They work from the `docker` branch (the released code) and the `docker-dev`
 branch (the development code); only the branch you build from and the image tag
@@ -97,7 +97,7 @@ and one for the storage console (only if you want a storage system):
 | Network adapters | 2 (eth0: management, eth1: OSA uplink; see step 6) | 1 | 1 |
 | Start command | `se` | `hmc` | `storage` |
 | Console type | `http` | `http` | `http` |
-| Environment | `BACKGROUND=s390` (or `zseries`, `s370`, `none`, `auto`) | nothing | nothing |
+| Environment | `BACKGROUND=s390` (or `zseries`, `s370`, `none`, `auto`) | nothing | nothing, or `STORAGE_MODEL=ess2105` or `ramac2` (default `ds8884`) |
 
 Then edit each template (**Configure template**) and set:
 
@@ -223,16 +223,24 @@ lists them.
    docker exec GNS3.DS01.<project id> grep "setup key" /data/console.log
    ```
 
-   The setup wizard follows. Then create pools (Pools > Arrays by Pool > **Create
+   On a DS8884 the setup wizard follows. Then create pools (Pools > Arrays by Pool > **Create
    Pool Pair**, IBM Z), volumes (Volumes > **Create Volumes**, IBM Z, for example
    first volume ID 8000), and a host for each CPC (Hosts > **Add Host**, IBM Z
    (FICON), named after the CPC). Each host shows its **attachment key**.
+   With `STORAGE_MODEL=ess2105` the console is an ESS Specialist: S/390 Storage
+   (Configure LCU 00, Configure CKD Disk Groups, Add CKD Volumes) and Open
+   System Storage (Modify Host Systems: an IBM S/390 - ESCON host for each CPC,
+   then **Attachment Key**). With `ramac2` it is a 3270-style operator console:
+   option 3 (LCU 00 as 3990-6), option 2 (a drawer for LCU 00), option 4
+   (`ADD 00 3390-3 COUNT 4`) and option 6 (`ADD CPC1`, then `KEY 0`). The
+   model is chosen when the node's storage is first set up.
 7. **Attach each CPC.** On each SE, as SYSPROG: CPC Configuration > **Storage
    Systems** > **Add**: name `DS01`, storage console `http://10.0.0.20:9970`, the
-   CPC's attachment key, and the FICON CHPIDs cabled to it (blank: any). The
+   CPC's attachment key, and the CHPIDs cabled to it (blank: any). The
    window then lists the volumes the CPC may use, with the device file for each
    (`ds8k:DS01/8000`) for its image profiles; in IOCP Mode, a `CNTLUNIT
-   UNIT=2107,CUADD=80` gives its devices volumes 80xx by unit address.
+   UNIT=2107,CUADD=80` gives its devices volumes 80xx by unit address
+   (`UNIT=2105` for an ESS, `UNIT=3990` and `UNIT=6310` for a RAMAC).
 
 Unlike `compose.yaml`, nothing else is prepared: create image profiles with the
 SE's Customize Activation Profiles (Operational Customization). The Ubuntu 20.04
