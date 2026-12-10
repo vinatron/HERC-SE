@@ -858,7 +858,7 @@ class Storage:
                 raise DSError("CMUN02220E", f"{cmd}: Volume {vid} is in a Remote Mirror and Copy relationship; "
                                             "remove it with rmpprc first.")
             if self.flash_pairs_of(vid):
-                raise DSError("CMUN02219E", f"{cmd}: Volume {vid} is in FlashCopy relationship "
+                raise DSError("CMUN02221E", f"{cmd}: Volume {vid} is in FlashCopy relationship "
                                             f"{', '.join(self.flash_pairs_of(vid))}; remove it with rmflash first.")
             v = self.d["volumes"].get(vid)
             if not v or (kind == "ckd" and v["kind"] == "fb") or (kind == "fb" and v["kind"] != "fb"):
