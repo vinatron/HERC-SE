@@ -37,6 +37,7 @@ const ICONS = {
   virtual: ICON(`<rect x="5" y="9" width="22" height="14" rx="2"/><circle cx="12" cy="16" r="3.5"/><circle cx="20" cy="16" r="3.5"/><path d="M12 12.5h8"/>`),
   constructs: ICON(`<path d="M16 4l11 6v12l-11 6-11-6V10z"/><path d="M5 10l11 6 11-6M16 16v12"/>`),
   access: ICON(`<rect x="8" y="14" width="16" height="13" rx="1"/><path d="M11 14v-4a5 5 0 0110 0v4"/><circle cx="16" cy="20" r="1.6" fill="#f4f4f4"/>`),
+  service: ICON(`<path d="M20 5a6 6 0 00-6 8L5 22l3 3 9-9a6 6 0 008-6l-3 3-3-1-1-3z"/>`),
   settings: ICON(`<circle cx="16" cy="16" r="4"/><path d="M16 4v4M16 24v4M4 16h4M24 16h4M7.5 7.5l2.8 2.8M21.7 21.7l2.8 2.8M7.5 24.5l2.8-2.8M21.7 10.3l2.8-2.8"/>`),
 };
 function clusterArt() {
@@ -152,6 +153,7 @@ const MENU = [
   ["constructs", "Constructs", [["sg", "Storage Groups"], ["mc", "Management Classes"], ["sc", "Storage Classes"], ["dc", "Data Classes"]]],
   ["access", "Access", [["users", "Users"], ["roles", "Roles and Permissions"]]],
   ["settings", "Settings", [["clusterset", "Cluster Settings"], ["hosts", "Host Attachments"]]],
+  ["service", "Service", [["libreq", "Library Request"]]],
 ];
 const TITLE = Object.fromEntries(MENU.flatMap(([k, t, o]) => o.map(([p, n]) => [p, [k, t, n]])));
 
@@ -559,6 +561,30 @@ PAGES.hosts = () => {
     a.onclick = () => (can("hosts") ? dialog("Delete host", "<p>Delete this host attachment? Its Support Element can no longer use the library.</p><div class=\"err\"></div>",
       [["Cancel"], ["Delete", (b) => act(b, `/api/hosts/${a.dataset.d}`, { method: "DELETE" })]]) : denied());
   });
+};
+
+// --------------------------------------------------- service
+
+const REQ = { history: [] };
+PAGES.libreq = () => {
+  $("#work").innerHTML = page("Library Request", "Issue a LIBRARY REQUEST host console command (LI REQ) as though from a host; the answer is what a host gets in message CBR1280I.",
+    `<div class="bar"><span class="mono">LI REQ,${esc(S.system.library_id)},</span><input class="filter mono" id="kw" placeholder="STATUS,GRID" style="width:280px">
+      <button class="btn pri" id="go">Issue</button><button class="btn" id="help">Keywords</button></div>
+    <pre class="mono" id="out" style="background:#161616;color:#d0e2ff;padding:12px;min-height:320px;white-space:pre-wrap;margin:0">${esc(REQ.history.join("\n"))}</pre>`);
+  const go = async (kw) => {
+    const keywords = kw.split(",").map((k) => k.trim()).filter(Boolean);
+    try {
+      const r = await api("/api/request", { body: { keywords } });
+      REQ.history.push(`LI REQ,${S.system.library_id},${keywords.join(",").toUpperCase()}`, ...r.lines.map((l, i) => (i ? "         " : "CBR1280I ") + l), "");
+    } catch (e) { REQ.history.push(`LI REQ,${S.system.library_id},${kw.toUpperCase()}`, e.message, ""); }
+    REQ.history = REQ.history.slice(-400);
+    show("libreq");
+    $("#kw").focus();
+  };
+  $("#go").onclick = () => go($("#kw").value || "STATUS");
+  $("#kw").onkeydown = (e) => { if (e.key === "Enter") go($("#kw").value || "STATUS"); };
+  $("#help").onclick = () => go("HELP");
+  $("#out").scrollTop = 1e9;
 };
 
 start().catch((e) => { document.body.textContent = e.message; });

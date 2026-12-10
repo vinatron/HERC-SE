@@ -353,6 +353,27 @@ class TapeConsole:
                 except Exception:       # noqa: BLE001 - the SE reconnects
                     streams.discard(ws)
 
+    def _request_reply(self, keywords, who: str):
+        try:
+            lines = self.lib.request(keywords)
+        except TLError as e:
+            return _err(e)
+        self.lib.event("info", f"Library request {','.join(str(k).upper() for k in keywords)} from {who}")
+        self.lib.save()
+        return web.json_response({"ok": True, "lines": lines})
+
+    async def attach_request(self, request):
+        """LIBRARY REQUEST from a host's operating system: {keywords: [...]}."""
+        hid, h = self._host(request)
+        body = await request.json()
+        return self._request_reply(body.get("keywords") or [], h["name"])
+
+    async def mi_request(self, request):
+        """MI: issue a library request as though from a host."""
+        s = self.require(request)
+        body = await request.json()
+        return self._request_reply(body.get("keywords") or [], f"the MI ({s['user']})")
+
     async def attach_volumes(self, request):
         """The volumes a host may mount: all but damaged ones; a volume mounted
         for another host is listed as in use."""
@@ -473,6 +494,8 @@ class TapeConsole:
         r.add_get("/api/attach/info", self.attach_info)
         r.add_get("/api/attach/events", self.attach_events)
         r.add_get("/api/attach/volumes", self.attach_volumes)
+        r.add_post("/api/attach/request", self.attach_request)
+        r.add_post("/api/request", self.mi_request)
         r.add_post("/api/attach/mount", self.attach_mount)
         r.add_get("/api/attach/volume/{volser}", self.attach_volume_get)
         r.add_put("/api/attach/volume/{volser}", self.attach_volume_put)

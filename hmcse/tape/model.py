@@ -510,7 +510,8 @@ class Library:
         cats = {c: {"name": x.get("name"), "scratch": x.get("scratch", False),
                     "free": sum(1 for v in self.d["volumes"].values() if v["category"] == c and not v.get("host"))}
                 for c, x in self.d["categories"].items()}
-        return {"library": self.d["name"], "library_id": self.d["library_id"], "mtm": MTM, "serial": self.d["serial"],
+        return {"library": self.d["name"], "library_id": self.d["library_id"], "composite_id": self.d["composite_id"],
+                "mtm": MTM, "serial": self.d["serial"],
                 "host": {"id": hid, "name": h["name"]}, "drives": DRIVES, "mounted": mounted, "categories": cats,
                 "volumes": len(self.d["volumes"])}
 
@@ -613,3 +614,83 @@ class Library:
                 "cache_used": used, "cache_size": self.d.get("cache_gib", 1024) << 30, "by_category": by_cat,
                 "scratch": sum(n for c, n in by_cat.items() if self.d["categories"].get(c, {}).get("scratch")),
                 "hosts": len(self.d["hosts"]), "drives_in_use": len(self.d["drives"])}
+
+
+# ------------------------------------------------------- host console request
+#
+# The LIBRARY REQUEST (LI REQ) host console command: a library name and 1-4
+# keywords of up to 8 characters; the answer is the lines of a multiline
+# CBR1280I message. The keywords and the layout of the answers here are
+# HERC-SE's own, after the TS7700's.
+
+REQUEST_HELP = [
+    ("STATUS", "the cluster's state, drives, volumes and cache (STATUS,GRID: the same, for the grid of one cluster)"),
+    ("LVOL", "LVOL,volser: one virtual volume"),
+    ("CACHE", "the tape volume cache's use"),
+    ("SETTING", "the cluster's settings"),
+    ("DRIVES", "the virtual drives in use"),
+    ("CATS", "the categories and their volumes"),
+    ("PDRIVE", "the physical drives (none: the cluster has no back-end tape)"),
+    ("RECALLQ", "the recall queue (empty: no back-end tape)"),
+    ("HELP", "this list"),
+]
+
+
+def _request(lib: "Library", keywords: list, host: str | None = None) -> list:
+    kw = [str(k).strip().upper() for k in keywords if str(k).strip()]
+    if not 1 <= len(kw) <= 4 or any(len(k) > 8 for k in kw):
+        raise TLError("TL0701E", "A library request has 1-4 keywords of up to 8 characters.")
+    d, s = lib.d, lib.summary()
+    head = [f"LIBRARY REQUEST {','.join(kw)} - {d['name']} (distributed library {d['library_id']}, composite "
+            f"library {d['composite_id']})"]
+    k = kw[0]
+    if k == "STATUS":
+        mounted = len(d["drives"])
+        return head + [
+            f"CLUSTER STATE: ONLINE        GRID: ONE CLUSTER" if len(kw) > 1 and kw[1] == "GRID" else "CLUSTER STATE: ONLINE",
+            f"VIRTUAL DRIVES: {DRIVES:>4}  IN USE: {mounted:>4}  HOSTS ATTACHED: {s['hosts']:>3}",
+            f"VIRTUAL VOLUMES: {s['volumes']:>7}  SCRATCH: {s['scratch']:>7}  MOUNTED: {s['mounted']:>4}",
+            f"CACHE USED: {s['cache_used'] / (1 << 30):10.2f} GIB OF {s['cache_size'] / (1 << 30):10.2f} GIB",
+            "COPY QUEUE: 0  RECALL QUEUE: 0  BACK-END TAPE: NONE"]
+    if k == "LVOL":
+        if len(kw) < 2:
+            raise TLError("TL0702E", "LVOL needs a VOLSER: LVOL,volser.")
+        v = kw[1]
+        if v not in d["volumes"]:
+            return head + [f"VOLUME {v} IS NOT IN THIS LIBRARY"]
+        r = lib.vol_row(v)
+        return head + [
+            f"VOLSER: {v}   MEDIA: {r['media']}   CATEGORY: {r['category']} ({r['category_name']})",
+            f"STATE: {r['state'].upper()}" + (f" ON {r['drive_name']} FOR {r['host_name']}" if r.get("host") else ""),
+            f"SIZE IN CACHE: {r['size']} BYTES   RESIDENT IN CACHE: YES",
+            f"MOUNTS: {r['mounts']}   LAST MOUNTED: {_ts(r['last_mounted'])}   LAST WRITTEN: {_ts(r['written'])}",
+            "CONSTRUCTS: SG=" + (r.get("sg") or "-") + " MC=" + (r.get("mc") or "-") + " SC=" + (r.get("sc") or "-")
+            + " DC=" + (r.get("dc") or "-")]
+    if k == "CACHE":
+        pct = 100 * s["cache_used"] / s["cache_size"] if s["cache_size"] else 0
+        return head + [f"CACHE SIZE: {s['cache_size'] / (1 << 30):.2f} GIB   USED: {s['cache_used']} BYTES ({pct:.3f}%)",
+                       f"VOLUMES IN CACHE: {s['volumes']}   PREMIGRATION QUEUE: 0 (NO BACK-END TAPE)"]
+    if k == "SETTING":
+        return head + [f"LOGOUT TIME: {d.get('logout_minutes', 30)} MIN   CACHE SIZE SETTING: {d.get('cache_gib', 1024)} GIB",
+                       "SCRATCH CATEGORIES: " + (", ".join(f"{c}->{x.get('private', '000F')}" for c, x in sorted(
+                           d["categories"].items()) if x.get("scratch")) or "NONE"),
+                       f"HOST ATTACHMENTS: {len(d['hosts'])}"]
+    if k == "DRIVES":
+        rows = [f"{drive_name(int(i))} {r['volume']} {d['hosts'].get(r.get('host') or '', {}).get('name', '?')}"
+                for i, r in sorted(d["drives"].items(), key=lambda x: int(x[0]))]
+        return head + [f"DRIVES IN USE: {len(rows)}"] + rows[:50]
+    if k == "CATS":
+        return head + [f"{c} {lib.category_name(c):<16} {'SCRATCH' if (d['categories'].get(c) or {}).get('scratch') else '':<8} "
+                       f"VOLUMES: {n}" for c, n in sorted(s["by_category"].items())]
+    if k in ("PDRIVE", "RECALLQ"):
+        return head + ["THIS CLUSTER HAS NO BACK-END TAPE: " + ("NO PHYSICAL DRIVES" if k == "PDRIVE" else "NO RECALLS")]
+    if k == "HELP":
+        return head + [f"{a:<8} {b}" for a, b in REQUEST_HELP]
+    return head + [f"KEYWORD {k} IS NOT SUPPORTED BY THIS LIBRARY (KEYWORD HELP LISTS THE KEYWORDS)"]
+
+
+def _ts(t):
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(t)) if t else "-"
+
+
+Library.request = _request

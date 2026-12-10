@@ -6,7 +6,8 @@ storage system (docs/storage-progress.md, steps 1-16), on 2026-12-10.
 
 ## Where to pick up
 
-**Resumed 2026-12-10; T5 done.** **Next: T6**, the host LI REQ console.
+**Resumed 2026-12-10; T5 and T6 done.** **Next: T7**, the faithful
+Management Interface.
 Recommended additions (R1-R15, not started) are in `docs/todo.md`.
 Done during the pause, at the user's request: Console Default User Settings,
 I/O Menus page (the subsystem menus and the original distributed menus can
@@ -18,6 +19,18 @@ physical tape library (T6-T9 below). **Next: T5**, mounts from the operating sys
 Media listing library volumes, and mount message automation (IEF233A,
 IEC501A, ...) on the integrated console.
 
+* T6 validated by `val_tape_t6.py` + `val_tape_t6.js`: `LI REQ,lib,...` /
+  `LIBRARY REQUEST,lib,...` on a partition's console (by distributed library
+  ID, composite library ID, or the SE's name TL01; z/OS library names are 1-8
+  characters) is answered in the partition's Operating System Messages as a
+  multiline CBR1280I (STATUS,GRID; LVOL,volser; DRIVES; CACHE; an unknown
+  library; an unsupported keyword); the SE's Tape Libraries > Library
+  Request...; more than 4 keywords refused; the MI's Service > Library
+  Request page (Chromium, no script errors); the library logs each request.
+  Keywords: STATUS[,GRID], LVOL, CACHE, SETTING, DRIVES, CATS, PDRIVE and
+  RECALLQ (no back-end tape until T9), HELP; the wording of the answers is
+  HERC-SE's own. The SE ignores the lines it writes itself (an answer that
+  quoted a command had been read as a new request).
 * T5 validated by `val_tape_t5.py` + `val_tape_t5.js` (a library and an SE;
   `msg *` puts mount requests on the partition's console): `IEF233A M
   0580,PRIVAT` gets a scratch volume (SE0090I) that the program writes
@@ -120,7 +133,7 @@ of one CPC at a time; the library refuses a second mount.
 | T3 | done, validated: Management Interface GUI (`web/tape/`): Systems, Monitor, Virtual (drives, volumes with insert/eject/modify category/delete, categories), Constructs, Access, Settings | done |
 | T4 | done, validated: SE attachment: Tape Libraries task (address, attachment key, CHPIDs); IOCP `CNTLUNIT UNIT=3490,CUADD=n` on the library's CHPIDs -> virtual drives; profile lines `devnum 3490 tl:NAME/DRIVE`; mount (download to the SE's cache, devinit), demount detection and return (upload when written), release on deactivation; ownership kept by the library | done |
 | T5 | done, validated: Mounts: Mount Media lists library volumes (specific and scratch); mount message automation (IEF233A/IEC501A/IEF233D, VM and VSE equivalents) on the integrated console; mounts from the library console | done |
-| T6 | Host console (asked by the user 2026-12-10): the TS7700's host console request function, z/OS `LIBRARY REQUEST` (LI REQ,library,keyword[,keyword]) commands answered with the library's text responses (STATUS, LVOL, CACHE, ...), and the library's CBR messages, from a partition's console | to do |
+| T6 | done, validated: Host console (asked by the user 2026-12-10): the TS7700's host console request function, z/OS `LIBRARY REQUEST` (LI REQ,library,keyword[,keyword]) commands answered with the library's text responses (STATUS, LVOL, CACHE, ...), and the library's CBR messages, from a partition's console | done |
 | T7 | Faithful Management Interface (asked by the user): rework `web/tape/` after the real TS7700 MI screens in the Redbook figures (layout, navigation, tables, actions, wording), with original icons and drawings (no IBM artwork) | to do |
 | T8 | TSSC service console (asked by the user): a TS3000 System Console-style service console for the cluster (service menus, cluster status, data collection, call home settings), its own page and logon | to do |
 | T9 | Physical tape library (asked by the user): a TS4500-style library behind the cluster (frames, cartridge slots, physical drives, I/O station insert/eject, Tape Library GUI / operator panel), and the tape-attached back end (TS7700T: virtual volumes premigrated and migrated to physical cartridges, recalled on mount) | to do |
