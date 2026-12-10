@@ -1,0 +1,75 @@
+# Tape library: progress marker
+
+Kept up to date at each checkpoint, so work can be validated and resumed
+from here. Branch: `dev`. The user chose this as the next step after the
+storage system (docs/storage-progress.md, steps 1-16), on 2026-12-10.
+
+## Where to pick up
+
+**Step T1 (design) done.** **Next: T2**, the tape library console's server and
+data model.
+
+## What it is
+
+A **virtual tape library console**, a fourth console beside the SE, the HMC
+and the storage console, modelled on an IBM TS7700 (TS7760, the DS8884's
+contemporary): it holds the tape volumes of any number of CPCs, which reach
+them through their Support Elements, as they reach the storage console's
+DASD.
+
+### Why it works with a cache, not a shared device
+
+Hercules shares only DASD over its network protocol (shared.c); a tape drive
+is a file opened by one Hercules process, and two processes that write one
+tape file damage it (hmcse/tapelock.py already keeps one partition per tape
+file on one CPC). So the library works as a real TS7700 does with its tape
+volume cache: a **mount** gives the volume to one CPC's SE, which keeps a copy
+in its own cache and mounts it on the drive (Hercules `devinit`); the
+**demount** (Mount Media's Unload, the operating system rewinding and
+unloading, or deactivation: Hercules clears the drive's file name) sends the
+volume back if it was written, and frees it. A volume is mounted on one drive
+of one CPC at a time; the library refuses a second mount.
+
+### From the references (TS7700 R5.4/6.0 Guide SG24-8464, R4.2 SG24-8366, 3494 Practical Guide SG24-4632)
+
+* Virtual drives are 3490E: 16 virtual control units of 16 drives each,
+  `CNTLUNIT UNIT=3490,CUADD=0..F,UNITADD=((00,16))` and `IODEVICE UNIT=3490`
+  (Appendix H). Up to 496 drives in the newest releases; 256 here.
+* Virtual volumes: a VOLSER (six characters), a media type (here ECCST, 3490E),
+  a category: 0x0001-0xEFFF user (scratch and private; z/OS defaults 0002
+  scratch, 000F private), 0xFF00 insert (new volumes inserted at the MI),
+  0xFF20 damaged. Volumes are inserted as ranges at the MI.
+* Constructs: Storage Groups, Management Classes, Storage Classes, Data
+  Classes (names assigned by the host at mount; kept as labels here).
+* MI icons: Systems (Grid / Cluster Summary), Monitor (Events, Performance,
+  Tasks), Virtual (Cache Partitions, Virtual Tape Drives, Virtual Volumes,
+  Categories), Physical (not emulated: no back-end tape), Constructs, Access
+  (Roles and Permissions, Security), Settings (Cluster Settings, Library Port
+  Access Groups, Notifications), Service.
+* Host side: z/OS reaches the library with library commands (Perform Library
+  Function), which Hercules does not emulate. So mounts come from: the
+  operating system's mount messages on the integrated console (IEF233A,
+  IEC501A, IEF233D for z/OS; the SE's automatic operator already reads them),
+  the SE's Mount Media task listing library volumes, or a mount at the
+  library's console. Scratch mounts take a volume of the scratch category.
+
+## Steps
+
+| # | Step | State |
+|---|---|---|
+| T1 | Research and design (this file) | done |
+| T2 | Tape library console: server (`tape.sh`, port 9980), data model (library ID, cache directory, virtual volumes as AWS/HET files, categories, constructs, 256 virtual drives in 16 CUs, users and roles from common), mount/demount API with ownership, events | to do |
+| T3 | Management Interface GUI (`web/tape/`): Systems, Monitor, Virtual (drives, volumes with insert/eject/modify category/delete, categories), Constructs, Access, Settings | to do |
+| T4 | SE attachment: Tape Libraries task (address, attachment key, CHPIDs); IOCP `CNTLUNIT UNIT=3490,CUADD=n` on the library's CHPIDs -> virtual drives; profile lines `devnum 3490 tl:NAME/DRIVE`; mount (download to the SE's cache, devinit), demount detection and return (upload when written), release on deactivation; ownership kept by the library | to do |
+| T5 | Mounts: Mount Media lists library volumes (specific and scratch); mount message automation (IEF233A/IEC501A/IEF233D, VM and VSE equivalents) on the integrated console; mounts from the library console | to do |
+| T6 | End-to-end test: a guest program writes a tape on CPC 1, demounts, CPC 2 mounts and reads it; refusal of a second mount; crash/deactivate release | to do |
+| T7 | HMC (Tape Libraries through the HMC), container role and compose service, GNS3, docs (guide chapter), screenshots, PR | to do |
+
+## Design decisions
+
+* A separate console (as the storage console), its own users and attachment
+  keys per host (CPC), port 9980.
+* Volumes are files in the library's cache directory; the SE's copy is a
+  cache entry in `<se data>/tapecache`, never shared between processes.
+* Nothing changes for tapes in an SE's own media library (Mount Media,
+  serially shared tape on one CPC).
