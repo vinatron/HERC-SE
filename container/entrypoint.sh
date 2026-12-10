@@ -33,8 +33,10 @@ case "$role" in
       echo "This image has no storage console: build it from the docker-dev branch (or from docker once dev is merged into main)." | tee -a /data/console.log
       exec sleep infinity
     fi
+    # STORAGE_MODEL (ds8884, ess2105, ramac2) is used when the storage system
+    # is first set up; a configured one keeps its model
     python3 -m hmcse.storage.server --port "${PORT:-9970}" --config /data/storage_config.json \
-         --data /data/storage_data "$@" 2>&1 | tee -a /data/console.log ;;
+         --data /data/storage_data ${STORAGE_MODEL:+--model "$STORAGE_MODEL"} "$@" 2>&1 | tee -a /data/console.log ;;
   *)
     exec "$@" ;;
 esac
