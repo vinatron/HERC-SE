@@ -1,5 +1,6 @@
-"""The Support Element's side of a DS8884 storage system attachment
-(Hercules extension): the Storage Systems task.
+"""The Support Element's side of a storage system attachment (Hercules
+extension): the Storage Systems task. The storage console is a DS8884, an
+ESS 2105 or a RAMAC 2 Array (its model); the SE treats them alike.
 
 A storage system is defined on the SE with a name (DS01), the storage
 console's address, a host connection's attachment key, and the FICON
@@ -319,6 +320,9 @@ class StorageSystems:
                         "connected": bool(st.get("connected")), "error": st.get("error", ""),
                         "since": st.get("since"), "tunnels": st.get("tunnels", 0),
                         "image_id": i.get("image_id"), "system_name": i.get("name"), "host": i.get("host"),
+                        "model": i.get("model") or ("ds8884" if i else None), "label": i.get("label") or (
+                            "DS8884" if i else None), "mtm": i.get("mtm"),
+                        "cu_types": c.get("cu_types") or (["2107"] if i else []),
                         "lcus": i.get("lcus", []), "volumes": i.get("volumes", []), "aliases": i.get("aliases", []),
                         "key_set": bool(c.get("key"))})
         return out

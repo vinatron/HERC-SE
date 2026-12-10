@@ -355,7 +355,7 @@ Element. Three steps connect them:
 2. **On the Support Element**, open **Storage Systems** (CPC Configuration;
    a Hercules extension) and click **Add**. Give a name for the storage
    system (`DS01`), the storage console's address
-   (`http://storage1:9970`), the attachment key, and the FICON CHPIDs cabled
+   (`http://storage1:9970`), the attachment key, and the CHPIDs cabled
    to it (leave them blank if only one storage system is defined; it is then
    cabled to every CHPID). The SE checks the address and key before it saves
    them.
@@ -363,10 +363,11 @@ Element. Three steps connect them:
    image profile (below), and activate them.
 
 The **Storage Systems** window lists each storage system with its storage
-image ID, address, CHPIDs, host connection, the number of volumes the CPC may
+image ID, model (with the IOCP control unit types that reach it), address, CHPIDs, host connection, the number of volumes the CPC may
 use, whether the SE is communicating with it, and the open device
 connections. Select one to see its volumes, each with the device file that
-names it (`ds8k:DS01/8000`), its type, size, volume serial, SSID and state.
+names it (`ds8k:DS01/8000`), its type, size, volume serial, SSID, control unit
+(the `cu=` its client statement names) and state.
 **Change** gives a new address, key or CHPIDs (leave the key blank to keep
 it), and **Remove** takes the storage system away. Partitions activated
 before that keep its devices until they are deactivated.
@@ -814,6 +815,12 @@ cancels. On any command line, `=n` jumps to option *n* of the menu.
 | 8 | Event log | The subsystem's events. |
 
 ![Array drawers](screenshots/116-ramac-arrays.png)
+
+On the SE, the **Storage Systems** window shows the model, the control unit
+types (UNIT=3990/6310) and the S/370 channel host connection, and each
+volume's control unit (`cu=3990-6` for an LCU defined as a 3990-6):
+
+![Storage Systems with a RAMAC 2](screenshots/117-se-storage-systems-ramac.png)
 
 A RAMAC's devices reach S/370 and S/390 partitions through the SE's Storage
 Systems task like any storage system's. In IOCP mode an LCU is a 3990 storage

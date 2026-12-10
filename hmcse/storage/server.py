@@ -386,7 +386,8 @@ class StorageConsole:
         aliases = sorted(k for k, v in self.d["volumes"].items() if v["kind"] == "alias"
                          and v["base"] in {r["id"] for r in out})
         return {"image_id": st.image_id, "name": self.d["name"], "mtm": st.m["mtm"], "wwnn": self.d["wwnn"],
-                "model": st.model, "cu_types": list(st.m["iocp_cus"]), "fb_cu_types": list(st.m["fb_cus"]),
+                "model": st.model, "label": st.m["label"], "cu_types": list(st.m["iocp_cus"]),
+                "fb_cu_types": list(st.m["fb_cus"]),
                 "host": {"id": hid, "name": h["name"], "profile": h["profile"], "ficon": PROFILES[h["profile"]] in MAINFRAME},
                 "lcus": [{"id": l, "ss": x["ss"], "type": x["type"]} for l, x in sorted(self.d["lcus"].items())],
                 "volumes": out, "aliases": aliases}
