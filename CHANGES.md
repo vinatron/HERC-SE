@@ -14,6 +14,7 @@ their own version under Console Actions → What's New.
 - Password Profiles: password rules (length, characters, history, expiry) assigned to user IDs; the default user IDs are exempt.
 - View Security Logs: logons, failed logons, user and password changes and refused requests, with the address each came from.
 - Tip of the Day at logon, and this What's New window.
+- Console Default User Settings, I/O Menus page: show or hide the central storage subsystems' menus (Storage Systems, Tape Libraries) and the original, distributed ones (Media Library, Shared I/O, Shared DASD Server), with Distributed / Central subsystems / Both presets.
 - Backup Critical Console Data (HMC) and Configure 3270 Emulators (HMC).
 
 ### CPCs and images
@@ -29,11 +30,34 @@ their own version under Console Actions → What's New.
 - Change Object Definition (HMC): a defined CPC's SE address, API token or name.
 - Storage Information and Global OSA Status on the SE.
 
+### DS8884 storage system (Hercules extension)
+- A storage console (`storage.sh`, port 9970) modelled on an IBM DS8884: DASD for any number of CPCs. Array sites, RAID arrays and ranks give the extent pools their capacity; each extent pool is a directory on the storage server (or one you name), and each LCU (and FB LSS) has its own Hercules device server. CKD volumes (3390, 3390-A, 3380), PAV aliases and FB volumes; volume groups, host connections, I/O port protocols, users with the DS8000's roles.
+- Storage Management GUI in the style of the DS8880's: System page with performance, health and a frame drawing; Pools, Volumes, Hosts, Access and Settings; Create Pool Pair and Create Volumes; every change runs DSCLI commands, shown under View more details.
+- DSCLI: the ls/show/mk/ch/rm commands with DSCLI's report formats (default, delim, stanza, xml), banner, messages and return codes; embedded in the GUI, and the `dscli` program (interactive, single command, -script, profile).
+- Storage Systems (SE and HMC): attach a CPC with a host connection's attachment key. IOCP Mode maps a 2107 control unit's CUADD and UNITADD to a volume; profiles name volumes as `ds8k:NAME/LLVV`.
+- Dynamic I/O: running partitions get volumes attached and detached as they are created, deleted or expanded; Activate Dynamically makes an IOCDS active while the CPC runs (SE0085I, SE0086W).
+- Copy services: FlashCopy (mkflash, lsflash, rmflash, resyncflash, reverseflash) makes point-in-time copies of volumes while their hosts work, from a base file frozen by a Hercules shadow file; Metro Mirror and Global Copy (mkpprcpath, mkpprc, lspprc, pausepprc, resumepprc, rmpprc, failoverpprc) mirror volumes to another storage console, sending the hosts' own write requests; Copy Services > FlashCopy and Remote Mirror pages in the GUI. Passwords and keys are hidden in the event log.
+- Storage system models (`storage.sh --model`): an ESS 2105-F20 for the S/390 era, with an ESS Specialist-style console (S/390 Storage with LCUs, CKD disk groups, volumes and PAV; Open System Storage; Copy Services panels with saved tasks) and the ESS Copy Services CLI (`esscli/rsExecuteTask.sh`, `rsQuery.sh`, `rsQueryComplete.sh`, `rsList2105s.sh`, `rsPrimeServer.sh`, `rsTestConnection.sh`); and a RAMAC 2 Array for the S/370 era, with a 3270-style operator console, 3990-3/3990-6 LCUs, 3390 and 3380 devices, and 9336 FBA devices on 6310 control units. IOCP CNTLUNIT UNIT=2105, and UNIT=3990 / 6310 for a RAMAC, map to their volumes.
+- `examples/shared-volume-test`: a standalone guest program that checks that two CPCs share a volume.
+- A sixth Hercules patch: a shared FBA device given as host:port:devnum works.
+
+### TS7700 tape library (Hercules extension)
+- A tape library console (`tape.sh`, port 9980) modelled on a TS7760 (3957-VEC): virtual tape volumes (HET files in its tape volume cache) for any number of CPCs, 256 virtual 3490E drives in 16 virtual control units, categories (scratch and private), storage groups, management, storage and data classes, host attachments and users with roles.
+- Management Interface after the TS7700 MI: Grid and Cluster Summary (Service Prep / Online, CSV), Events, Performance, Virtual Tape Drives (stand-alone mount, unmount, host device numbers), Virtual Volumes (insert, category, constructs, delete, remove from cache), Categories, Constructs, Users and Roles, Settings; sortable tables with Customize Columns; the LI REQ Command panel and the cache, queue and health gauges.
+- Tape Libraries (SE and HMC): attach a CPC with its attachment key. IOCP Mode maps a 3490 control unit's CUADD and UNITADD on the library's CHPIDs to a virtual drive; profiles name drives as `tl:NAME/VTDnnn`. Mount Media lists the library's volumes (or a scratch volume of a category); a mounted volume goes back to the library when the drive is unloaded or the partition deactivated.
+- Automatic mounts: the SE answers the operating system's mount requests (IEF233A, IEF233D, IEC501A, IEC501E) from the library (SE0090I, SE0091W).
+- LIBRARY REQUEST: `LI REQ,library,keyword` on a partition's console is answered in CBR1280I (STATUS, LVOL, CACHE, SETTING, DRIVES, CATS, PDRIVE, RECALLQ, PVOL, HELP).
+- Service console (`/tssc`, Service Representative role): attached systems, service events opened by errors and health checks, health check, data collection, call home and remote support settings (recorded only; nothing is sent), code levels.
+- Physical library behind the cluster (`/library`, a TS4500-style GUI) and the TS7700T back end: cartridges, I/O station, physical drives; volumes of a tape partition are premigrated to cartridges, migrated out of the cache when the partition is full or on request, and recalled on mount; reclamation.
+- `examples/tape-library-test`: a guest program that writes and reads a library volume, and `e2e.py`, an end-to-end check with two CPCs.
+
 ### Channels, I/O and media
 - Channel paths (CHPIDs), Configure Channel Path On/Off and Channel Problem Determination.
 - OSA Advanced Facilities, OSA/SF and OSC (OSA-ICC) channels, with 3215 mode.
 - Shared OSC (OSA-ICC) channels in IOCP Mode: one configuration and one port for a channel the partitions share, each session going to the partition its CSS and MIFID name.
 - Shared OSA-Express (OSD, OSE) channels in IOCP Mode: the partitions' interfaces are joined on a host bridge, the channel's port (layer-3 QDIO interfaces are routed); one OSA/SF configuration for a shared OSE channel; Shared port settings for the host's address on the port and an uplink interface. Needs CAP_NET_ADMIN in the SE (SE0083W warns when it is missing). A fifth Hercules patch (tuntap.c) keeps a Hercules that runs as a normal user from failing to open its network interfaces.
+- Tree style user interface (User Settings → UI Style), as in the operations guides: a task bar, a navigation pane (Welcome, System(s) Management with each CPC's processors, channels and partitions, Custom Groups, SE/HMC Management, Service Management, Tasks Index) with a status bar, and a work pane with resource tabs, a sortable and filterable table and a tasks pad. The classic style stays the default; the Access Administrator's Console Default User Settings task sets the console's default style and whether users may change theirs.
+- HMC Web Services API (HMC 2.14.1, API version 2.37) for classic-mode CPCs, on HTTPS port 6794: logon sessions, CPC and logical partition properties, reset, image and load activation profiles, Activate and Deactivate of CPCs and partitions, Load, Start, Stop, Reset Normal/Clear and PSW Restart as asynchronous jobs, OS commands and messages, hardware messages. Customize API Settings (HMC) enables it and lists the users and client addresses allowed. Tested with IBM's zhmcclient.
 - Serially shared tape: a tape file is used by one partition of the CPC at a time. Activation and Configure Channel Path On attach a drive whose file another partition holds with no tape (SE0084W); Mount Media refuses it, names the partition that has it, and can mount a drive's configured file (image profile or IOCDS device map).
 - The Media Library, Mount Media and Add Device.
 - DASD Shadow Files (Hercules extension): checkpoint a compressed DASD volume, then back the changes out or commit them.

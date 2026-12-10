@@ -10,6 +10,7 @@ right, and a Views / Work Area / Tasks layout.
                      │                                               
                      └──────────────API token──► SE on server B ──► Hercules processes
  browser ──► SE console directly (same interface, one CPC)
+ browser, dscli ──► DS8884 storage console (storage.sh, 9970) ◄──attachment key── each SE: the CPCs' DASD
 ```
 
 * **SE**: runs on the Linux server that has Hercules. It owns one **CPC**. Each
@@ -19,9 +20,16 @@ right, and a Views / Work Area / Tasks layout.
   API token, shows all their CPCs, and relays their status and messages live. It
   needs Hercules only for its optional Shared DASD Server, which shares volumes
   among partitions of different CPCs.
+* **Storage console** (optional, a Hercules extension): a DS8884 storage system
+  that holds DASD for any number of CPCs, with a Storage Management GUI and the
+  DSCLI. See [DS8884 storage system](#ds8884-storage-system-hercules-extension).
+  It can also be an ESS 2105 "Shark" for the S/390 era (ESS Specialist-style
+  console, ESS Copy Services CLI) or a RAMAC 2 Array for the S/370 era (3270-style
+  operator console, 3990 LCUs, 3380/3390 and 9336 devices): `--model`.
 
 The [user's guide](docs/HERC-SE-Guide.pdf) (PDF) has this README with every
-screenshot, plus a reference of every task, console action and message.
+screenshot, a chapter on the DS8884 storage system, and a reference of every
+task, console action and message.
 
 ## Install
 
@@ -38,8 +46,11 @@ its clients so that partitions reconnecting to it keep their own identity. A
 fourth patch makes CTCE devices ([CTC connections](#ctc-connections-hercules-ctce))
 listen on 127.0.0.1 only, and a fifth lets a Hercules that runs as a normal user
 create its network interfaces reliably (the wait for `hercifc` no longer fails when
-a signal interrupts it). The
-HMC needs Hercules too if you use its [Shared DASD Server](#shared-dasd-server-hmc-hercules-extension).
+a signal interrupts it). A sixth
+lets a shared FBA device name a device number on its server
+(`host:port:devnum`), as the DS8884 storage system's FB volumes need. The
+HMC needs Hercules too if you use its [Shared DASD Server](#shared-dasd-server-hmc-hercules-extension),
+and so does the [storage console](#ds8884-storage-system-hercules-extension).
 
 Shared OSA-Express channels (IOCP Mode) join the partitions' interfaces on a
 host bridge, which needs `ip` (iproute2) and the CAP_NET_ADMIN capability in
@@ -82,7 +93,8 @@ or with `AmbientCapabilities=CAP_NET_ADMIN` in a systemd unit.
 
 The workplace follows the classic style user interface of the Support Element and
 HMC operations guides: Views (upper left), the work area (lower left) and the tasks
-area (right), with resizable borders.
+area (right), with resizable borders. The guides' tree style user interface is the
+other choice (User Settings → UI Style), described [below](#tree-style-user-interface).
 
 * **Starting tasks:** select objects (or a whole group), then double-click a task,
   select it and press Enter, drag the objects onto the task, or drag the task onto
@@ -347,9 +359,9 @@ Every task list also has Hardware Messages and Operating System Messages.
   resets, PSW Restart and Stop being performed on it. Console Actions → Support
   Element (or Hardware Management Console) Settings → Object Locking Settings can
   lock everything automatically and relock after each task.
-* **User Settings** (Console Actions): single object selection (on by default),
-  hover help, console actions order, and the status colours or gray patterns.
-  Settings and locks are kept for each user.
+* **User Settings** (Console Actions): UI style (tree or classic), single object
+  selection (on by default), hover help, console actions order, and the status
+  colours or gray patterns. Settings and locks are kept for each user.
 * **Users and Tasks** (Console Actions, all users) lists the users logged on
   to the console: roles, logon time, last activity, address, and the task
   windows each has open. *Log Off* ends a session: your own, or anyone's for
@@ -421,6 +433,118 @@ Every task list also has Hardware Messages and Operating System Messages.
   HMC. The HMC opens the session on the SE with the SE's API token, as your HMC
   user and with your HMC user roles, so no SE password is needed and the browser only
   talks to the HMC. Logoff in that window ends the session.
+
+### Tree style user interface
+
+User Settings → UI Style → *Tree style* switches your workplace to the tree style
+of the operations guides; switch back the same way. Both styles use the same
+tasks, task windows, selections, locks and settings.
+
+As on a real console, the Access Administrator decides: **Console Default User
+Settings** (Console Actions, or SE/HMC Management in the tree style), UI Style page,
+sets the console's default style (classic unless changed) and *Allow user to change
+the UI style*. When users may not change it, User Settings has no UI Style page and
+everyone gets the default. The change reaches users who are logged on at once.
+
+![Console Default User Settings: UI Style](screenshots/93-console-default-settings.png)
+
+Its **I/O Menus** page decides which ways of giving partitions DASD and tapes
+the console's menus show: the central storage subsystems (Storage Systems,
+Tape Libraries) and the original, distributed menus (Media Library, Shared I/O
+and the HMC's Shared DASD Server). *Distributed*, *Central subsystems* and
+*Both* set them in one click. Hiding a menu only hides it, for every user of the
+console: what is defined keeps working, and at least one way of giving DASD
+stays in the menus.
+
+* **Task bar** (top): a button for each open task window, then your user ID
+  (User Settings), Help and Logoff.
+* **Navigation pane** (left): *Welcome* (version, What's New, the library);
+  *System Management* on the SE or *Systems Management* on the HMC, with each CPC
+  and its *Processors*, *Channels* and *Partitions* (on the HMC under *Systems*,
+  with *Custom Groups* and, for the Access Administrator, *Unmanaged Resources*);
+  *SE Management* or *HMC Management* and *Service Management*, the console
+  actions by category (View: Categorized or Alphabetical, Detail, Icon or Tile);
+  and *Tasks Index*, every task you may perform with the objects it is permitted
+  on, how often you have opened it and its description. A task opened from the
+  Tasks Index asks for its targets. The toolbar goes back and forward, returns to
+  your home page or sets it, and expands or collapses every node; the « bar hides
+  the pane.
+* **Status bar** (under the navigation pane): green or red as the Views area is,
+  with the Exceptions, Hardware Messages and Operating System Messages indicators
+  while there are any, and Status Overview. Each shows its objects in the work pane.
+* **Work pane** (right): a breadcrumb trail, resource tabs (for a CPC:
+  Partitions, Processors and Channels; on the HMC's Systems Management: Systems
+  and Images) and a table: Select column, the name (click for Details; + and −
+  show a CPC's partitions; » or right-click for Details, Toggle Lock and the task
+  groups), status with the hardware and operating system message indicators, and
+  the object's properties. Click a heading to sort, type in *Filter* to filter,
+  Select All and Deselect All (with multiple selection), the Tasks menu, and
+  Export Data to a CSV file.
+* **Tasks pad** (under the table): the task groups (the classic task lists) with
+  the tasks for the selected objects, or for the object selected in the navigation
+  pane. Its title bar expands or collapses the groups, opens its settings (number
+  of columns, expand groups by default, sort tasks alphabetically, position it
+  vertically) and closes it; User Settings → UI Style shows it again.
+
+Not included: the Topology tab, custom table views (Manage Views) and dragging
+columns.
+
+| | |
+|---|---|
+| ![Tree style: Systems Management on the HMC](screenshots/86-tree-systems.png) | ![Tree style: a CPC's partitions on the SE](screenshots/87-tree-partitions.png) |
+| ![Tree style: Tasks Index](screenshots/88-tree-tasks-index.png) | |
+
+### HMC Web Services API
+
+The HMC serves the **Web Services API** of the *Hardware Management Console Web
+Services API* reference (HMC 2.14.1, API version 2.37) for its CPCs, which run in
+classic (PR/SM) mode, so programs and tools written for an HMC can manage them.
+It is off until **Customize API Settings** (HMC console action, System Programmer
+or Access Administrator) enables it:
+
+* **Web Services:** enable it. It listens on HTTPS port 6794, as an HMC does
+  (`--ws-api-port` changes it). Without `--ws-api-cert` and `--ws-api-key`, the
+  HMC makes a self-signed certificate next to its configuration file (this needs
+  `openssl`), so clients must trust it or skip verification.
+* **Connections:** any address, or only the addresses and networks listed.
+* **User Access:** the users allowed to log on to the API. What each may do is
+  set by its user roles, as for the console's tasks; others get 403, reason 1.
+
+What it provides:
+
+| Area | Operations |
+|---|---|
+| General | Query API Version, Logon, Logoff, Get Notification Topics, Query Job Status, Delete Completed Job Status |
+| Console | Get Console Properties, List Permitted Logical Partitions, hardware messages |
+| CPC | List CPC Objects, Get CPC Properties, Activate CPC (with a reset profile), Deactivate CPC; list and get reset, image and load activation profiles |
+| Logical partition | List Logical Partitions of CPC, Get Logical Partition Properties, Activate, Deactivate, Load, Start, Stop, Reset Normal, Reset Clear, PSW Restart, Send OS Command, List OS Messages, hardware messages |
+
+It follows the reference's conventions: the `X-API-Session` header, JSON bodies
+checked field by field, the standard error body (`http-status`, `reason`,
+`message`, `request-method`, `request-uri`), and long operations returning a job
+(`202` with `job-uri`) that Query Job Status reports on. The operations that need
+`force` on an operating partition (Deactivate, Load, the resets) fail their job
+with 500, reason 263 without it, as on an HMC. Object ids are UUIDs that stay the
+same across restarts.
+
+For example, with IBM's Python client `zhmcclient`:
+
+```python
+import zhmcclient
+session = zhmcclient.Session("hmc.example", "SYSPROG", "PASSWORD", verify_cert=False)
+cpc = zhmcclient.Client(session).cpcs.find(name="03E5DE")
+lpar = cpc.lpars.find(name="TEST02")
+lpar.activate(wait_for_completion=True)
+lpar.load(load_address="0A80", wait_for_completion=True)
+```
+
+Not provided: JMS notifications (the topic names are returned, but there is no
+message broker), the metrics and inventory services, changing properties and
+profiles, DPM, ensembles, zBX, and the console's user management. Partitions
+report no operating system name, type or level, and Load needs a load address
+(the HMC does not keep the last one used).
+
+![Customize API Settings](screenshots/94-customize-api-settings.png)
 
 ## User IDs and roles
 
@@ -907,6 +1031,91 @@ has an HMC page listing what each HMC gives the CPC.
 |---|---|
 | ![Shared DASD Server](screenshots/76-shared-dasd-server.png) | ![Shared device](screenshots/77-shared-dasd-device.png) |
 
+### DS8884 storage system (Hercules extension)
+
+The storage console (`./storage.sh`, port 9970) is a third kind of console,
+modelled on an IBM DS8884 (2834-984): it holds the DASD of any number of CPCs.
+Its volumes are Hercules DASD images on the storage server; **each extent pool
+is a directory** there, and **each LCU has its own Hercules device server**. It
+has its own user IDs (the factory `admin`/`admin`, changed at the first logon
+with the setup key it prints), a **Storage Management GUI** in the style of the
+DS8880's, and the **DSCLI** (embedded in the GUI, and the `./dscli` program for
+interactive use, single commands and scripts). The other ways of giving
+partitions DASD stay as they are.
+
+| Storage Management GUI | Creating CKD volumes |
+|---|---|
+| ![System page](screenshots/96-ds-system.png) | ![Create Volumes](screenshots/101-ds-create-volumes.png) |
+
+A CPC's partitions reach the volumes through its SE: add a host for the CPC
+on the storage console (**Hosts > Add Host**, IBM Z (FICON)), and give its
+**attachment key** and the console's address to the SE's **Storage Systems**
+task (CPC Configuration; also on the HMC). In IOCP Mode, a DASD device on a
+`CNTLUNIT UNIT=2107` over the storage system's CHPIDs is the volume CUADD +
+UNITADD (`examples/ds8884-storage.iocp`); in an image profile, a device names a
+volume as `0A80 3390 ds8k:DS01/8000`, and an FB volume as a 9336.
+
+![Storage Systems on the SE](screenshots/108-se-storage-systems.png)
+
+Running partitions follow the storage system: a volume that is created,
+deleted or expanded is attached or detached at once (**dynamic I/O**), and an
+IOCDS can be made active while the CPC runs (**Options > Activate
+Dynamically** in the IOCDS window). The guide's chapter *DS8884 storage
+system* describes all of it: pools, volumes, hosts, users, the DSCLI commands
+and formats, attaching CPCs, dynamic I/O, and
+`examples/shared-volume-test`, a check that two CPCs really share a volume.
+The storage console also has **copy services**: FlashCopy (point-in-time
+copies, while the hosts keep working) and Metro Mirror / Global Copy to
+another storage console, with failover; copies are made from a frozen file
+(a Hercules shadow file), never from a file Hercules is writing.
+
+**Older models.** `./storage.sh --model ess2105` makes the storage console an
+ESS 2105-F20 (S/390 era): an ESS Specialist-style console (S/390 Storage with
+LCUs, CKD disk groups and PAV; Open System Storage; Copy Services panels with
+saved tasks) and the ESS Copy Services CLI in `esscli/` (`rsExecuteTask.sh`,
+`rsQuery.sh`, `rsQueryComplete.sh`, ...); IOCP `CNTLUNIT UNIT=2105`.
+`--model ramac2` makes it a RAMAC 2 Array (S/370 era) with a 3270-style
+operator console: 3990-3/3990-6 LCUs (`UNIT=3990`), 3390 and 3380 devices, and
+9336 FBA devices on 6310 control units (`UNIT=6310`).
+
+| ESS Specialist | RAMAC 2 operator console |
+|---|---|
+| ![ESS Specialist](screenshots/111-ess-s390.png) | ![RAMAC 2](screenshots/115-ramac-ckd.png) |
+
+### TS7700 tape library (Hercules extension)
+
+The tape library console (`./tape.sh`, port 9980) is a fourth kind of console,
+modelled on an IBM TS7760 (3957-VEC): it holds the tape volumes of any number
+of CPCs. Its **virtual volumes** are Hercules HET files in its tape volume
+cache; it has **256 virtual 3490E drives** in 16 virtual control units,
+categories, constructs, host attachments, and its own user IDs (`admin`/`admin`,
+changed at the first logon with the setup key it prints). Its **Management
+Interface** follows the TS7700 MI, with the LI REQ Command panel at the bottom.
+
+| Management Interface | Physical library |
+|---|---|
+| ![Virtual Volumes](screenshots/119-tl-virtual-volumes.png) | ![Physical library](screenshots/121-tl-library-system.png) |
+
+A CPC attaches with a host's **attachment key** (Settings > Host Attachments)
+in the SE's **Tape Libraries** task (CPC Configuration; also on the HMC). In
+IOCP Mode a `CNTLUNIT UNIT=3490,CUADD=n` on the library's CHPIDs gives a
+partition drives VTDn00-VTDn0F; in an image profile a drive is
+`0580 3490 tl:TL01/VTD000`. **Mount Media** lists the library's volumes, and
+the SE answers the operating system's mount messages (IEF233A, IEC501A, ...)
+from the library. A volume is used by one CPC at a time and goes back to the
+library when the drive is unloaded. `LI REQ,library,STATUS` and the other
+LIBRARY REQUEST keywords are answered on the partition's console.
+
+![Tape Libraries on the SE](screenshots/124-se-tape-libraries.png)
+
+Behind the cluster there is a **physical library** (`/library`, a TS4500-style
+GUI: frames, cartridges, drives, I/O station). With its back end on
+(TS7700T), volumes are premigrated to cartridges, removed from the cache when
+the tape partition is full or on request, and recalled when they are mounted.
+The **service console** (`/tssc`) has service events, a health check and data
+collection. The guide's chapter *TS7700 tape library* describes all of it;
+`examples/tape-library-test/e2e.py` checks the whole path with two CPCs.
+
 ### IOCP Mode
 
 The CPC's I/O can also be defined as on a real mainframe, from IOCP statements
@@ -1046,6 +1255,12 @@ boots under Hercules and runs interactively in Operating System Messages.
   default, `auto`, follows the images' architecture mode: any z/Arch image gives
   zSeries, then ESA/390 gives S/390, then S/370. Each browser can override it on
   the SE with Console Actions → Support Element Settings → Workplace Background.
+
+  | | |
+  |---|---|
+  | ![Background: zSeries](screenshots/89-background-zseries.png) | ![Background: S/390](screenshots/90-background-s390.png) |
+  | ![Background: S/370](screenshots/91-background-s370.png) | ![Background: none](screenshots/92-background-none.png) |
+
 * **Icons:** the built-in icons are original drawings. To use your own images, put
   them in `web/icons/custom/` and list them in `manifest.json` there, for example
   `{"cpc": "cpc.png", "hwmsg": "hwmsg.png"}`. The icon names are listed in that

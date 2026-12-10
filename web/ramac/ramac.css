@@ -1,0 +1,20 @@
+/* RAMAC 2 Array Subsystem operator console (HERC-SE): a 3270-style
+   display, 80 columns by 24 rows, green on black, with the operator
+   information area below. */
+html, body { margin: 0; background: #000; color: #2fe02f; height: 100%; }
+body { display: flex; flex-direction: column; align-items: center; font: 17px/1.3 "IBM Plex Mono", "Courier New", monospace; }
+#screen { width: 80ch; padding: 14px 18px 6px; white-space: pre; outline: none; min-height: calc(24 * 1.3em); }
+#screen .r { height: 1.3em; overflow: hidden; }
+#screen .hi { color: #fff; }
+#screen .bl { color: #5aa0ff; }
+#screen .rd { color: #ff4040; }
+#screen .yl { color: #ffef3a; }
+#screen .tq { color: #40e0e0; }
+#screen input { font: inherit; color: #2fe02f; background: transparent; border: 0; border-bottom: 1px solid #1e8c1e;
+  padding: 0; margin: 0; outline: none; caret-color: #fff; }
+#screen input:focus { background: #082808; }
+#screen input.pw { -webkit-text-security: disc; }
+#pfkeys { width: 80ch; padding: 0 18px; color: #5aa0ff; }
+#pfkeys span { cursor: pointer; margin-right: 2ch; }
+#pfkeys span:hover { color: #fff; }
+#oia { width: 80ch; padding: 4px 18px; border-top: 1px solid #2fe02f; color: #2fe02f; font-size: 14px; display: flex; gap: 3ch; }
