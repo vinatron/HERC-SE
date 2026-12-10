@@ -4056,6 +4056,26 @@ async function tapeLibrariesWindow(sel) {
     const addB = h("button", { onclick: () => edit(null) }, "Add..."), chgB = h("button", { onclick: () => edit(chosen) }, "Change...");
     const rmB = h("button", { onclick: remove }, "Remove");
     const mountB = h("button", { onclick: mount }, "Mount Volume..."), unloadB = h("button", { onclick: unload }, "Unload");
+    const autoB = h("button", { onclick: automount }, "Automatic Mounts...");
+    async function automount() {
+      let a;
+      try { a = await api("GET", `/api/cpcs/${encodeURIComponent(cpc.id)}/tape-automount`); } catch (e) { return showError(e.message, T); }
+      const on = h("input", { type: "checkbox", checked: a.enabled, disabled: !can("tape_libraries_change") });
+      const cat = h("input", { type: "text", maxlength: 4, value: a.scratch, style: { width: "6em" }, disabled: !can("tape_libraries_change") });
+      const err = h("div", { class: "error" });
+      const w = WM.create({
+        title: `Automatic Mounts - ${cpc.name}`, width: 560, height: 330, icon: ICONS.tapeLib,
+        content: (c) => c.append(
+          h("p", {}, "The SE answers the operating systems' mount requests for tape library drives: z/OS IEF233A, IEF233D, IEC501A and IEC501E (\"M devnum,volser\") on a console the SE receives (the integrated console, a 3215). A request for SCRTCH or PRIVAT gets a scratch volume of the category below. The result is a hardware message of the partition (SE0090I mounted, SE0091W not answered)."),
+          h("div", {}, h("label", {}, on, "Answer mount requests automatically")),
+          h("div", { class: "form" }, ...field("Scratch category", cat, "for SCRTCH and PRIVAT requests")),
+          err, h("div", { style: { flex: 1 } }),
+          h("div", { class: "buttons right" }, h("button", { class: "default", disabled: !can("tape_libraries_change"), onclick: async () => {
+            try { await api("PUT", `/api/cpcs/${encodeURIComponent(cpc.id)}/tape-automount`, { enabled: on.checked, scratch: cat.value.trim() }); w.close(); fill(); }
+            catch (e) { err.textContent = e.message; }
+          } }, "OK"), h("button", { onclick: () => w.close() }, "Cancel"))),
+      });
+    }
     const st = (x) => (x.connected ? "Communicating" : "No communication" + (x.error ? `: ${x.error}` : ""));
     const show = () => {
       libBody.replaceChildren(...(list.length ? list.map((x) => h("tr", { class: chosen && chosen.name === x.name ? "selected" : "", onclick: () => { chosen = x; drive = null; show(); } },
@@ -4153,7 +4173,7 @@ async function tapeLibrariesWindow(sel) {
         h("p", { style: { margin: "8px 0 4px" } }, drvTitle),
         h("div", { class: "listbox sunken", style: { flex: 1 } }, h("table", { class: "details" },
           h("thead", {}, h("tr", {}, ...["Partition", "Device", "Virtual drive", "Device file", "Volume", "Mounted since"].map((t) => h("th", {}, t)))), drvBody)),
-        h("div", { class: "buttons right" }, mountB, unloadB, addB, chgB, rmB, h("button", { onclick: fill }, "Refresh"), h("button", { class: "default", onclick: () => win.close() }, "OK"))),
+        h("div", { class: "buttons right" }, mountB, unloadB, autoB, addB, chgB, rmB, h("button", { onclick: fill }, "Refresh"), h("button", { class: "default", onclick: () => win.close() }, "OK"))),
     });
     const handler = (ev) => { if (ev.type === "tape_libraries" || ev.type === "media") fill(); };
     S.listeners.add(handler);
@@ -5463,7 +5483,8 @@ function mountMedia(sel) {
 
 const CONFIGURED = "\u0000configured";
 function mountWindow(o) {
-  let devs = [], lib = { files: [] }, sel = null;
+  let devs = [], lib = { files: [] }, sel = null, tlVols = null;
+  const tlName = (d) => (d && d.tape_library ? d.tape_library.slice(3).split("/")[0] : "");
   const body = h("tbody");
   const media = h("select", { style: { width: "100%" } });
   const options = h("input", { type: "text", placeholder: "e.g. ro, or ascii eof for a card reader" });
@@ -5471,10 +5492,24 @@ function mountWindow(o) {
     body.replaceChildren(...devs.filter((d) => d.class !== "other").map((d) => h("tr", {
       class: d.devnum === sel?.devnum ? "sel" : "", onclick: () => { sel = d; fill(); fillMedia(); },
     }, h("td", {}, d.devnum), h("td", {}, d.type), h("td", {}, KIND_NAMES[d.class]),
-      h("td", {}, d.media || (d.file ? d.file : d.storage ? d.storage : d.class === "tape" ? "(no tape)" : "")),
+      h("td", {}, d.media || (d.file ? (d.tape_library ? `${d.file.split("/").pop().replace(/\.het$/, "")} (${d.tape_library})` : d.file)
+        : d.storage ? d.storage : d.tape_library ? `(no tape) ${d.tape_library}` : d.class === "tape" ? "(no tape)" : "")),
       h("td", {}, d.held_by ? `${d.configured.split("/").pop()} on ${d.held_by}` : ""))));
   };
-  const fillMedia = () => {
+  const fillMedia = async () => {
+    if (sel && sel.tape_library) {
+      // a virtual drive of a tape library: its volumes, or a scratch volume
+      media.replaceChildren(h("option", { value: "" }, "(reading the library's volumes...)"));
+      options.disabled = true;
+      try { tlVols = await api("GET", `/api/cpcs/${encodeURIComponent(o.cpc.id)}/tape-libraries/${encodeURIComponent(tlName(sel))}/volumes`); }
+      catch (e) { media.replaceChildren(h("option", { value: "" }, e.message)); return; }
+      const scratch = Object.entries(tlVols.categories || {}).filter(([, c]) => c.scratch);
+      media.replaceChildren(
+        ...scratch.map(([id, c]) => h("option", { value: `scratch:${id}` }, `Scratch volume, category ${id} ${c.name || ""} (${c.free} free)`)),
+        ...tlVols.volumes.filter((v) => !v.mounted).map((v) => h("option", { value: `volser:${v.volser}` }, `${v.volser}  (${v.category} ${v.category_name})`)));
+      return;
+    }
+    options.disabled = false;
     const kind = sel?.class;
     const files = lib.files.filter((m) => !kind || m.kind === kind || m.kind === "other");
     // A tape's own file (image profile or IOCDS device map) when it is not in the library.
@@ -5493,6 +5528,16 @@ function mountWindow(o) {
   const act = async (unload) => {
     if (!sel) return showError("Select a device first.", "Mount Media");
     if (!unload && !media.value) return showError("The media library has no file for this device. Use the Media Library task to upload or create one.", "Mount Media");
+    if (!unload && sel.tape_library) {
+      const [k, v] = media.value.split(":");
+      try {
+        const r = await api("POST", `/api/cpcs/${encodeURIComponent(o.cpc.id)}/tape-libraries-mount`,
+          { image: o.image.name, devnum: sel.devnum, ...(k === "scratch" ? { scratch: v } : { volser: v }) });
+        messageBox("Mount Media", `Volume ${r.volser} of tape library ${r.library} is mounted on ${sel.devnum} (${r.drive}).`);
+        setTimeout(reload, 600);
+      } catch (e) { showError(e.message, "Mount Media"); }
+      return;
+    }
     try {
       await api("POST", imgPath(o.cpc.id, o.image.name, "actions/mount"),
         unload ? { devnum: sel.devnum } : media.value === CONFIGURED ? { devnum: sel.devnum, configured: true, options: options.value }
@@ -5506,7 +5551,7 @@ function mountWindow(o) {
       h("div", { class: "listbox sunken" }, h("table", { class: "details" },
         h("thead", {}, h("tr", {}, h("th", {}, "Device"), h("th", {}, "Type"), h("th", {}, "Class"), h("th", {}, "Mounted"), h("th", {}, "In use elsewhere"))), body)),
       h("div", { class: "form", style: { marginTop: "8px" } }, ...field("Media", media), ...field("Options", options, "Hercules device options")),
-      h("p", { class: "hint" }, "A tape file is used by one partition at a time: one that another partition's drive holds cannot be mounted until it is unloaded there."),
+      h("p", { class: "hint" }, "A tape file is used by one partition at a time: one that another partition's drive holds cannot be mounted until it is unloaded there. For a tape library's drive, the list has the library's volumes: the volume goes back to the library when the drive is unloaded."),
       h("div", { class: "buttons right" },
         h("button", { class: "default", onclick: () => act(false) }, "Mount"),
         h("button", { onclick: () => act(true) }, "Unload"),

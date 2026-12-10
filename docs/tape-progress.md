@@ -6,7 +6,7 @@ storage system (docs/storage-progress.md, steps 1-16), on 2026-12-10.
 
 ## Where to pick up
 
-**Paused 2026-12-10 at the user's request** after T4; resume with T5.
+**Resumed 2026-12-10; T5 done.** **Next: T6**, the host LI REQ console.
 Recommended additions (R1-R15, not started) are in `docs/todo.md`.
 Done during the pause, at the user's request: Console Default User Settings,
 I/O Menus page (the subsystem menus and the original distributed menus can
@@ -18,6 +18,16 @@ physical tape library (T6-T9 below). **Next: T5**, mounts from the operating sys
 Media listing library volumes, and mount message automation (IEF233A,
 IEC501A, ...) on the integrated console.
 
+* T5 validated by `val_tape_t5.py` + `val_tape_t5.js` (a library and an SE;
+  `msg *` puts mount requests on the partition's console): `IEF233A M
+  0580,PRIVAT` gets a scratch volume (SE0090I) that the program writes
+  (600D) and that moves to the private category; a second request for a
+  drive that has a volume is ignored; after the unload `IEC501A M 0581,volser`
+  mounts it on the other drive and the program reads it (600D); an unknown
+  volume gives SE0091W with the library's reason; with Automatic Mounts off
+  a request is ignored; Mount Media lists a library drive's volumes (a
+  scratch volume per scratch category, and the volumes not in use) and
+  mounts one (Chromium, no script errors).
 * T4 validated by `val_tape_se.py` (a library and two SEs: CPC 1 in profile
   mode `0580 3490 tl:TL01/VTD000`, CPC 2 in IOCP mode with `CNTLUNIT
   UNIT=3490,CUADD=1` on CHPID 50 so 0590 = VTD010; guest programs from
@@ -109,7 +119,7 @@ of one CPC at a time; the library refuses a second mount.
 | T2 | done, validated: Tape library console: server (`tape.sh`, port 9980), data model (library ID, cache directory, virtual volumes as AWS/HET files, categories, constructs, 256 virtual drives in 16 CUs, users and roles from common), mount/demount API with ownership, events (`hmcse/tape/`, `tape.sh`) | done |
 | T3 | done, validated: Management Interface GUI (`web/tape/`): Systems, Monitor, Virtual (drives, volumes with insert/eject/modify category/delete, categories), Constructs, Access, Settings | done |
 | T4 | done, validated: SE attachment: Tape Libraries task (address, attachment key, CHPIDs); IOCP `CNTLUNIT UNIT=3490,CUADD=n` on the library's CHPIDs -> virtual drives; profile lines `devnum 3490 tl:NAME/DRIVE`; mount (download to the SE's cache, devinit), demount detection and return (upload when written), release on deactivation; ownership kept by the library | done |
-| T5 | Mounts: Mount Media lists library volumes (specific and scratch); mount message automation (IEF233A/IEC501A/IEF233D, VM and VSE equivalents) on the integrated console; mounts from the library console | to do |
+| T5 | done, validated: Mounts: Mount Media lists library volumes (specific and scratch); mount message automation (IEF233A/IEC501A/IEF233D, VM and VSE equivalents) on the integrated console; mounts from the library console | done |
 | T6 | Host console (asked by the user 2026-12-10): the TS7700's host console request function, z/OS `LIBRARY REQUEST` (LI REQ,library,keyword[,keyword]) commands answered with the library's text responses (STATUS, LVOL, CACHE, ...), and the library's CBR messages, from a partition's console | to do |
 | T7 | Faithful Management Interface (asked by the user): rework `web/tape/` after the real TS7700 MI screens in the Redbook figures (layout, navigation, tables, actions, wording), with original icons and drawings (no IBM artwork) | to do |
 | T8 | TSSC service console (asked by the user): a TS3000 System Console-style service console for the cluster (service menus, cluster status, data collection, call home settings), its own page and logon | to do |
