@@ -55,6 +55,11 @@ function handleEvent(ev) {
   if (ev.type === "messenger") { messengerEvent(ev); return; }
   if (ev.type === "inventory") { refreshCpcs(); }
   else if (ev.type === "groups") { loadGroups(); }
+  else if (ev.type === "io_menus") {
+    S.session.io_menus = ev.io_menus;
+    S.session.hidden_tasks = ev.hidden_tasks;
+    rebuildWorkplace();
+  }
   else if (ev.type === "ui_style") {
     const before = uiStyle();
     S.session.ui_style = ev.ui_style;
@@ -901,10 +906,13 @@ function groupMenu(e, g) {
 // lists show only those; a list with nothing but the message tasks is left out.
 const TASK_PERM = { new_profile: "customize_profiles", mount: "mount_media", activity_profiles: "activity" };
 const can = (id) => (S.session.tasks || []).includes(TASK_PERM[id] || id);
+// Console Default User Settings, I/O Menus: tasks this console hides from its
+// menus (the central storage subsystems, or the original distributed ways).
+const hiddenTask = (id) => (S.session.hidden_tasks || []).includes(id);
 
 function taskLists() {
   return Object.entries(TASK_LISTS[S.session.mode] || TASK_LISTS.se)
-    .map(([id, tl]) => [id, { ...tl, tasks: tl.tasks.filter(can) }])
+    .map(([id, tl]) => [id, { ...tl, tasks: tl.tasks.filter((t) => can(t) && !hiddenTask(t)) }])
     .filter(([, tl]) => tl.tasks.some((t) => !MSG.includes(t)));
 }
 
@@ -6117,7 +6125,7 @@ function consoleActions() {
   if (se && can("api_settings")) a.push(["SE API Token", ICONS.key, seToken]);
   if (!se && can("api_settings")) a.push(["Customize API Settings", ICONS.key, customizeApiSettings]);
   if (!se && can("backup_console")) a.push(["Backup Critical Console Data", ICONS.backup, () => backupWindow(null, false)]);
-  if (!se && can("shared_dasd")) a.push(["Shared DASD Server", ICONS.sharedDasd, sharedDasdServer]);
+  if (!se && can("shared_dasd") && !hiddenTask("shared_dasd")) a.push(["Shared DASD Server", ICONS.sharedDasd, sharedDasdServer]);
   if (!se && can("ctc_connections")) a.push(["CTC Connections", ICONS.ctc, ctcConnections]);
   if (!se && !S.session.soo && can("emulators")) a.push(["Configure 3270 Emulators", ICONS.console3270, configureEmulators]);
   a.push(["Logoff", ICONS.logoff, logoff]);
@@ -6255,6 +6263,13 @@ async function customizeApiSettings() {
 // style users get unless they choose their own, and whether they may.
 function consoleDefaultSettings() {
   const c = consoleStyle();
+  const io = Object.assign({ storage_systems: true, tape_libraries: true, media_library: true, shared_dasd: true }, S.session.io_menus || {});
+  const box = (k) => h("input", { type: "checkbox", checked: io[k] });
+  const ioBox = { storage_systems: box("storage_systems"), tape_libraries: box("tape_libraries"), media_library: box("media_library"), shared_dasd: box("shared_dasd") };
+  const preset = (central, original) => () => {
+    ioBox.storage_systems.checked = ioBox.tape_libraries.checked = central;
+    ioBox.media_library.checked = ioBox.shared_dasd.checked = original;
+  };
   const allow = h("input", { type: "checkbox", checked: c.allow });
   const tree = h("input", { type: "radio", name: "cd-style", checked: c.default === "tree" });
   const classic = h("input", { type: "radio", name: "cd-style", checked: c.default !== "tree" });
@@ -6262,7 +6277,9 @@ function consoleDefaultSettings() {
     try {
       const before = uiStyle();
       S.session.ui_style = await api("PUT", "/api/ui-style", { default: tree.checked ? "tree" : "classic", allow: allow.checked });
-      if (uiStyle() !== before) rebuildWorkplace();
+      const r = await api("PUT", "/api/io-menus", Object.fromEntries(Object.entries(ioBox).map(([k, b]) => [k, b.checked])));
+      S.session.io_menus = r.io_menus; S.session.hidden_tasks = r.hidden_tasks;
+      rebuildWorkplace();
       return true;
     } catch (e) { showError(e.message, "Console Default User Settings"); return false; }
   };
@@ -6272,9 +6289,19 @@ function consoleDefaultSettings() {
     h("fieldset", {}, h("legend", {}, "Default UI style"),
       h("div", {}, h("label", {}, tree, "Tree style")),
       h("div", {}, h("label", {}, classic, "Classic style"))),
-    h("p", { class: "hint" }, "The style of users who have not chosen one. Users who chose a style keep it while they are allowed to change it.")) }]);
+    h("p", { class: "hint" }, "The style of users who have not chosen one. Users who chose a style keep it while they are allowed to change it.")) },
+  { title: "I/O Menus", tab: "I/O Menus", el: h("div", {},
+    h("p", {}, "Partitions can get their DASD and tapes in two ways: from central storage subsystems (a storage console's storage systems, a tape library), or in the original, distributed way (each CPC's media library and device map, Shared I/O, the HMC's Shared DASD Server). Show the menus of the way this installation uses."),
+    h("div", { class: "buttons" }, h("button", { onclick: preset(false, true) }, "Distributed"), h("button", { onclick: preset(true, false) }, "Central subsystems"), h("button", { onclick: preset(true, true) }, "Both")),
+    h("fieldset", {}, h("legend", {}, "Central storage subsystems (Hercules extension)"),
+      h("div", {}, h("label", {}, ioBox.storage_systems, "Storage Systems (DS8884, ESS 2105, RAMAC 2)")),
+      h("div", {}, h("label", {}, ioBox.tape_libraries, "Tape Libraries (TS7700)"))),
+    h("fieldset", {}, h("legend", {}, "Original, distributed menus"),
+      h("div", {}, h("label", {}, ioBox.media_library, "Media Library")),
+      h("div", {}, h("label", {}, ioBox.shared_dasd, "Shared I/O and Shared DASD Server"))),
+    h("p", { class: "hint" }, "This only shows or hides the menus, for every user of this console: what is defined keeps working (storage systems stay attached, device files stay in the profiles, Mount Media and Load from Removable Media keep using the media library).")) }]);
   const win = WM.create({
-    title: "Console Default User Settings", width: 560, height: 400, icon: ICONS.usersettings,
+    title: "Console Default User Settings", width: 600, height: 470, icon: ICONS.usersettings,
     content: (cl) => cl.append(nb.el, h("div", { class: "buttons right" },
       h("button", { class: "default", onclick: async () => { if (await save()) win.close(); } }, "OK"),
       h("button", { onclick: save }, "Apply"),

@@ -14,6 +14,7 @@ their own version under Console Actions → What's New.
 - Password Profiles: password rules (length, characters, history, expiry) assigned to user IDs; the default user IDs are exempt.
 - View Security Logs: logons, failed logons, user and password changes and refused requests, with the address each came from.
 - Tip of the Day at logon, and this What's New window.
+- Console Default User Settings, I/O Menus page: show or hide the central storage subsystems' menus (Storage Systems, Tape Libraries) and the original, distributed ones (Media Library, Shared I/O, Shared DASD Server), with Distributed / Central subsystems / Both presets.
 - Backup Critical Console Data (HMC) and Configure 3270 Emulators (HMC).
 
 ### CPCs and images
