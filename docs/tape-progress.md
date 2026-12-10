@@ -6,8 +6,17 @@ storage system (docs/storage-progress.md, steps 1-16), on 2026-12-10.
 
 ## Where to pick up
 
-**Step T1 (design) done.** **Next: T2**, the tape library console's server and
-data model.
+**T1 (design) and T2 (server and data model) done.** **Next: T3**, the
+Management Interface GUI (`web/tape/`). T2 is validated by `val_tape_api.py`
+(scratchpad): first logon with setup key; insert ranges (refused: existing,
+bad range); categories (insert cannot be a target; 0012 defined as scratch
+with private 001F); constructs (in use cannot be removed); hosts and keys;
+attachment: specific mount, a second host refused (volume in use, drive in
+use), download only by the holder, upload of the written volume, demount,
+the other host mounts and reads the same bytes; scratch mount (oldest volume
+of 0002, newly labelled, moved to 000F); delete refused while mounted;
+release of a host; library console mount and forced demount; roles (an
+operator may insert volumes, not define categories).
 
 ## What it is
 
@@ -58,7 +67,7 @@ of one CPC at a time; the library refuses a second mount.
 | # | Step | State |
 |---|---|---|
 | T1 | Research and design (this file) | done |
-| T2 | Tape library console: server (`tape.sh`, port 9980), data model (library ID, cache directory, virtual volumes as AWS/HET files, categories, constructs, 256 virtual drives in 16 CUs, users and roles from common), mount/demount API with ownership, events | to do |
+| T2 | done, validated: Tape library console: server (`tape.sh`, port 9980), data model (library ID, cache directory, virtual volumes as AWS/HET files, categories, constructs, 256 virtual drives in 16 CUs, users and roles from common), mount/demount API with ownership, events (`hmcse/tape/`, `tape.sh`) | done |
 | T3 | Management Interface GUI (`web/tape/`): Systems, Monitor, Virtual (drives, volumes with insert/eject/modify category/delete, categories), Constructs, Access, Settings | to do |
 | T4 | SE attachment: Tape Libraries task (address, attachment key, CHPIDs); IOCP `CNTLUNIT UNIT=3490,CUADD=n` on the library's CHPIDs -> virtual drives; profile lines `devnum 3490 tl:NAME/DRIVE`; mount (download to the SE's cache, devinit), demount detection and return (upload when written), release on deactivation; ownership kept by the library | to do |
 | T5 | Mounts: Mount Media lists library volumes (specific and scratch); mount message automation (IEF233A/IEC501A/IEF233D, VM and VSE equivalents) on the integrated console; mounts from the library console | to do |
