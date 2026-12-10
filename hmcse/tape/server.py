@@ -1,0 +1,476 @@
+"""The tape library console (Hercules extension): the Management Interface
+(web/tape), its API, and the attachments of the CPCs' Support Elements.
+
+  python3 -m hmcse.tape.server --port 9980 --config ~/.hmcse/tape_config.json \\
+          --data ~/.hmcse/tape_data
+
+Management Interface (logged-on users, cookie or Bearer token):
+  /api/info  /api/login  /api/logout  /api/password  /api/state  /api/events
+  /api/volumes/insert|category|constructs|delete   /api/categories/{cat}
+  /api/constructs/{kind}/{name}   /api/hosts[/{id}[/key|/newkey]]
+  /api/drives/{drive}/mount|demount   /api/users[/{name}]   /api/settings
+
+Attachments (an SE, with a host's attachment key as Bearer token):
+  GET  /api/attach/info            the host's view: drives it holds, categories
+  GET  /api/attach/events          a websocket: the view again at each change
+  POST /api/attach/mount           {drive, volser | scratch: category}
+  GET  /api/attach/volume/{volser} the volume's file (only while mounted for it)
+  PUT  /api/attach/volume/{volser} a written volume given back
+  POST /api/attach/demount         {drive, volser}
+  POST /api/attach/release         demount everything the host holds
+"""
+
+import argparse
+import asyncio
+import json
+import os
+import secrets
+import tempfile
+import time
+
+from aiohttp import web
+
+from .. import common
+from ..common import BrowserWebSocket, ConfigFile, Hub
+from .model import CONSTRUCTS, DRIVES, MTM, ROLE_CAN, ROLES, Library, TLError, drive_name
+
+WEB = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "web")
+
+
+def _err(e: TLError, status: int = 400):
+    return web.json_response({"error": f"{e.code} {e.text}"}, status=status)
+
+
+class TapeConsole:
+    def __init__(self, config_path: str, data_dir: str):
+        self.config = ConfigFile(config_path, {})
+        os.makedirs(data_dir, exist_ok=True)
+        self.lib = Library(self.config, data_dir)
+        self.hub = Hub()
+        self.sessions: dict[str, dict] = {}
+        self.attach_streams: dict[str, set] = {}        # host ID -> websockets
+        self.lib.listeners.append(self._changed)
+
+    @property
+    def d(self) -> dict:
+        return self.lib.d
+
+    # -------------------------------------------------------------- sessions
+
+    def _session(self, request):
+        auth = request.headers.get("Authorization", "")
+        sid = auth[7:].strip() if auth.startswith("Bearer ") else request.cookies.get("tlsession", "")
+        s = self.sessions.get(sid or "")
+        if not s:
+            return None
+        if time.time() - s["last"] > self.d.get("logout_minutes", 30) * 60:
+            self.sessions.pop(sid, None)
+            return None
+        u = self.d["users"].get(s["user"])
+        if not u or u["state"] == "locked":
+            self.sessions.pop(sid, None)
+            return None
+        s["last"] = time.time()
+        s["groups"] = u["groups"]
+        return s
+
+    def require(self, request, what: str | None = None, allow_must_change=False):
+        """A logged-on user; what: the kind of change the user's role must allow."""
+        s = self._session(request)
+        if not s:
+            raise web.HTTPUnauthorized(text=json.dumps({"error": "Not logged on"}), content_type="application/json")
+        if s["must_change"] and not allow_must_change:
+            raise web.HTTPForbidden(text=json.dumps({"error": "Change your password first", "must_change": True}),
+                                    content_type="application/json")
+        if what and not any(what in ROLE_CAN.get(g, set()) for g in s["groups"]):
+            raise web.HTTPForbidden(text=json.dumps({"error": "TL0009E Your role does not allow this"}),
+                                    content_type="application/json")
+        return s
+
+    def _factory_admin(self, user: str) -> bool:
+        return user == "admin" and not self.d.get("admin_changed")
+
+    async def login(self, request):
+        body = await request.json()
+        user, pw = str(body.get("user", "")).strip(), str(body.get("password", ""))
+        u, err = self.lib.login(user, pw)
+        if not u:
+            self.lib.event("warning", f"Failed login for {user[:16]} from {request.remote}")
+            self.lib.save()
+            await asyncio.sleep(1)
+            return web.json_response({"error": err}, status=401)
+        sid = secrets.token_urlsafe(32)
+        self.sessions[sid] = {"user": user, "groups": u["groups"], "last": time.time(),
+                              "must_change": bool(u.get("must_change"))}
+        self.lib.event("info", f"User {user} logged in from {request.remote}", user)
+        self.lib.save()
+        resp = web.json_response({"ok": True, "token": sid, "must_change": bool(u.get("must_change")),
+                                  "needs_setup_key": self._factory_admin(user), "user": user, "groups": u["groups"]})
+        resp.set_cookie("tlsession", sid, httponly=True, samesite="Strict")
+        return resp
+
+    async def password(self, request):
+        s = self.require(request, allow_must_change=True)
+        body = await request.json()
+        if self._factory_admin(s["user"]):
+            common.check_setup_key(body)
+        try:
+            self.lib.chpass_self(s["user"], str(body.get("old", "")), str(body.get("new", "")))
+        except TLError as e:
+            return _err(e)
+        if s["user"] == "admin":
+            self.d["admin_changed"] = True
+        s["must_change"] = False
+        self.lib.event("info", f"User {s['user']} changed the password", s["user"])
+        self.lib.save()
+        return web.json_response({"ok": True})
+
+    async def logout(self, request):
+        s = self._session(request)
+        if s:
+            for k, v in list(self.sessions.items()):
+                if v is s:
+                    del self.sessions[k]
+        resp = web.json_response({"ok": True})
+        resp.del_cookie("tlsession")
+        return resp
+
+    async def info(self, request):
+        s = self._session(request)
+        return web.json_response({"name": self.d["name"], "mtm": MTM, "serial": self.d["serial"],
+                                  "library_id": self.d["library_id"], "login_message": self.d.get("login_message", ""),
+                                  "setup_key_needed": not self.d.get("admin_changed"),
+                                  "session": {"user": s["user"], "groups": s["groups"], "must_change": s["must_change"]}
+                                  if s else None})
+
+    # ----------------------------------------------------------------- state
+
+    async def state(self, request):
+        s = self.require(request)
+        lib, d = self.lib, self.d
+        admin = "admin" in s["groups"]
+        hosts = []
+        for hid, h in sorted(d["hosts"].items(), key=lambda x: int(x[0])):
+            hosts.append({"id": hid, "name": h["name"], "desc": h.get("desc", ""), "created": h.get("created"),
+                          "mounted": sum(1 for r in d["drives"].values() if r.get("host") == hid),
+                          "attached": len(self.attach_streams.get(hid, ()))})
+        return web.json_response({
+            "system": {"name": d["name"], "desc": d.get("desc", ""), "serial": d["serial"], "mtm": MTM,
+                       "library_id": d["library_id"], "composite_id": d["composite_id"], "installed": d.get("installed"),
+                       "cache": lib.cache_dir, "drives": DRIVES, "login_message": d.get("login_message", ""),
+                       "logout_minutes": d.get("logout_minutes", 30)},
+            "summary": lib.summary(),
+            "volumes": [lib.vol_row(v) for v in sorted(d["volumes"])],
+            "drives": lib.drive_rows(),
+            "categories": [{"id": c, **x, "volumes": lib.summary()["by_category"].get(c, 0)} for c, x in sorted(d["categories"].items())],
+            "constructs": {k: [{"name": n, **x} for n, x in sorted(d["constructs"][k].items())] for k in CONSTRUCTS},
+            "construct_names": CONSTRUCTS,
+            "hosts": hosts,
+            "users": [{"name": n, "groups": u["groups"], "state": u["state"], "last_login": u.get("last_login")}
+                      for n, u in sorted(d["users"].items())] if admin else [],
+            "roles": [{"id": k, "name": v} for k, v in ROLES.items()],
+            "events": d.get("events", [])[-300:],
+            "me": {"user": s["user"], "groups": s["groups"],
+                   "can": sorted(set().union(*(ROLE_CAN.get(g, set()) for g in s["groups"])))},
+        })
+
+    async def events_ws(self, request):
+        self.require(request)
+        ws = BrowserWebSocket(heartbeat=30)
+        await ws.prepare(request)
+        self.hub.clients.add(ws)
+        try:
+            async for _ in ws:
+                pass
+        finally:
+            self.hub.clients.discard(ws)
+        return ws
+
+    def _changed(self, kind: str, ident: str):
+        loop = asyncio.get_event_loop()
+        loop.create_task(self.hub.publish({"type": "changed", "what": kind, "id": ident}))
+        loop.create_task(self._push_attach())
+
+    # ------------------------------------------------------- MI operations
+
+    async def _op(self, request, what: str, fn):
+        s = self.require(request, what)
+        body = await request.json() if request.can_read_body else {}
+        try:
+            out = fn(s, body)
+        except TLError as e:
+            return _err(e)
+        except (KeyError, TypeError, ValueError) as e:
+            return web.json_response({"error": f"TL0010E Incomplete request: {e}"}, status=400)
+        return web.json_response({"ok": True, "result": out})
+
+    async def vol_insert(self, request):
+        return await self._op(request, "volumes", lambda s, b: self.lib.insert(
+            str(b.get("first", "")), str(b.get("last", "") or ""), int(b.get("count") or 0),
+            str(b.get("category") or "FF00"), b.get("constructs") or {}, s["user"]))
+
+    async def vol_category(self, request):
+        return await self._op(request, "volumes", lambda s, b: self.lib.set_category(b["volsers"], str(b["category"]), s["user"]))
+
+    async def vol_constructs(self, request):
+        return await self._op(request, "volumes", lambda s, b: self.lib.set_constructs(b["volsers"], b["constructs"], s["user"]))
+
+    async def vol_delete(self, request):
+        return await self._op(request, "volumes", lambda s, b: self.lib.delete(b["volsers"], s["user"], bool(b.get("force"))))
+
+    async def cat_put(self, request):
+        cat = request.match_info["cat"]
+        return await self._op(request, "categories", lambda s, b: self.lib.set_category_def(
+            cat, str(b.get("name", "")), bool(b.get("scratch")), str(b.get("private", "") or "")))
+
+    async def cat_delete(self, request):
+        cat = request.match_info["cat"]
+        return await self._op(request, "categories", lambda s, b: self.lib.rm_category(cat))
+
+    async def con_put(self, request):
+        kind, name = request.match_info["kind"], request.match_info["name"]
+        return await self._op(request, "constructs", lambda s, b: self.lib.set_construct(kind, name, str(b.get("desc", ""))))
+
+    async def con_delete(self, request):
+        kind, name = request.match_info["kind"], request.match_info["name"]
+        return await self._op(request, "constructs", lambda s, b: self.lib.rm_construct(kind, name))
+
+    async def host_add(self, request):
+        def add(s, b):
+            hid = self.lib.mkhost(str(b.get("name", "")).strip(), str(b.get("desc", "")))
+            self.lib.event("info", f"Host {self.d['hosts'][hid]['name']} defined", s["user"])
+            return hid
+        return await self._op(request, "hosts", add)
+
+    async def host_delete(self, request):
+        hid = request.match_info["id"]
+        r = await self._op(request, "hosts", lambda s, b: self.lib.rmhost(hid))
+        for ws in list(self.attach_streams.pop(hid, ())):
+            await ws.close(code=4401)
+        return r
+
+    async def host_key(self, request):
+        self.require(request, "hosts")
+        h = self.d["hosts"].get(request.match_info["id"])
+        if not h:
+            return web.json_response({"error": "TL0403E There is no such host"}, status=404)
+        return web.json_response({"key": h["key"]})
+
+    async def host_newkey(self, request):
+        hid = request.match_info["id"]
+        r = await self._op(request, "hosts", lambda s, b: self.lib.newkey(hid))
+        for ws in list(self.attach_streams.pop(hid, ())):
+            await ws.close(code=4401)
+        return r
+
+    async def drive_mount(self, request):
+        """A mount at the library's console, for a host (TS7700: none; HERC-SE:
+        for operating systems that cannot ask for one)."""
+        drive = request.match_info["drive"]
+        return await self._op(request, "drives", lambda s, b: self.lib.mount(
+            str(b["host"]), drive, str(b.get("volser", "") or ""), str(b.get("scratch", "") or ""), s["user"]))
+
+    async def drive_demount(self, request):
+        """Force a demount (the host's copy is not taken back)."""
+        drive = request.match_info["drive"]
+        return await self._op(request, "drives", lambda s, b: self.lib.demount(None, drive, user=s["user"], forced=True))
+
+    async def user_add(self, request):
+        return await self._op(request, "users", lambda s, b: self.lib.mkuser(
+            str(b.get("name", "")).strip(), str(b.get("password", "")), str(b.get("role", ""))))
+
+    async def user_change(self, request):
+        name = request.match_info["name"]
+        return await self._op(request, "users", lambda s, b: self.lib.chuser(
+            name, str(b.get("password", "") or ""), str(b.get("role", "") or ""), b.get("lock"), s["user"]))
+
+    async def user_delete(self, request):
+        name = request.match_info["name"]
+        return await self._op(request, "users", lambda s, b: self.lib.rmuser(name, s["user"]))
+
+    async def settings(self, request):
+        def put(s, b):
+            if "login_message" in b:
+                self.d["login_message"] = str(b["login_message"])[:2000]
+            if "logout_minutes" in b:
+                m = int(b["logout_minutes"])
+                if not 5 <= m <= 1440:
+                    raise TLError("TL0011E", "The logout time is 5-1440 minutes.")
+                self.d["logout_minutes"] = m
+            if b.get("name"):
+                self.d["name"] = str(b["name"])[:32]
+            if "desc" in b:
+                self.d["desc"] = str(b["desc"])[:256]
+            if "cache_gib" in b:
+                self.d["cache_gib"] = max(1, int(b["cache_gib"]))
+            self.lib.event("info", "Changed the cluster settings", s["user"])
+            self.lib.save()
+            self.lib.notify("settings")
+        return await self._op(request, "settings", put)
+
+    # ------------------------------------------------------------ attachment
+
+    def _host(self, request):
+        auth = request.headers.get("Authorization", "")
+        hid, h = self.lib.host_by_key(auth[7:].strip() if auth.startswith("Bearer ") else "")
+        if not h:
+            raise web.HTTPUnauthorized(text=json.dumps({"error": "TL0601E The attachment key is not correct"}),
+                                       content_type="application/json")
+        return hid, h
+
+    async def attach_info(self, request):
+        hid, _ = self._host(request)
+        return web.json_response(self.lib.host_view(hid))
+
+    async def attach_events(self, request):
+        hid, h = self._host(request)
+        ws = web.WebSocketResponse(heartbeat=30)
+        await ws.prepare(request)
+        self.attach_streams.setdefault(hid, set()).add(ws)
+        self.lib.event("info", f"Host {h['name']} ({request.headers.get('X-CPC', 'a Support Element')}) attached")
+        self.lib.save()
+        self.lib.notify("host", hid)
+        try:
+            await ws.send_json({"type": "library", **self.lib.host_view(hid)})
+            async for _ in ws:
+                pass
+        finally:
+            self.attach_streams.get(hid, set()).discard(ws)
+            self.lib.notify("host", hid)
+        return ws
+
+    async def _push_attach(self):
+        for hid, streams in list(self.attach_streams.items()):
+            if hid not in self.d["hosts"]:
+                continue
+            view = {"type": "library", **self.lib.host_view(hid)}
+            for ws in list(streams):
+                try:
+                    await ws.send_json(view)
+                except Exception:       # noqa: BLE001 - the SE reconnects
+                    streams.discard(ws)
+
+    async def attach_mount(self, request):
+        hid, _ = self._host(request)
+        b = await request.json()
+        try:
+            row = self.lib.mount(hid, b.get("drive"), str(b.get("volser", "") or ""), str(b.get("scratch", "") or ""))
+        except TLError as e:
+            return _err(e, 409 if e.code in ("TL0502E", "TL0505E") else 400)
+        return web.json_response({"ok": True, "volume": row})
+
+    async def attach_volume_get(self, request):
+        hid, _ = self._host(request)
+        volser = request.match_info["volser"].upper()
+        r = self.d["volumes"].get(volser)
+        if not r or r.get("host") != hid:
+            return web.json_response({"error": f"TL0509E Volume {volser} is not mounted for this host"}, status=409)
+        return web.FileResponse(self.lib.vol_file(volser), headers={"Content-Type": "application/octet-stream"})
+
+    async def attach_volume_put(self, request):
+        hid, h = self._host(request)
+        volser = request.match_info["volser"].upper()
+        r = self.d["volumes"].get(volser)
+        if not r or r.get("host") != hid:
+            return web.json_response({"error": f"TL0509E Volume {volser} is not mounted for this host"}, status=409)
+        fd, tmp = tempfile.mkstemp(dir=self.lib.cache_dir, prefix=f".{volser}.", suffix=".in")
+        size = 0
+        try:
+            with os.fdopen(fd, "wb") as f:
+                async for chunk in request.content.iter_chunked(1 << 20):
+                    f.write(chunk)
+                    size += len(chunk)
+            self.lib.written(hid, volser, tmp)
+        except TLError as e:
+            os.path.exists(tmp) and os.remove(tmp)
+            return _err(e, 409)
+        except Exception:
+            os.path.exists(tmp) and os.remove(tmp)
+            raise
+        self.lib.event("info", f"Volume {volser} written by {h['name']} ({size} bytes)")
+        self.lib.save()
+        self.lib.notify("volume", volser)
+        return web.json_response({"ok": True, "bytes": size})
+
+    async def attach_demount(self, request):
+        hid, _ = self._host(request)
+        b = await request.json()
+        try:
+            v = self.lib.demount(hid, b.get("drive"), str(b.get("volser", "") or ""))
+        except TLError as e:
+            return _err(e, 409)
+        return web.json_response({"ok": True, "volser": v})
+
+    async def attach_release(self, request):
+        hid, h = self._host(request)
+        out = self.lib.release_host(hid, user=h["name"])
+        return web.json_response({"ok": True, "demounted": out})
+
+    # ---------------------------------------------------------------- app
+
+    async def index(self, request):
+        page = os.path.join(WEB, "tape", "index.html")
+        if not os.path.exists(page):
+            return web.Response(text="The tape library's Management Interface is not installed.", status=503)
+        return web.FileResponse(page)
+
+    async def startup(self, app):
+        if not self.d.get("admin_changed"):
+            print(f"\n  TS7760 tape library console: log on as admin (password admin) and enter setup key "
+                  f"{common.SETUP_KEY}\n", flush=True)
+
+    def build_app(self) -> web.Application:
+        app = web.Application(middlewares=[common.error_middleware], client_max_size=1 << 20)
+        r = app.router
+        r.add_get("/", self.index)
+        if os.path.isdir(os.path.join(WEB, "tape")):
+            r.add_static("/tape/", os.path.join(WEB, "tape"))
+        r.add_get("/api/info", self.info)
+        r.add_post("/api/login", self.login)
+        r.add_post("/api/logout", self.logout)
+        r.add_post("/api/password", self.password)
+        r.add_get("/api/state", self.state)
+        r.add_get("/api/events", self.events_ws)
+        r.add_post("/api/volumes/insert", self.vol_insert)
+        r.add_post("/api/volumes/category", self.vol_category)
+        r.add_post("/api/volumes/constructs", self.vol_constructs)
+        r.add_post("/api/volumes/delete", self.vol_delete)
+        r.add_put("/api/categories/{cat}", self.cat_put)
+        r.add_delete("/api/categories/{cat}", self.cat_delete)
+        r.add_put("/api/constructs/{kind}/{name}", self.con_put)
+        r.add_delete("/api/constructs/{kind}/{name}", self.con_delete)
+        r.add_post("/api/hosts", self.host_add)
+        r.add_delete("/api/hosts/{id}", self.host_delete)
+        r.add_get("/api/hosts/{id}/key", self.host_key)
+        r.add_post("/api/hosts/{id}/newkey", self.host_newkey)
+        r.add_post("/api/drives/{drive}/mount", self.drive_mount)
+        r.add_post("/api/drives/{drive}/demount", self.drive_demount)
+        r.add_post("/api/users", self.user_add)
+        r.add_put("/api/users/{name}", self.user_change)
+        r.add_delete("/api/users/{name}", self.user_delete)
+        r.add_put("/api/settings", self.settings)
+        r.add_get("/api/attach/info", self.attach_info)
+        r.add_get("/api/attach/events", self.attach_events)
+        r.add_post("/api/attach/mount", self.attach_mount)
+        r.add_get("/api/attach/volume/{volser}", self.attach_volume_get)
+        r.add_put("/api/attach/volume/{volser}", self.attach_volume_put)
+        r.add_post("/api/attach/demount", self.attach_demount)
+        r.add_post("/api/attach/release", self.attach_release)
+        app.on_startup.append(self.startup)
+        return app
+
+
+def main():
+    ap = argparse.ArgumentParser(description="TS7760-style virtual tape library console for HERC-SE")
+    ap.add_argument("--config", default=os.path.expanduser("~/.hmcse/tape_config.json"))
+    ap.add_argument("--data", default=os.path.expanduser("~/.hmcse/tape_data"),
+                    help="the library's data directory (the tape volume cache is <data>/cache)")
+    ap.add_argument("--host", default="0.0.0.0")
+    ap.add_argument("--port", type=int, default=9980)
+    args = ap.parse_args()
+    tc = TapeConsole(args.config, args.data)
+    common.run(tc.build_app(), args.host, args.port)
+
+
+if __name__ == "__main__":
+    main()
