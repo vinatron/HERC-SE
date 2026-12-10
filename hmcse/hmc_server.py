@@ -209,6 +209,9 @@ class HMC:
         r.add_route("*", "/api/cpcs/{cpc}/activity_profiles{rest:(/.*)?}", self.cpc_forward)
         r.add_get("/api/cpcs/{cpc}/maxrates", self.cpc_forward)
         r.add_route("*", "/api/cpcs/{cpc}/storage-systems{rest:(/.*)?}", self.cpc_forward)
+        r.add_route("*", "/api/cpcs/{cpc}/tape-libraries{rest:(/.*)?}", self.cpc_forward)
+        r.add_post("/api/cpcs/{cpc}/tape-libraries-mount", self.cpc_forward)
+        r.add_route("*", "/api/cpcs/{cpc}/tape-automount", self.cpc_forward)
         r.add_route("*", "/api/cpcs/{cpc}/backups{rest:(/.*)?}", self.cpc_backup)
         r.add_post("/api/cpcs/{cpc}/restore", self.cpc_backup)
         self.backup.routes(r)
@@ -512,7 +515,8 @@ class HMC:
         activation profile, Activate, Deactivate and Power-on reset of the
         CPC, its Automatic Activation setting, its scheduled operations,
         Export/Import Profile Data, its system activity profiles and the
-        partitions' peak rates, and its storage systems (Hercules extension)."""
+        partitions' peak rates, and its storage systems and tape libraries
+        (Hercules extensions)."""
         if "action" in request.match_info:
             action = request.match_info["action"]
             task = {"activate": "activate", "deactivate": "deactivate", "power_on_reset": "power_on_reset"}.get(action)
@@ -535,6 +539,17 @@ class HMC:
         elif re.match(r"^/api/cpcs/[^/]+/storage-systems(/|$)", request.path):
             task = "storage_systems" if request.method == "GET" else "storage_systems_change"
             rest = "storage-systems" + request.match_info.get("rest", "")
+        elif request.path.endswith("/tape-libraries-mount"):
+            task, rest = "mount_media", "tape-libraries-mount"
+        elif request.path.endswith("/tape-automount"):
+            task = "tape_libraries" if request.method == "GET" else "tape_libraries_change"
+            rest = "tape-automount"
+        elif re.match(r"^/api/cpcs/[^/]+/tape-libraries(/|$)", request.path):
+            # the SE checks the same tasks: a library's volumes are for Mount Media,
+            # a library request for viewers, the rest changes the definitions
+            rest = "tape-libraries" + request.match_info.get("rest", "")
+            task = ("mount_media" if rest.endswith("/volumes") else "tape_libraries" if request.method == "GET"
+                    or rest.endswith("/request") else "tape_libraries_change")
         else:
             task = "profiles" if request.method == "GET" else "customize_profiles"
             rest = "profiles" + request.match_info.get("rest", "")
