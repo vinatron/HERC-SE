@@ -123,7 +123,11 @@ In the containers of the `docker-dev` branch (and of `docker` once this code
 is in `main`), the image's `storage` role runs it: `docker compose -f
 container/compose.yaml up` starts one at port 9970, already set up with a few
 volumes and attached to both CPCs (see `container/README.md`), and
-`container/GNS3.md` describes a **HERC-SE Storage** node for GNS3.
+`container/GNS3.md` describes a **HERC-SE Storage** node for GNS3. The
+storage console there is a DS8884 unless `x-storage-model` in
+`container/compose.yaml` names `ess2105` or `ramac2`; the setup then makes a
+configuration valid for that model, and the ESS Copy Services CLI commands
+(`rsExecuteTask.sh` ...) are on the image's PATH.
 
 The first time it starts, the storage system is as delivered: array sites
 S1-S8, sixteen host ports (I0000-I0033 FICON, I0100-I0133 SCSI-FCP), no arrays,
