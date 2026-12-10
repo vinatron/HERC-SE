@@ -8,11 +8,17 @@
 # Then open  http://localhost:9960  (HMC),  http://localhost:9950  (SE for CPC 03E5DE, a 2818-M05)
 # or  http://localhost:9951  (SE for CPC 0714C7, a 2828-H06), and log on as SYSPROG / PASSWORD
 # (ACSADMIN / PASSWORD manages users and object definitions only).
-# http://localhost:9970  is the DS8884 storage console: admin, with STORAGE_PASSWORD below.
+# http://localhost:9970  is the storage console (a DS8884, or the model set by
+# x-storage-model below): admin, with STORAGE_PASSWORD below.
 # The "setup" service does the first-run setup, defines both SEs on the HMC,
 # gives the storage system a few CKD volumes and attaches both CPCs to it.
 
 name: herc-se
+
+# The storage console's model: ds8884 (default), ess2105 (ESS 2105-F20, S/390
+# era) or ramac2 (RAMAC 2 Array, S/370 era). Chosen when its volume is first
+# set up: to change it, remove the storage volume (docker compose down -v).
+x-storage-model: &storage_model ds8884
 
 x-console: &console
   build:
@@ -66,6 +72,8 @@ services:
   storage:
     <<: *console
     command: ["storage"]
+    environment:
+      STORAGE_MODEL: *storage_model
     ports: ["9970:9970"]   # Storage Management GUI, DSCLI (dscli -hmc1 localhost), attachments
     volumes:
       - storage:/data
@@ -91,6 +99,7 @@ services:
       DEFAULT_PASSWORD: ""      # blank: PASSWORD (SERVICE: SERVMODE), as in the guides
       STORAGE: storage          # the storage console's host name; blank: no storage system
       STORAGE_PASSWORD: passw0rd    # the storage console's admin password (8+ characters, a digit)
+      STORAGE_MODEL: *storage_model
     volumes:
       - se1:/setup/se1:ro
       - se2:/setup/se2:ro

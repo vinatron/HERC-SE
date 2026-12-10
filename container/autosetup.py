@@ -8,11 +8,13 @@ its console log (/setup/<name>/console.log), and a test image profile LINUX01
 for each SE (added as ACSADMIN).  Setup creates the guides' default user IDs:
 OPERATOR, ADVANCED, SYSPROG, ACSADMIN (PASSWORD) and SERVICE (SERVMODE), or
 all with DEFAULT_PASSWORD when that is set.
-Then the DS8884 storage console (STORAGE, when its image has it): the admin
-password (STORAGE_PASSWORD) with its setup key, a CKD pool pair with LCUs 80
-and 81 and volumes 8000-8003 and 8100-8101, a FICON host connection for each
-CPC, and storage system DS01 on each SE (LINUX01 has devices 0B80-0B81 on
-volumes 8000-8001).
+Then the storage console (STORAGE, when its image has it; a DS8884, or the
+model STORAGE_MODEL names): the admin password (STORAGE_PASSWORD) with its
+setup key, a CKD pool pair with two LCUs (80 and 81 on a DS8884, 00 and 01 on
+an ESS 2105 or a RAMAC 2) and volumes LL00-LL03 and, in the second LCU, MM00-MM01 (8000-8003
+and 8100-8101 on a DS8884), a host connection for each CPC (FICON, ESCON or
+S/370 channel), and storage system DS01 on each SE (LINUX01 has devices
+0B80-0B81 on the first two volumes).
 Consoles that are already set up are left as they are, so this can run again.
 """
 import json
@@ -45,6 +47,15 @@ SES = [se_entry(x) for x in os.environ.get("SES", "se1=CPC1").split(",") if x.st
 HMC = os.environ.get("HMC_NAME", "hmc")
 STORAGE = os.environ.get("STORAGE", "").strip()
 STORAGE_PASSWORD = os.environ.get("STORAGE_PASSWORD", "") or "passw0rd"
+STORAGE_MODEL = os.environ.get("STORAGE_MODEL", "").strip().lower() or "ds8884"
+# what the setup makes on each storage system model: RAID type, two LCUs
+# (pool pair), four lab volumes and two work volumes, the CPCs' host profile
+LABS = {
+    "ds8884": {"raid": "6", "lcu": "80", "ss": "8080", "lab_cyl": 10017, "host": "IBM System z - FICON"},
+    "ess2105": {"raid": "5", "lcu": "00", "ss": "2100", "lab_cyl": 10017, "host": "IBM S/390 - ESCON"},
+    "ramac2": {"raid": "5", "lcu": "00", "ss": "0100", "lab_cyl": 3339, "host": "IBM S/370 - Channel"},
+}
+LAB = LABS.get(STORAGE_MODEL, LABS["ds8884"])
 GUEST = "/opt/guest/ubuntu/boot.ins"
 
 
@@ -163,7 +174,8 @@ for host, spec in SES:
                             "0E20.2 LCS -n /dev/net/tun 192.168.201.2"]
                            # two volumes of the storage system (when there is one; else
                            # the SE leaves them out with a warning at activation)
-                           + (["0B80 3390 ds8k:DS01/8000", "0B81 3390 ds8k:DS01/8001"] if STORAGE else []),
+                           + ([f"0B80 3390 ds8k:DS01/{LAB['lcu']}00", f"0B81 3390 ds8k:DS01/{LAB['lcu']}01"]
+                              if STORAGE else []),
                 "osc3215": ["0D"], "console_ascii": "0009",
                 "load": {"address": GUEST if os.path.exists(GUEST) else "", "loadparm": "", "parm": "", "clear": True}}
         st, r = se.call("PUT", f"/api/cpcs/{cpc}/images/LINUX01/profile", prof)
@@ -213,7 +225,7 @@ if st == 200:
 
 
 def storage():
-    """The DS8884 storage console and its attachment to each CPC."""
+    """The storage console (STORAGE_MODEL) and its attachment to each CPC."""
     ds = Client(f"http://{STORAGE}:9970")
     for _ in range(120):
         try:
@@ -244,21 +256,29 @@ def storage():
     if st != 200:
         return say(f"{STORAGE}: cannot log on as admin with STORAGE_PASSWORD: {r.get('error')}")
     dscli = lambda c: ds.call("POST", "/api/dscli", {"command": c, "confirmed": True})[1]
+    model = info.get("model", "ds8884")
+    if model != STORAGE_MODEL:
+        say(f"{STORAGE}: the storage system is a {model}, not STORAGE_MODEL {STORAGE_MODEL} (a configured one keeps "
+            "its model: remove the storage volume to change it)")
+    lab = LABS.get(model, LABS["ds8884"])
+    l1, l2 = lab["lcu"], f"{int(lab['lcu'], 16) + 1:02X}"
     if not ds.call("GET", "/api/state")[1]["pools"]:
         for c in ["mkextpool -rankgrp 0 -stgtype ckd ckd_0", "mkextpool -rankgrp 1 -stgtype ckd ckd_1",
-                  "mkarray -raidtype 6 -arsite S1", "mkarray -raidtype 6 -arsite S2",
+                  f"mkarray -raidtype {lab['raid']} -arsite S1", f"mkarray -raidtype {lab['raid']} -arsite S2",
                   "mkrank -array A0 -stgtype ckd -extpool P0", "mkrank -array A1 -stgtype ckd -extpool P1",
-                  "mklcu -qty 2 -id 80 -ss 8080", "mkckdvol -extpool P0 -cap 10017 -name lab_#h -volser LB 8000-8003",
-                  "mkckdvol -extpool P1 -cap 3339 -name work_#h -volser WK 8100-8101"]:
+                  f"mklcu -qty 2 -id {l1} -ss {lab['ss']}",
+                  f"mkckdvol -extpool P0 -cap {lab['lab_cyl']} -name lab_#h -volser LB {l1}00-{l1}03",
+                  f"mkckdvol -extpool P1 -cap 3339 -name work_#h -volser WK {l2}00-{l2}01"]:
             r = dscli(c)
             if r.get("rc"):
                 return say(f"{STORAGE}: {c}: {r.get('output')}")
-        say(f"{STORAGE}: CKD pools P0 and P1, LCUs 80 and 81, volumes 8000-8003 (3390-9) and 8100-8101 (3390-3)")
+        say(f"{STORAGE}: {info.get('label', model)}: CKD pools P0 and P1, LCUs {l1} and {l2}, volumes {l1}00-{l1}03 "
+            f"({lab['lab_cyl']} cylinders) and {l2}00-{l2}01 (3390-3)")
     hosts = {h["name"]: h["id"] for h in ds.call("GET", "/api/state")[1]["hosts"]}
     for host, _ in SES:
         cpc = names[host]
         if cpc not in hosts:
-            dscli(f'mkhostconnect -profile "IBM System z - FICON" -host {cpc} {cpc}')
+            dscli(f'mkhostconnect -profile "{lab['host']}" -host {cpc} {cpc}')
             hosts = {h["name"]: h["id"] for h in ds.call("GET", "/api/state")[1]["hosts"]}
         key = ds.call("GET", f"/api/hosts/{hosts[cpc]}/key")[1].get("key")
         se = Client(f"http://{host}:9950")

@@ -103,9 +103,15 @@ COPY --chown=hercules:hercules web /app/web
 # merged into main: copied when they are there (a pattern may match nothing).
 COPY --chown=hercules:hercules README.md CHANGES.md se.sh hmc.sh storage.s[h] dscl[i] make-ubuntu-ins.py /app/
 COPY --chown=hercules:hercules container/entrypoint.sh container/autosetup.py /app/container/
+# The ESS Copy Services CLI (rsExecuteTask.sh, rsQuery.sh, ... in esscli/ on
+# dev): written here so that they are on the PATH and need no esscli/ folder
+# in the build context (it is not in main until dev is merged).
+RUN mkdir -p /app/esscli && for c in rsExecuteTask rsQuery rsQueryComplete rsList2105s rsPrimeServer rsTestConnection; do \
+      printf '#!/bin/sh\n# ESS Copy Services CLI (HERC-SE): %s\nPYTHONPATH=/app exec python3 -m hmcse.storage.esscli %s "$@"\n' "$c" "$c" \
+        > /app/esscli/$c.sh && chmod 755 /app/esscli/$c.sh; done && chown -R hercules:hercules /app/esscli
 ENV HERCULES_BIN=/opt/hercules/bin/hercules \
     HERCULES_DOCS=/opt/hercules/share/hercules \
-    PATH=/opt/hercules/bin:$PATH \
+    PATH=/opt/hercules/bin:/app/esscli:$PATH \
     PYTHONUNBUFFERED=1
 # The entrypoint starts as root to open up /dev/net/tun, then runs as hercules
 # (with NET_ADMIN as an ambient capability when the container has it: the SE

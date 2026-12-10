@@ -49,6 +49,18 @@ the `dev` branch: build `docker-dev` (until `dev` is merged into `main`, an
 image built from `docker` has no storage console, and the `storage` service
 only says so).
 
+The storage console is a DS8884 unless `x-storage-model` at the top of
+`compose.yaml` names another model: `ess2105` (an ESS 2105-F20, S/390 era, with
+an ESS Specialist-style console) or `ramac2` (a RAMAC 2 Array, S/370 era, with
+a 3270-style operator console). The model is chosen when the `storage` volume
+is first set up; to change it, remove the volumes (`docker compose -f
+container/compose.yaml down -v`). On an ESS or a RAMAC the setup uses LCUs 00
+and 01 instead of 80 and 81 (volumes 0000-0003 and 0100-0101; on a RAMAC the
+four lab volumes are 3390-3), RAID 5, and an ESCON or S/370 channel host
+connection for each CPC. The ESS Copy Services CLI is on the PATH in the
+image: `docker compose -f container/compose.yaml exec storage rsList2105s.sh
+-s localhost -u admin -p passw0rd`.
+
 The CPCs come from `SES` on the setup service, one `host=NAME:TYPE:MODEL:SERIAL`
 per SE. The name is left blank, so each CPC is named after its serial number;
 serials shorter than six hex digits get leading zeros (3E5DE is 03E5DE), as
