@@ -996,7 +996,7 @@ const TASKS = {
   osa_facilities: { label: "OSA Advanced Facilities", icon: ICONS.osa, target: ["chpid", "image", "cpc"], help: "Advanced facilities of an OSA channel (Hercules QETH or LCS, or a channel of 3270 devices): code level, card trace, port status and parameters, MAC address; for an OSE channel, OSA/SF configuration of the OSA Address Table (OAT); for an OSC channel, the OSA-ICC TN3270E server and session configuration, client connections and debug utilities" },
   global_osa: { label: "Global OSA Status", icon: ICONS.globalOsa, target: ["cpc"], help: "Every networking OSA channel (OSD, OSE) on the CPC with its PCHID, status, CHPID and port; Details for one" },
   io_config: { label: "Input/Output (I/O) Configuration", icon: ICONS.ioConfig, target: ["cpc"], help: "The CPC's IOCDSs (A0-A3): open, import and build IOCP source files, write protection, the channel paths, partitions and devices an IOCDS defines, and the device map of the files its devices use. A reset profile that names an IOCDS defines each partition's I/O from it (IOCP Mode)" },
-  storage_systems: { label: "Storage Systems", icon: ICONS.storageSys, target: ["cpc"], help: "Hercules extension: the DS8884 storage systems cabled to the CPC's FICON channels: their address, attachment key and CHPIDs, and the volumes the CPC may use" },
+  storage_systems: { label: "Storage Systems", icon: ICONS.storageSys, target: ["cpc"], help: "Hercules extension: the storage systems (DS8884, ESS 2105, RAMAC 2) cabled to the CPC's channels: their address, attachment key and CHPIDs, and the volumes the CPC may use" },
   shared_io: { label: "Shared I/O", icon: ICONS.sharedIo, target: ["cpc"], help: "The device controller of the DASD that partitions share (the reset profile's Shared I/O page): its devices, the partitions using them, start and stop" },
   storage_info: { label: "Storage Information", icon: ICONS.storageInfo, target: ["cpc"], help: "The storage installed for the CPC (the host's memory), and each partition's storage: in its profile, and while it is active, as Hercules has it" },
   system_info: { label: "System Information", icon: ICONS.sysinfo, target: ["cpc", "image"], help: "The CPC's machine type, model and serial number, the Hercules build, the host machine's processors and storage, and each image's resources" },
@@ -3953,8 +3953,9 @@ async function sharedIoWindow(sel) {
   }
 }
 
-// Storage Systems (SE, CPC Configuration; Hercules extension): DS8884
-// storage systems the CPC is attached to (see hmcse/storage/attach.py).
+// Storage Systems (SE, CPC Configuration; Hercules extension): the storage
+// systems (DS8884, ESS 2105, RAMAC 2) the CPC is attached to (see
+// hmcse/storage/attach.py).
 async function storageSystemsWindow(sel) {
   for (const cpc of uniqueCpcs(sel)) {
     const T = `Storage Systems - ${cpc.name}`;
@@ -3967,17 +3968,18 @@ async function storageSystemsWindow(sel) {
     const show = () => {
       sysBody.replaceChildren(...(list.length ? list.map((x) => {
         const tr = h("tr", { class: chosen && chosen.name === x.name ? "selected" : "", onclick: () => { chosen = x; show(); } },
-          h("td", {}, x.name), h("td", {}, x.image_id || "-"), h("td", {}, x.url), h("td", {}, x.chpids.length ? x.chpids.join(", ") : "Any"),
-          h("td", {}, x.host ? `${x.host.name}${x.host.ficon ? " (FICON)" : ""}` : "-"), h("td", { class: "num" }, String(x.volumes.length)),
+          h("td", {}, x.name), h("td", {}, x.image_id || "-"), h("td", {}, x.label ? `${x.label}${x.cu_types.length ? ` (UNIT=${x.cu_types.join("/")})` : ""}` : "-"), h("td", {}, x.url), h("td", {}, x.chpids.length ? x.chpids.join(", ") : "Any"),
+          h("td", {}, x.host ? `${x.host.name} (${x.host.profile})` : "-"), h("td", { class: "num" }, String(x.volumes.length)),
           h("td", { class: x.connected ? "" : "error" }, st(x)), h("td", { class: "num" }, String(x.tunnels)));
         return tr;
-      }) : [h("tr", {}, h("td", { colspan: 8 }, "No storage system is defined for this CPC."))]));
+      }) : [h("tr", {}, h("td", { colspan: 9 }, "No storage system is defined for this CPC."))]));
       const x = chosen && list.find((y) => y.name === chosen.name);
       chosen = x || null;
       volTitle.textContent = x ? `Volumes of ${x.name} this CPC may use` : "Select a storage system to see its volumes";
       volBody.replaceChildren(...(x ? x.volumes.map((v) => h("tr", {}, h("td", {}, v.id), h("td", {}, `ds8k:${x.name}/${v.id}`), h("td", {}, v.devtype),
         h("td", {}, v.kind === "ckd" ? `${v.cyl} cyl` : `${v.blocks} blocks`), h("td", {}, v.volser || "-"), h("td", {}, v.name || "-"),
-        h("td", {}, v.kind === "ckd" ? (x.lcus.find((l) => l.id === v.id.slice(0, 2))?.ss || "-") : "-"), h("td", {}, v.online ? "Online" : "Offline"))) : []));
+        h("td", {}, v.kind === "ckd" ? (x.lcus.find((l) => l.id === v.id.slice(0, 2))?.ss || "-") : "-"),
+        h("td", {}, v.cu ? `cu=${v.cu}` : "-"), h("td", {}, v.online ? "Online" : "Offline"))) : []));
       chgB.disabled = rmB.disabled = !x || !can("storage_systems_change");
       addB.disabled = !can("storage_systems_change");
     };
@@ -3994,9 +3996,9 @@ async function storageSystemsWindow(sel) {
       const w = WM.create({
         title: x ? `Change Storage System ${x.name}` : "Add Storage System", width: 580, height: 340, icon: ICONS.storageSys,
         content: (c) => c.append(
-          h("p", {}, "The storage console's address, and the attachment key of a host connection for this CPC (the storage system's Hosts page, or mkhostconnect). The CHPIDs are the FICON channels cabled to it: in IOCP Mode, DASD devices on a 2107 control unit reached over them are its volumes (CUADD + UNITADD)."),
+          h("p", {}, "The storage console's address, and the attachment key of a host connection for this CPC (the storage system's Hosts page, mkhostconnect, or its console's host or channel attachment panel). The CHPIDs are the channels cabled to it: in IOCP Mode, DASD devices reached over them on its control units (2107 for a DS8884, 2105 for an ESS 2105, 3990 and 6310 for a RAMAC 2) are its volumes (CUADD + UNITADD)."),
           h("div", { class: "form" }, ...field("Name", name, "used in device files: ds8k:NAME/LLVV"), ...field("Storage console", url),
-            ...field("Attachment key", key), ...field("FICON CHPIDs", chpids)),
+            ...field("Attachment key", key), ...field("CHPIDs", chpids)),
           err, h("div", { style: { flex: 1 } }),
           h("div", { class: "buttons right" }, h("button", { class: "default", onclick: go }, x ? "Change" : "Add"), h("button", { onclick: () => w.close() }, "Cancel"))),
       });
@@ -4016,13 +4018,13 @@ async function storageSystemsWindow(sel) {
       try { await api("DELETE", `${path}/${encodeURIComponent(chosen.name)}`); chosen = null; fill(); } catch (e) { showError(e.message, T); }
     }
     const win = WM.create({
-      title: T, width: 820, height: 520, icon: ICONS.storageSys,
+      title: T, width: 1040, height: 520, icon: ICONS.storageSys,
       content: (c) => c.append(h("div", { class: "ext-banner" }, "Hercules extension: this task is not in the operations guides."),
         h("div", { class: "listbox sunken", style: { height: "130px", marginTop: "6px" } }, h("table", { class: "details" },
-          h("thead", {}, h("tr", {}, ...["Name", "Storage image", "Storage console", "CHPIDs", "Host connection", "Volumes", "Status", "Connections"].map((t) => h("th", {}, t)))), sysBody)),
+          h("thead", {}, h("tr", {}, ...["Name", "Storage image", "Model", "Storage console", "CHPIDs", "Host connection", "Volumes", "Status", "Connections"].map((t) => h("th", {}, t)))), sysBody)),
         h("p", { style: { margin: "8px 0 4px" } }, volTitle),
         h("div", { class: "listbox sunken", style: { flex: 1 } }, h("table", { class: "details" },
-          h("thead", {}, h("tr", {}, ...["Volume", "Device file", "Type", "Size", "Volume serial", "Name", "SSID", "State"].map((t) => h("th", {}, t)))), volBody)),
+          h("thead", {}, h("tr", {}, ...["Volume", "Device file", "Type", "Size", "Volume serial", "Name", "SSID", "Control unit", "State"].map((t) => h("th", {}, t)))), volBody)),
         h("div", { class: "buttons right" }, addB, chgB, rmB, h("button", { onclick: fill }, "Refresh"), h("button", { class: "default", onclick: () => win.close() }, "OK"))),
     });
     const handler = (ev) => { if (ev.type === "storage_systems") fill(); };
