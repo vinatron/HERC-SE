@@ -10,6 +10,10 @@ Management Interface (logged-on users, cookie or Bearer token):
   /api/constructs/{kind}/{name}   /api/hosts[/{id}[/key|/newkey]]
   /api/drives/{drive}/mount|demount   /api/users[/{name}]   /api/settings
 
+TSSC service console (/tssc; roles with the service permission):
+  /api/tssc/state  /api/tssc/problems/{id}  /api/tssc/health  /api/tssc/collect
+  /api/tssc/callhome[/test]  /api/tssc/remote  /api/tssc/cluster
+
 Attachments (an SE, with a host's attachment key as Bearer token):
   GET  /api/attach/info            the host's view: drives it holds, categories
   GET  /api/attach/events          a websocket: the view again at each change
@@ -33,6 +37,7 @@ from aiohttp import web
 from .. import common
 from ..common import BrowserWebSocket, ConfigFile, Hub
 from .model import CONSTRUCTS, DRIVES, MTM, ROLE_CAN, ROLES, Library, TLError, drive_name
+from .service import Service
 
 WEB = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "web")
 
@@ -50,6 +55,7 @@ class TapeConsole:
         self.sessions: dict[str, dict] = {}
         self.attach_streams: dict[str, set] = {}        # host ID -> websockets
         self.lib.listeners.append(self._changed)
+        self.service = Service(self.lib)
 
     @property
     def d(self) -> dict:
@@ -418,11 +424,15 @@ class TapeConsole:
         return web.json_response({"ok": True, "volume": row})
 
     async def attach_volume_get(self, request):
-        hid, _ = self._host(request)
+        hid, h = self._host(request)
         volser = request.match_info["volser"].upper()
         r = self.d["volumes"].get(volser)
         if not r or r.get("host") != hid:
             return web.json_response({"error": f"TL0509E Volume {volser} is not mounted for this host"}, status=409)
+        if not os.path.exists(self.lib.vol_file(volser)):
+            self.lib.event("error", f"TL0510E Volume {volser} has no file in the tape volume cache (mount for {h['name']})")
+            self.lib.save()
+            return web.json_response({"error": f"TL0510E Volume {volser} has no file in the tape volume cache"}, status=409)
         return web.FileResponse(self.lib.vol_file(volser), headers={"Content-Type": "application/octet-stream"})
 
     async def attach_volume_put(self, request):
@@ -464,6 +474,47 @@ class TapeConsole:
         out = self.lib.release_host(hid, user=h["name"])
         return web.json_response({"ok": True, "demounted": out})
 
+    # ------------------------------------------------------- TSSC (service)
+
+    async def tssc_page(self, request):
+        page = os.path.join(WEB, "tape", "tssc.html")
+        if not os.path.exists(page):
+            return web.Response(text="The service console is not installed.", status=503)
+        return web.FileResponse(page)
+
+    async def tssc_state(self, request):
+        s = self.require(request, "service")
+        out = self.service.state()
+        out["me"] = {"user": s["user"], "groups": s["groups"],
+                     "role": ROLES.get(s["groups"][0], s["groups"][0]) if s["groups"] else ""}
+        return web.json_response(out)
+
+    async def tssc_problem(self, request):
+        pid = request.match_info["id"]
+        return await self._op(request, "service", lambda s, b: self.service.problem(
+            pid, str(b.get("action", "")), str(b.get("note", "") or ""), s["user"]))
+
+    async def tssc_health(self, request):
+        return await self._op(request, "service", lambda s, b: self.service.health_check(s["user"]))
+
+    async def tssc_collect(self, request):
+        s = self.require(request, "service")
+        name, blob = await asyncio.get_event_loop().run_in_executor(None, self.service.collect, s["user"])
+        return web.Response(body=blob, content_type="application/gzip",
+                            headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+    async def tssc_callhome(self, request):
+        return await self._op(request, "service", lambda s, b: self.service.set_callhome(b, s["user"]))
+
+    async def tssc_callhome_test(self, request):
+        return await self._op(request, "service", lambda s, b: self.service.test_callhome(s["user"]))
+
+    async def tssc_remote(self, request):
+        return await self._op(request, "service", lambda s, b: self.service.set_remote(bool(b.get("allowed")), s["user"]))
+
+    async def tssc_cluster(self, request):
+        return await self._op(request, "service", lambda s, b: self.lib.set_cluster_state(str(b.get("state", "")), s["user"]))
+
     # ---------------------------------------------------------------- app
 
     async def index(self, request):
@@ -483,6 +534,15 @@ class TapeConsole:
         r.add_get("/", self.index)
         if os.path.isdir(os.path.join(WEB, "tape")):
             r.add_static("/tape/", os.path.join(WEB, "tape"))
+        r.add_get("/tssc", self.tssc_page)
+        r.add_get("/api/tssc/state", self.tssc_state)
+        r.add_post("/api/tssc/problems/{id}", self.tssc_problem)
+        r.add_post("/api/tssc/health", self.tssc_health)
+        r.add_get("/api/tssc/collect", self.tssc_collect)
+        r.add_put("/api/tssc/callhome", self.tssc_callhome)
+        r.add_post("/api/tssc/callhome/test", self.tssc_callhome_test)
+        r.add_put("/api/tssc/remote", self.tssc_remote)
+        r.add_put("/api/tssc/cluster", self.tssc_cluster)
         r.add_get("/api/info", self.info)
         r.add_post("/api/login", self.login)
         r.add_post("/api/logout", self.logout)

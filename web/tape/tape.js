@@ -145,7 +145,7 @@ const MENU = [
   ["constructs", "Constructs", [["sg", "Storage Groups"], ["mc", "Management Classes"], ["sc", "Storage Classes"], ["dc", "Data Classes"]]],
   ["access", "Access", [["users", "Users"], ["roles", "Roles and Permissions"]]],
   ["settings", "Settings", [["clusterset", "Cluster Settings"], ["hosts", "Host Attachments"]]],
-  ["service", "Service", [["libreq", "Library Request"]]],
+  ["service", "Service", [["libreq", "Library Request"], ["tssc", "Service Console (TSSC)"]]],
 ];
 const TITLE = Object.fromEntries(MENU.flatMap(([k, t, o]) => o.map(([p, n]) => [p, [k, t, n]])));
 
@@ -234,7 +234,13 @@ function fly(el) {
   f.style.top = `${el.offsetTop}px`;
   f.innerHTML = `<div class="t">${t}</div>` + opts.map(([p, n]) => `<div class="o" data-p="${p}">${n}</div>`).join("");
   $("#rail").appendChild(f);
-  $$(".o", f).forEach((o) => { o.onclick = () => { f.remove(); el.classList.remove("open"); show(o.dataset.p); }; });
+  $$(".o", f).forEach((o) => {
+    o.onclick = () => {
+      f.remove(); el.classList.remove("open");
+      if (o.dataset.p === "tssc") window.open("/tssc", "_blank");     // the service console: its own page and logon
+      else show(o.dataset.p);
+    };
+  });
   const away = (e) => { if (!f.contains(e.target) && e.target !== el && !el.contains(e.target)) { f.remove(); el.classList.remove("open"); document.removeEventListener("mousemove", away); } };
   setTimeout(() => document.addEventListener("mousemove", away), 50);
 }
@@ -731,11 +737,11 @@ PAGES.users = () => {
 PAGES.roles = () => {
   const perms = [["volumes", "Insert, modify and delete virtual volumes"], ["drives", "Stand-alone mounts, unmounts, host device numbers"],
     ["categories", "Define categories"], ["constructs", "Define constructs"], ["hosts", "Define host attachments and keys"],
-    ["users", "Manage users"], ["settings", "Cluster settings and identification"]];
-  const has = { admin: ["volumes", "drives", "categories", "constructs", "hosts", "users", "settings"], lead: ["volumes", "drives", "categories", "constructs", "hosts"], operator: ["volumes", "drives"], monitor: [] };
+    ["users", "Manage users"], ["settings", "Cluster settings and identification"], ["service", "Service console (TSSC, /tssc)"]];
+  const has = { admin: ["volumes", "drives", "categories", "constructs", "hosts", "users", "settings", "service"], lead: ["volumes", "drives", "categories", "constructs", "hosts"], operator: ["volumes", "drives"], monitor: [], service: ["service"] };
   $("#work").innerHTML = page("Roles and Permissions", "What each role may change. Every role may look at every page.",
-    `<table class="grid" style="max-width:900px"><thead><tr><th>Permission</th>${S.roles.map((r) => `<th>${esc(r.name)}</th>`).join("")}</tr></thead><tbody>
-    ${perms.map(([p, t]) => `<tr><td>${esc(t)}</td>${S.roles.map((r) => `<td>${has[r.id].includes(p) ? "&#x2714;" : ""}</td>`).join("")}</tr>`).join("")}</tbody></table>`);
+    `<table class="grid" style="max-width:1000px"><thead><tr><th>Permission</th>${S.roles.map((r) => `<th>${esc(r.name)}</th>`).join("")}</tr></thead><tbody>
+    ${perms.map(([p, t]) => `<tr><td>${esc(t)}</td>${S.roles.map((r) => `<td>${(has[r.id] || []).includes(p) ? "&#x2714;" : ""}</td>`).join("")}</tr>`).join("")}</tbody></table>`);
 };
 
 // --------------------------------------------------- settings

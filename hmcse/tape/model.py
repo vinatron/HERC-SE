@@ -34,12 +34,14 @@ INSERT, DAMAGED = "FF00", "FF20"
 SYSTEM_CATEGORIES = {INSERT: "Insert", DAMAGED: "Damaged"}
 CONSTRUCTS = {"sg": "Storage Group", "mc": "Management Class", "sc": "Storage Class", "dc": "Data Class"}
 # MI roles (TS7700 predefined roles, simplified)
-ROLES = {"admin": "Administrator", "lead": "Lead Operator", "operator": "Operator", "monitor": "Read Only"}
+ROLES = {"admin": "Administrator", "lead": "Lead Operator", "operator": "Operator", "monitor": "Read Only",
+         "service": "Service Representative"}
 ROLE_CAN = {                     # what each role may change
-    "admin": {"volumes", "categories", "constructs", "hosts", "drives", "users", "settings"},
+    "admin": {"volumes", "categories", "constructs", "hosts", "drives", "users", "settings", "service"},
     "lead": {"volumes", "categories", "constructs", "hosts", "drives"},
     "operator": {"volumes", "drives"},
     "monitor": set(),
+    "service": {"service"},      # the TSSC service console (/tssc)
 }
 
 
@@ -147,6 +149,9 @@ class Library:
         ev = self.d.setdefault("events", [])
         ev.append({"time": time.time(), "severity": severity, "text": text, "user": user, "id": f"{len(ev) + 1:08d}"})
         del ev[:-1000]
+        if severity == "error":     # the TSSC opens a service event for each error
+            from .service import open_problem, ref_for
+            open_problem(self, ref_for(text), text)
 
     # ------------------------------------------------------------ volumes
 
@@ -159,9 +164,11 @@ class Library:
         try:
             tool = utility("hetinit")
         except RuntimeError:
+            self.event("error", "TL0104E The Hercules utility hetinit is not installed on the tape library server")
             raise TLError("TL0104E", "The Hercules utility hetinit is not installed on the tape library server.")
         p = subprocess.run([tool, path, volser], capture_output=True, text=True, timeout=60)
         if p.returncode != 0 or not os.path.exists(path):
+            self.event("error", f"TL0105E Volume {volser} could not be created in the tape volume cache")
             raise TLError("TL0105E", f"Volume {volser} could not be created: {(p.stdout + p.stderr).strip()[-200:]}")
 
     def insert(self, first: str, last: str = "", count: int = 0, category: str = INSERT, constructs=None,

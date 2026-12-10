@@ -6,8 +6,8 @@ storage system (docs/storage-progress.md, steps 1-16), on 2026-12-10.
 
 ## Where to pick up
 
-**Resumed 2026-12-10; T5, T6 and T7 done.** **Next: T8**, the TSSC
-service console.
+**Resumed 2026-12-10; T5-T8 done.** **Next: T9**, the physical tape
+library (TS4500-style) and the tape-attached back end.
 Recommended additions (R1-R15, not started) are in `docs/todo.md`.
 Done during the pause, at the user's request: Console Default User Settings,
 I/O Menus page (the subsystem menus and the original distributed menus can
@@ -135,7 +135,7 @@ of one CPC at a time; the library refuses a second mount.
 | T5 | done, validated: Mounts: Mount Media lists library volumes (specific and scratch); mount message automation (IEF233A/IEC501A/IEF233D, VM and VSE equivalents) on the integrated console; mounts from the library console | done |
 | T6 | done, validated: Host console (asked by the user 2026-12-10): the TS7700's host console request function, z/OS `LIBRARY REQUEST` (LI REQ,library,keyword[,keyword]) commands answered with the library's text responses (STATUS, LVOL, CACHE, ...), and the library's CBR messages, from a partition's console | done |
 | T7 | done, validated: Faithful Management Interface (asked by the user): rework `web/tape/` after the real TS7700 MI screens in the Redbook figures: banner breadcrumb (composite > cluster > page), event bell, bottom bar with Physical Cache / Copy Queue / Health gauges and the LI REQ Command panel; tables with Last Refresh, sortable columns, Customize Columns (kept in the browser) and Total/Filtered/Selected; Virtual Tape Drives columns as the MI (time on drive, cache mount cluster, mount type, previously mounted volume, Properties); Grid Summary; Cluster Summary with an original frame drawing whose parts show details, Actions (identification, Cluster State Service Prep/Online: Service Prep refuses mounts with TL0801E, CSV download). Test: `val_tape_t7.py`/`.js` in the scratchpad | done |
-| T8 | TSSC service console (asked by the user): a TS3000 System Console-style service console for the cluster (service menus, cluster status, data collection, call home settings), its own page and logon | to do |
+| T8 | done, validated: TSSC service console (asked by the user): `/tssc` (`web/tape/tssc.*`, `hmcse/tape/service.py`), its own look and logon; role Service Representative (Administrator also has the service permission; others are refused). Attached Systems (heartbeat, Service Prep / Online), Service Events (opened by error events, reference code TSnnnn from the TLnnnnE message, and by failed health checks; close, reopen, call home, notes), Health Check (cache directory and free space, utilization, volume files, orphan files, drive mounts, Hercules utilities, cluster state), Data Collection (.tar.gz download without passwords or attachment keys), Call Home settings and test, Remote Support allow/deny with log, Code Levels, Console Log. No outbound connection is made: call home and remote support are recorded only. The MI's Service menu opens it. Test: `val_tape_t8.py`/`.js` in the scratchpad | done |
 | T9 | Physical tape library (asked by the user): a TS4500-style library behind the cluster (frames, cartridge slots, physical drives, I/O station insert/eject, Tape Library GUI / operator panel), and the tape-attached back end (TS7700T: virtual volumes premigrated and migrated to physical cartridges, recalled on mount) | to do |
 | T10 | End-to-end test: a guest program writes a tape on CPC 1, demounts, CPC 2 mounts and reads it; refusal of a second mount; release on deactivation; LI REQ; recall from a physical cartridge | to do |
 | T11 | HMC (Tape Libraries through the HMC), container role and compose service, GNS3, docs (guide chapter), screenshots, PR | to do |
