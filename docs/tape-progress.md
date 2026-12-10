@@ -6,6 +6,9 @@ storage system (docs/storage-progress.md, steps 1-16), on 2026-12-10.
 
 ## Where to pick up
 
+**Paused 2026-12-10 at the user's request** after T4; resume with T5.
+Recommended additions (R1-R15, not started) are in `docs/todo.md`.
+
 **T1-T4 done.** The user asked (2026-12-10) for the real TS7700 consoles too:
 the faithful MI, the host LI REQ console, the TSSC service console and the
 physical tape library (T6-T9 below). **Next: T5**, mounts from the operating system's side: Mount
