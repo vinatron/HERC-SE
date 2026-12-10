@@ -448,6 +448,14 @@ everyone gets the default. The change reaches users who are logged on at once.
 
 ![Console Default User Settings: UI Style](screenshots/93-console-default-settings.png)
 
+Its **I/O Menus** page decides which ways of giving partitions DASD and tapes
+the console's menus show: the central storage subsystems (Storage Systems,
+Tape Libraries) and the original, distributed menus (Media Library, Shared I/O
+and the HMC's Shared DASD Server). *Distributed*, *Central subsystems* and
+*Both* set them in one click. Hiding a menu only hides it, for every user of the
+console: what is defined keeps working, and at least one way of giving DASD
+stays in the menus.
+
 * **Task bar** (top): a button for each open task window, then your user ID
   (User Settings), Help and Logoff.
 * **Navigation pane** (left): *Welcome* (version, What's New, the library);

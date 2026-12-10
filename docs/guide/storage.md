@@ -8,7 +8,9 @@ the CPCs' FICON channels.
 
 The storage system is an addition. The other ways of giving partitions DASD
 are unchanged: image files in a profile or the device map, Shared I/O on one
-CPC, and the HMC's Shared DASD Server.
+CPC, and the HMC's Shared DASD Server. An installation that uses only one way can hide the
+other's menus: Console Default User Settings, I/O Menus page (Access
+Administrator).
 
 <!-- Chapter outline: written as each part is built.
   1. Concepts (done)
