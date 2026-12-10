@@ -6,8 +6,12 @@ storage system (docs/storage-progress.md, steps 1-16), on 2026-12-10.
 
 ## Where to pick up
 
-**Resumed 2026-12-10; T5-T8 done.** **Next: T9**, the physical tape
-library (TS4500-style) and the tape-attached back end.
+**Resumed 2026-12-10; T5-T8 done. T9 in progress:** the back end is done
+and validated (`hmcse/tape/physical.py`, API in `server.py`, LI REQ PDRIVE/
+RECALLQ/PVOL, TSSC health checks; test `val_tape_t9api.py` in the
+scratchpad). **Next in T9:** the physical library GUI (`/library`) and the
+MI's parts (volume storage column, Remove from Cache, storage class tape
+partition, premigration queue gauge, Physical Library link).
 Recommended additions (R1-R15, not started) are in `docs/todo.md`.
 Done during the pause, at the user's request: Console Default User Settings,
 I/O Menus page (the subsystem menus and the original distributed menus can
