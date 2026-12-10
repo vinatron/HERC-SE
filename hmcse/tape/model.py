@@ -57,8 +57,9 @@ def _h(text: str, n: int) -> str:
 
 
 def drive_name(i: int) -> str:
-    """Drive 0x00-0xFF as the MI shows it: CU and unit address (0/00 .. F/0F)."""
-    return f"{i >> 4:X}/{i & 15:02X}"
+    """Drive 0x00-0xFF as the MI shows it: VTD000-VTD0FF (VTD000-VTD00F are
+    the drives of virtual control unit CUADD=0, VTD010-VTD01F of CUADD=1...)."""
+    return f"VTD{i:03X}"
 
 
 def volser_range(first: str, last: str = "", count: int = 0) -> list:
@@ -361,6 +362,7 @@ class Library:
         for i in range(DRIVES):
             r = self.d["drives"].get(str(i)) or {}
             out.append({"id": i, "name": drive_name(i), "cuadd": f"{i >> 4:X}", "unitadd": f"{i & 15:02X}",
+                        "devnum": self.d.get("devnums", {}).get(str(i), ""),
                         "volume": r.get("volume"), "host": r.get("host"),
                         "host_name": self.d["hosts"].get(r.get("host") or "", {}).get("name"),
                         "since": r.get("since"), "scratch": r.get("scratch", False),
@@ -372,15 +374,43 @@ class Library:
             i = int(drive, 16) if isinstance(drive, str) and "/" not in drive else int(drive)
         except (TypeError, ValueError):
             i = -1
-        if isinstance(drive, str) and "/" in drive:
+        if isinstance(drive, str) and drive.upper().startswith("VTD"):
+            try:
+                i = int(drive[3:], 16)
+            except ValueError:
+                i = -1
+        elif isinstance(drive, str) and "/" in drive:
             cu, ua = drive.split("/", 1)
             try:
                 i = int(cu, 16) * 16 + int(ua, 16)
             except ValueError:
                 i = -1
         if not 0 <= i < DRIVES:
-            raise TLError("TL0501E", f"{drive} is not a virtual drive (00-FF, or CU/UA such as 0/03).")
+            raise TLError("TL0501E", f"{drive} is not a virtual drive (VTD000-VTD0FF, 00-FF, or CU/UA such as 0/03).")
         return i
+
+    def assign_devnums(self, drives, first: str) -> list:
+        """Label drives with the host device numbers they are defined as
+        (MI: Assign Host Device Numbers): first for the first drive, counting up."""
+        first = (first or "").strip().upper()
+        idx = sorted(self._drive(x) for x in drives)
+        if not idx:
+            raise TLError("TL0510E", "Select the drives.")
+        labels = self.d.setdefault("devnums", {})
+        if not first:
+            for i in idx:
+                labels.pop(str(i), None)
+        else:
+            if not re.match(r"^[0-9A-F]{1,4}$", first):
+                raise TLError("TL0511E", "A device number is 1-4 hexadecimal digits.")
+            n = int(first, 16)
+            if n + len(idx) - 1 > 0xFFFF:
+                raise TLError("TL0511E", "The device numbers go past FFFF.")
+            for k, i in enumerate(idx):
+                labels[str(i)] = f"{n + k:04X}"
+        self.save()
+        self.notify("drive", str(idx[0]))
+        return [drive_name(i) for i in idx]
 
     def mount(self, hid: str, drive, volser: str = "", scratch: str = "", user: str = "") -> dict:
         """Mount a volume on a drive of a host: a specific VOLSER, or a scratch

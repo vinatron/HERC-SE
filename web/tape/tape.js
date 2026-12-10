@@ -1,0 +1,564 @@
+/* TS7700-style Management Interface of the HERC-SE tape library console.
+   Pages after the TS7700 MI's icons: Systems (Cluster Summary), Monitor
+   (Events, Performance), Virtual (Virtual Tape Drives, Virtual Volumes,
+   Categories), Constructs, Access (Users, Roles), Settings (Cluster Settings,
+   Host Attachments). State from /api/state, refreshed when the console says
+   it changed (/api/events). The drawings are original. */
+"use strict";
+
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const when = (t) => (t ? new Date(t * 1000).toLocaleString() : "-");
+const bytes = (n) => (n >= 1 << 30 ? `${(n / (1 << 30)).toFixed(2)} GiB` : n >= 1 << 20 ? `${(n / (1 << 20)).toFixed(1)} MiB` : n >= 1024 ? `${(n / 1024).toFixed(1)} KiB` : `${n} B`);
+let S = null, INFO = null, PAGE = "cluster", timer = null;
+const SEL = { vols: new Set(), drives: new Set(), filter: "", ctab: "sg" };
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, {
+    method: opts.method || (opts.body !== undefined ? "POST" : "GET"), credentials: "same-origin",
+    headers: opts.body !== undefined ? { "Content-Type": "application/json" } : {},
+    body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+  });
+  let j = {};
+  try { j = await r.json(); } catch (e) { /* not JSON */ }
+  if (r.status === 401 && !opts.anon) { logon("Your session ended. Log in again."); throw new Error("Not logged in"); }
+  if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+  return j;
+}
+const can = (what) => S && S.me.can.includes(what);
+
+// ------------------------------------------------------------ drawings
+
+const ICON = (body) => `<svg viewBox="0 0 32 32" fill="none" stroke="#f4f4f4" stroke-width="1.6">${body}</svg>`;
+const ICONS = {
+  systems: ICON(`<rect x="6" y="4" width="20" height="24" rx="1"/><path d="M9 9h14M9 13h14M9 17h14"/><circle cx="22" cy="23" r="1.4" fill="#f4f4f4"/>`),
+  monitor: ICON(`<rect x="4" y="6" width="24" height="16" rx="1"/><path d="M7 18l5-6 4 4 4-7 5 9M12 26h8"/>`),
+  virtual: ICON(`<rect x="5" y="9" width="22" height="14" rx="2"/><circle cx="12" cy="16" r="3.5"/><circle cx="20" cy="16" r="3.5"/><path d="M12 12.5h8"/>`),
+  constructs: ICON(`<path d="M16 4l11 6v12l-11 6-11-6V10z"/><path d="M5 10l11 6 11-6M16 16v12"/>`),
+  access: ICON(`<rect x="8" y="14" width="16" height="13" rx="1"/><path d="M11 14v-4a5 5 0 0110 0v4"/><circle cx="16" cy="20" r="1.6" fill="#f4f4f4"/>`),
+  settings: ICON(`<circle cx="16" cy="16" r="4"/><path d="M16 4v4M16 24v4M4 16h4M24 16h4M7.5 7.5l2.8 2.8M21.7 21.7l2.8 2.8M7.5 24.5l2.8-2.8M21.7 10.3l2.8-2.8"/>`),
+};
+function clusterArt() {
+  // an original drawing of a cluster frame with its cache drawers
+  let d = "";
+  for (let i = 0; i < 7; i++) d += `<rect x="24" y="${40 + i * 22}" width="112" height="16" fill="#3a3d42" stroke="#111"/><circle cx="128" cy="${48 + i * 22}" r="2" fill="${i < 5 ? "#42be65" : "#4589ff"}"/>`;
+  return `<svg viewBox="0 0 160 220" width="180"><rect x="14" y="6" width="132" height="208" rx="4" fill="#1f2124" stroke="#000"/>
+    <rect x="24" y="14" width="112" height="18" fill="#0f62fe"/><text x="80" y="27" fill="#fff" font-size="10" text-anchor="middle" font-family="Helvetica">TS7760</text>${d}</svg>`;
+}
+
+// ------------------------------------------------------------ dialogs
+
+function dialog(title, html, buttons = [["Close"]], onOpen) {
+  return new Promise((resolve) => {
+    const V = $("#veil");
+    V.innerHTML = `<div class="dlg"><div class="hd">${esc(title)}</div><div class="bd">${html}</div>
+      <div class="ft">${buttons.map((b, i) => `<button data-i="${i}" class="${i === buttons.length - 1 && buttons.length > 1 ? "pri" : ""}">${esc(b[0])}</button>`).join("")}</div></div>`;
+    V.classList.remove("hidden");
+    const body = $(".bd", V);
+    if (onOpen) onOpen(body);
+    $$(".ft button", V).forEach((btn) => {
+      btn.onclick = async () => {
+        const b = buttons[+btn.dataset.i];
+        if (b[1]) {
+          const r = await b[1](body);
+          if (r === false) return;
+        }
+        V.classList.add("hidden");
+        resolve(b[0]);
+      };
+    });
+  });
+}
+const field = (label, input) => `<div class="row"><label class="f">${esc(label)}</label>${input}</div>`;
+
+/* Runs one API request for a dialog: shows the error in the dialog and keeps
+   it open, or closes it and refreshes. */
+async function act(body, path, opts) {
+  try {
+    const r = await api(path, opts);
+    await refresh();
+    show(PAGE);
+    return r;
+  } catch (e) {
+    $(".err", body).textContent = e.message;
+    return false;
+  }
+}
+
+// ------------------------------------------------------------ logon
+
+async function start() {
+  INFO = await api("/api/info", { anon: true });
+  document.title = `${INFO.name} - TS7700 Management Interface`;
+  if (INFO.session && !INFO.session.must_change) return enter();
+  logon();
+}
+
+function logon(message = "", ctx = null) {
+  $("#shell").classList.add("hidden");
+  const L = $("#logon");
+  L.classList.remove("hidden");
+  L.innerHTML = `<div class="card"><div><h1>TS7700</h1><h2>Management Interface &middot; ${esc(INFO.name)}</h2>
+    <form autocomplete="off">${ctx ? `<div style="font-size:12px;color:#b28600">Your password has expired. Choose a new password.</div>
+        <label>New password</label><input type="password" name="new">
+        <label>Confirm new password</label><input type="password" name="confirm">
+        ${ctx.needs_setup_key ? `<label>Setup key (shown where the tape library console was started)</label><input type="text" name="key">` : ""}`
+      : `<label>Username</label><input type="text" name="user" autofocus><label>Password</label><input type="password" name="password">`}
+      <button type="submit">${ctx ? "Change password" : "Log in"}</button><div class="err">${esc(message)}</div></form></div>
+    <div>${clusterArt()}</div><div class="msg">${esc(INFO.login_message || "")}</div></div>`;
+  const f = $("form", L);
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    try {
+      if (!ctx) {
+        const j = await api("/api/login", { body: { user: f.user.value.trim(), password: f.password.value }, anon: true });
+        if (j.must_change) return logon("", { old: f.password.value, needs_setup_key: j.needs_setup_key });
+        return enter();
+      }
+      if (f.new.value !== f.confirm.value) throw new Error("The passwords do not match.");
+      await api("/api/password", { body: { old: ctx.old, new: f.new.value, setup_key: f.key ? f.key.value : "" }, anon: true });
+      enter();
+    } catch (x) { $(".err", f).textContent = x.message; }
+  };
+}
+
+async function enter() {
+  $("#logon").classList.add("hidden");
+  $("#shell").classList.remove("hidden");
+  await refresh();
+  chrome();
+  listen();
+  show(PAGE);
+}
+
+async function refresh() { S = await api("/api/state"); return S; }
+
+function listen() {
+  const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/events`);
+  ws.onmessage = () => {
+    clearTimeout(timer);
+    timer = setTimeout(async () => { if (!$("#veil").classList.contains("hidden")) return; await refresh(); show(PAGE); }, 400);
+  };
+  ws.onclose = () => setTimeout(() => { if (S) listen(); }, 3000);
+}
+
+// ------------------------------------------------------------ chrome
+
+const MENU = [
+  ["systems", "Systems", [["cluster", "Cluster Summary"]]],
+  ["monitor", "Monitor", [["events", "Events"], ["performance", "Performance"]]],
+  ["virtual", "Virtual", [["drives", "Virtual Tape Drives"], ["volumes", "Virtual Volumes"], ["categories", "Categories"]]],
+  ["constructs", "Constructs", [["sg", "Storage Groups"], ["mc", "Management Classes"], ["sc", "Storage Classes"], ["dc", "Data Classes"]]],
+  ["access", "Access", [["users", "Users"], ["roles", "Roles and Permissions"]]],
+  ["settings", "Settings", [["clusterset", "Cluster Settings"], ["hosts", "Host Attachments"]]],
+];
+const TITLE = Object.fromEntries(MENU.flatMap(([k, t, o]) => o.map(([p, n]) => [p, [k, t, n]])));
+
+function chrome() {
+  const role = S.roles.find((r) => r.id === S.me.groups[0])?.name || S.me.groups[0];
+  $("#top").innerHTML = `<span class="brand">TS7700</span><span class="crumb"></span><span class="sp"></span>
+    <span class="mono ident" style="color:#a8a8a8"></span>
+    <span class="user">${esc(S.me.user)} (${esc(role)}) &#x25BE;</span>`;
+  $("#top .user").onclick = (e) => popMenu(e, [["Change password", changePassword], ["Log out", logout]]);
+  $("#rail").innerHTML = MENU.map(([k, t]) => `<div class="ic" data-k="${k}" title="${t}">${ICONS[k]}</div>`).join("");
+  $$("#rail .ic").forEach((el) => { el.onmouseenter = () => fly(el); el.onclick = () => fly(el); });
+}
+
+function fly(el) {
+  $$(".fly").forEach((f) => f.remove());
+  $$("#rail .ic").forEach((x) => x.classList.remove("open"));
+  const [, t, opts] = MENU.find(([k]) => k === el.dataset.k);
+  el.classList.add("open");
+  const f = document.createElement("div");
+  f.className = "fly";
+  f.style.top = `${el.offsetTop}px`;
+  f.innerHTML = `<div class="t">${t}</div>` + opts.map(([p, n]) => `<div class="o" data-p="${p}">${n}</div>`).join("");
+  $("#rail").appendChild(f);
+  $$(".o", f).forEach((o) => { o.onclick = () => { f.remove(); el.classList.remove("open"); show(o.dataset.p); }; });
+  const away = (e) => { if (!f.contains(e.target) && e.target !== el && !el.contains(e.target)) { f.remove(); el.classList.remove("open"); document.removeEventListener("mousemove", away); } };
+  setTimeout(() => document.addEventListener("mousemove", away), 50);
+}
+
+function popMenu(e, items) {
+  $$(".menu").forEach((m) => m.remove());
+  const m = document.createElement("div");
+  m.className = "menu";
+  const r = e.currentTarget.getBoundingClientRect();
+  m.style.left = `${Math.min(r.left, innerWidth - 240)}px`;
+  m.style.top = `${r.bottom + 2}px`;
+  m.innerHTML = items.map(([t, , off], i) => `<div data-i="${i}" class="${off ? "off" : ""}">${esc(t)}</div>`).join("");
+  document.body.appendChild(m);
+  $$("div", m).forEach((d) => { d.onclick = () => { if (d.classList.contains("off")) return; m.remove(); items[+d.dataset.i][1](); }; });
+  setTimeout(() => document.addEventListener("click", () => m.remove(), { once: true }), 0);
+}
+
+async function logout() {
+  await api("/api/logout", { body: {}, anon: true }).catch(() => {});
+  S = null;
+  INFO = await api("/api/info", { anon: true });
+  logon("You are logged out.");
+}
+
+async function changePassword() {
+  await dialog("Change password", field("Current password", `<input type="password" name="old">`) + field("New password", `<input type="password" name="new">`)
+    + field("Confirm new password", `<input type="password" name="c">`) + `<div class="err"></div>`,
+  [["Cancel"], ["Change", async (b) => {
+    if ($("[name=new]", b).value !== $("[name=c]", b).value) { $(".err", b).textContent = "The passwords do not match."; return false; }
+    return act(b, "/api/password", { body: { old: $("[name=old]", b).value, new: $("[name=new]", b).value } });
+  }]]);
+}
+
+function show(page) {
+  PAGE = page;
+  const [k, t, n] = TITLE[page] || TITLE.cluster;
+  $$("#rail .ic").forEach((x) => x.classList.toggle("on", x.dataset.k === k));
+  $("#top .crumb").innerHTML = `${esc(t)} &rsaquo; <b>${esc(n)}</b>`;
+  $("#top .ident").innerHTML = `${esc(S.system.name)} &middot; ${esc(S.system.mtm)} &middot; library ${esc(S.system.library_id)}`;
+  const sc = $("#work").scrollTop;
+  (PAGES[page] || PAGES.cluster)();
+  $("#work").scrollTop = sc;
+}
+
+const page = (title, sub, inner) => `<div class="page"><h3>${esc(title)}</h3><div class="sub">${sub}</div>${inner}</div>`;
+
+// ------------------------------------------------------------ pages
+
+const PAGES = {};
+
+PAGES.cluster = () => {
+  const y = S.system, m = S.summary;
+  const pct = m.cache_size ? (100 * m.cache_used / m.cache_size) : 0;
+  $("#work").innerHTML = page("Cluster Summary", `${esc(y.name)} &middot; distributed library ${esc(y.library_id)} &middot; composite library ${esc(y.composite_id)}`,
+    `<div class="bar"><button class="btn" id="ident">Modify Cluster Identification</button></div>
+    <div class="cluster"><div>${clusterArt()}</div><div>
+      <div class="tiles"><div class="tile"><div class="v">${m.volumes}</div><div class="l">Virtual volumes</div></div>
+        <div class="tile"><div class="v">${m.scratch}</div><div class="l">Scratch volumes</div></div>
+        <div class="tile"><div class="v">${m.drives_in_use} / ${y.drives}</div><div class="l">Virtual drives in use</div></div>
+        <div class="tile"><div class="v">${m.hosts}</div><div class="l">Host attachments</div></div></div>
+      <div><b>Tape volume cache</b> &middot; ${bytes(m.cache_used)} used of ${bytes(m.cache_size)}</div>
+      <div class="tube"><div class="f" style="width:${Math.max(pct, 0.5).toFixed(1)}%"></div></div>
+      <div class="kv" style="margin-top:14px">
+        <span class="k">Cluster name</span><span>${esc(y.name)}</span><span class="k">Description</span><span>${esc(y.desc || "-")}</span>
+        <span class="k">Machine type-model</span><span>${esc(y.mtm)}</span><span class="k">Serial number</span><span>${esc(y.serial)}</span>
+        <span class="k">Virtual drives</span><span>${y.drives} (3490E, 16 virtual control units: IOCP CNTLUNIT UNIT=3490, CUADD 0-F)</span>
+        <span class="k">Cache directory</span><span class="mono">${esc(y.cache)}</span><span class="k">Installed</span><span>${when(y.installed)}</span>
+        <span class="k">Cluster state</span><span class="ok">Online</span></div></div></div>`);
+  $("#ident").onclick = () => (can("settings") ? dialog("Modify Cluster Identification",
+    field("Cluster nickname", `<input type="text" name="n" maxlength="32" value="${esc(y.name)}">`) + field("Description", `<input type="text" name="d" maxlength="256" value="${esc(y.desc)}">`) + `<div class="err"></div>`,
+    [["Cancel"], ["Modify", (b) => act(b, "/api/settings", { method: "PUT", body: { name: $("[name=n]", b).value.trim(), desc: $("[name=d]", b).value } })]]) : denied());
+};
+const denied = () => dialog("Not authorized", "<p>Your role does not allow this.</p>");
+
+PAGES.events = () => {
+  const ev = S.events.slice().reverse();
+  $("#work").innerHTML = page("Events", "The cluster's events, newest first.",
+    `<div class="scroll"><table class="grid"><thead><tr><th>Date and time</th><th>Severity</th><th>User</th><th>Description</th></tr></thead><tbody>
+    ${ev.map((e) => `<tr><td>${when(e.time)}</td><td class="${e.severity === "info" ? "" : e.severity === "warning" ? "warn" : "bad"}">${esc(e.severity)}</td><td>${esc(e.user || "")}</td><td style="white-space:normal">${esc(e.text)}</td></tr>`).join("")}</tbody></table></div>`);
+};
+
+PAGES.performance = () => {
+  const m = S.summary;
+  const mounts = S.events.filter((e) => /mounted on drive/.test(e.text));
+  const byHost = {};
+  for (const e of mounts) { const h = (e.text.match(/ for (.+?)( \(|$)/) || [])[1] || "?"; byHost[h] = (byHost[h] || 0) + 1; }
+  $("#work").innerHTML = page("Performance", "Virtual mounts and cache utilization.",
+    `<div class="tiles"><div class="tile"><div class="v">${mounts.length}</div><div class="l">Virtual mounts (event log)</div></div>
+      <div class="tile"><div class="v">${S.volumes.reduce((t, v) => t + (v.mounts || 0), 0)}</div><div class="l">Mounts of present volumes</div></div>
+      <div class="tile"><div class="v">${m.drives_in_use}</div><div class="l">Drives in use now</div></div>
+      <div class="tile"><div class="v">${bytes(m.cache_used)}</div><div class="l">Cache used</div></div></div>
+    <b>Virtual mounts by host</b><table class="grid" style="max-width:520px;margin-top:6px"><thead><tr><th>Host</th><th>Mounts</th></tr></thead><tbody>
+    ${Object.entries(byHost).map(([h, n]) => `<tr><td>${esc(h)}</td><td>${n}</td></tr>`).join("") || `<tr><td colspan="2">No mounts yet.</td></tr>`}</tbody></table>
+    <p style="margin-top:16px"><b>Volumes by category</b></p><table class="grid" style="max-width:520px"><thead><tr><th>Category</th><th>Name</th><th>Volumes</th></tr></thead><tbody>
+    ${Object.entries(m.by_category).map(([c, n]) => `<tr><td class="mono">${c}</td><td>${esc(catName(c))}</td><td>${n}</td></tr>`).join("")}</tbody></table>`);
+};
+const catName = (c) => (c === "FF00" ? "Insert" : c === "FF20" ? "Damaged" : (S.categories.find((x) => x.id === c)?.name || "-"));
+
+// --------------------------------------------------- virtual tape drives
+
+PAGES.drives = () => {
+  const rows = S.drives;
+  $("#work").innerHTML = page("Virtual Tape Drives", `${rows.length} virtual 3490E drives in 16 virtual control units. VTD000-VTD00F are CUADD=0, VTD010-VTD01F CUADD=1, and so on.`,
+    `<div class="bar"><button class="btn" id="acts">Actions &#x25BE;</button><input class="filter" placeholder="Filter" value="${esc(SEL.filter)}">
+      <span class="count">${rows.filter((d) => d.volume).length} mounted</span></div>
+    <div class="scroll"><table class="grid" id="dt"><thead><tr><th>Drive</th><th>CUADD</th><th>Unit address</th><th>Host device</th><th>State</th>
+      <th>Volume</th><th>Host</th><th>Mounted since</th><th>Mount</th></tr></thead><tbody>
+    ${rows.filter((d) => !SEL.filter || JSON.stringify(d).toLowerCase().includes(SEL.filter.toLowerCase())).map((d) => `<tr data-i="${d.id}" class="${SEL.drives.has(d.id) ? "sel" : ""}">
+      <td class="mono">${d.name}</td><td>${d.cuadd}</td><td class="mono">${d.unitadd}</td><td class="mono">${esc(d.devnum || "-")}</td>
+      <td class="${d.volume ? "ok" : ""}">${d.state}</td><td class="mono">${esc(d.volume || "")}</td><td>${esc(d.host_name || "")}</td>
+      <td>${d.since ? when(d.since) : ""}</td><td>${d.volume ? (d.scratch ? "Scratch" : "Specific") : ""}</td></tr>`).join("")}</tbody></table></div>`);
+  tableSelect("#dt", SEL.drives, (tr) => +tr.dataset.i);
+  filterBox();
+  $("#acts").onclick = (e) => {
+    const sel = [...SEL.drives], one = sel.length === 1 ? S.drives[sel[0]] : null;
+    popMenu(e, [["Stand-alone Mount...", () => standaloneMount(one), !one || !!one.volume || !can("drives")],
+      ["Unmount", () => unmount(one), !one || !one.volume || !can("drives")],
+      ["Assign Host Device Numbers...", () => assignDevnums(sel), !sel.length || !can("drives")]]);
+  };
+};
+
+/* Click selects a row, Ctrl+click adds or removes one, Shift+click selects
+   the rows from the last one clicked. */
+function tableSelect(sel, set, key) {
+  const rows = $$(`${sel} tbody tr`);
+  rows.forEach((tr, idx) => {
+    tr.onclick = (e) => {
+      const k = key(tr);
+      if (e.shiftKey && SEL.last && SEL.last.table === sel) {
+        const a = Math.min(idx, SEL.last.idx), b = Math.max(idx, SEL.last.idx);
+        if (!e.ctrlKey && !e.metaKey) set.clear();
+        rows.slice(a, b + 1).forEach((r) => set.add(key(r)));
+      } else {
+        if (!e.ctrlKey && !e.metaKey) set.clear();
+        if (set.has(k) && (e.ctrlKey || e.metaKey)) set.delete(k);
+        else set.add(k);
+        SEL.last = { table: sel, idx };
+      }
+      show(PAGE);
+    };
+  });
+}
+function filterBox() {
+  const f = $(".bar .filter");
+  if (!f) return;
+  f.oninput = () => { SEL.filter = f.value; const p = f.selectionStart; show(PAGE); const g = $(".bar .filter"); g.focus(); g.setSelectionRange(p, p); };
+}
+
+async function standaloneMount(d) {
+  if (!S.hosts.length) return dialog("Stand-alone Mount", "<p>Define a host attachment first (Settings > Host Attachments): the mounted volume goes to that host's Support Element.</p>");
+  const scratchCats = S.categories.filter((c) => c.scratch);
+  await dialog(`Stand-alone Mount - ${d.name}`, `<p>Mounts a virtual volume on ${d.name} for a host, for example to IPL stand-alone services from it. The host's Support Element takes the volume for the device it defines on this drive.</p>
+    ${field("Host", `<select name="h">${S.hosts.map((h) => `<option value="${h.id}">${esc(h.name)}</option>`).join("")}</select>`)}
+    ${field("Volume (VOLSER)", `<input type="text" name="v" maxlength="6" placeholder="or leave blank for a scratch volume">`)}
+    ${field("Scratch category (when no VOLSER)", `<select name="c">${scratchCats.map((c) => `<option>${c.id}</option>`).join("")}</select>`)}<div class="err"></div>`,
+  [["Cancel"], ["Mount", (b) => {
+    const v = $("[name=v]", b).value.trim().toUpperCase();
+    return act(b, `/api/drives/${d.id.toString(16).padStart(2, "0")}/mount`, { body: { host: $("[name=h]", b).value, ...(v ? { volser: v } : { scratch: $("[name=c]", b).value }) } });
+  }]]);
+}
+
+async function unmount(d) {
+  await dialog(`Unmount - ${d.name}`, `<p>Unmount volume <b>${esc(d.volume)}</b> from ${d.name} (${esc(d.host_name)})?</p>
+    <p class="warn">What the host wrote since the mount and has not given back is lost: unload the drive from the host instead when it can.</p><div class="err"></div>`,
+  [["Cancel"], ["Unmount", (b) => act(b, `/api/drives/${d.id.toString(16).padStart(2, "0")}/demount`, { body: {} })]]);
+}
+
+async function assignDevnums(sel) {
+  await dialog("Assign Host Device Numbers", `<p>${sel.length} drive(s) selected. The host device number of the first selected drive; the others count up. Blank removes the numbers. They are labels: they do not change how the drives work.</p>
+    ${field("Host device number of the first drive", `<input type="text" name="n" maxlength="4" placeholder="for example 0580">`)}<div class="err"></div>`,
+  [["Cancel"], ["Assign", (b) => act(b, "/api/drives/assign", { body: { drives: sel, devnum: $("[name=n]", b).value.trim() } })]]);
+}
+
+// --------------------------------------------------- virtual volumes
+
+PAGES.volumes = () => {
+  const f = SEL.filter.toLowerCase();
+  const rows = S.volumes.filter((v) => !f || `${v.volser} ${v.category} ${v.category_name} ${v.state} ${v.host_name || ""} ${v.sg} ${v.mc} ${v.sc} ${v.dc}`.toLowerCase().includes(f));
+  for (const v of [...SEL.vols]) if (!S.volumes.find((x) => x.volser === v)) SEL.vols.delete(v);
+  $("#work").innerHTML = page("Virtual Volumes", "The virtual volumes in the tape volume cache.",
+    `<div class="bar"><button class="btn pri" id="ins">Insert Virtual Volumes</button><button class="btn" id="acts">Actions &#x25BE;</button>
+      <input class="filter" placeholder="Filter (VOLSER, category, host...)" value="${esc(SEL.filter)}">
+      <span class="count">${rows.length} of ${S.volumes.length} volumes &middot; ${SEL.vols.size} selected</span></div>
+    <div class="scroll"><table class="grid" id="vt"><thead><tr><th>VOLSER</th><th>Media</th><th>Category</th><th>State</th><th>Drive</th><th>Host</th>
+      <th>Size</th><th>Mounts</th><th>Last mounted</th><th>Storage group</th><th>Management class</th><th>Created</th></tr></thead><tbody>
+    ${rows.slice(0, 2000).map((v) => `<tr data-v="${v.volser}" class="${SEL.vols.has(v.volser) ? "sel" : ""}"><td class="mono">${v.volser}</td><td>${v.media}</td>
+      <td><span class="mono">${v.category}</span> ${esc(v.category_name)}</td><td class="${v.state === "Mounted" ? "ok" : v.state === "Damaged" ? "bad" : ""}">${v.state}</td>
+      <td class="mono">${esc(v.drive_name || "")}</td><td>${esc(v.host_name || "")}</td><td>${bytes(v.size)}</td><td>${v.mounts}</td>
+      <td>${v.last_mounted ? when(v.last_mounted) : "-"}</td><td>${esc(v.sg || "-")}</td><td>${esc(v.mc || "-")}</td><td>${when(v.created)}</td></tr>`).join("")
+      || `<tr><td colspan="12">No virtual volumes. Insert a range of them.</td></tr>`}</tbody></table></div>`);
+  tableSelect("#vt", SEL.vols, (tr) => tr.dataset.v);
+  filterBox();
+  $("#ins").onclick = () => (can("volumes") ? insertVolumes() : denied());
+  $("#acts").onclick = (e) => {
+    const sel = [...SEL.vols], none = !sel.length || !can("volumes");
+    popMenu(e, [["Modify Category...", () => modifyCategory(sel), none], ["Modify Constructs...", () => modifyConstructs(sel), none],
+      ["Delete Virtual Volumes...", () => deleteVolumes(sel), none], ["Virtual Volume Details", () => details(sel[0]), sel.length !== 1]]);
+  };
+};
+
+const catOptions = (sel, withInsert) => (withInsert ? `<option value="FF00" ${sel === "FF00" ? "selected" : ""}>FF00 Insert</option>` : "")
+  + S.categories.map((c) => `<option value="${c.id}" ${sel === c.id ? "selected" : ""}>${c.id} ${esc(c.name)}${c.scratch ? " (scratch)" : ""}</option>`).join("");
+const conOptions = (k) => `<option value="">(none)</option>` + S.constructs[k].map((c) => `<option>${esc(c.name)}</option>`).join("");
+
+async function insertVolumes() {
+  await dialog("Insert Virtual Volumes", `<p>A range of new virtual volumes: each is a standard-labelled volume in the tape volume cache.</p>
+    <div class="two">${field("Starting VOLSER", `<input type="text" name="f" maxlength="6" placeholder="L00000">`)}
+      ${field("Ending VOLSER, or", `<input type="text" name="l" maxlength="6" placeholder="L00099">`)}
+      ${field("Quantity", `<input type="number" name="n" min="1" max="100000" value="10">`)}
+      ${field("Category", `<select name="c">${catOptions("FF00", true)}</select>`)}
+      ${field("Storage group", `<select name="sg">${conOptions("sg")}</select>`)}${field("Management class", `<select name="mc">${conOptions("mc")}</select>`)}</div>
+    <p style="font-size:12px;color:#6f6f6f">z/OS (OAM) takes volumes from the insert category FF00 into its scratch or private categories; other systems can use them in a scratch category at once.</p><div class="err"></div>`,
+  [["Cancel"], ["Insert", (b) => {
+    const l = $("[name=l]", b).value.trim();
+    return act(b, "/api/volumes/insert", { body: { first: $("[name=f]", b).value.trim(), last: l, count: l ? 0 : +$("[name=n]", b).value,
+      category: $("[name=c]", b).value, constructs: { sg: $("[name=sg]", b).value, mc: $("[name=mc]", b).value } } });
+  }]]);
+}
+
+async function modifyCategory(sel) {
+  await dialog("Modify Category", `<p>${sel.length} volume(s): ${esc(sel.slice(0, 8).join(", "))}${sel.length > 8 ? "..." : ""}</p>
+    ${field("New category", `<select name="c">${catOptions("", false)}<option value="FF20">FF20 Damaged</option></select>`)}<div class="err"></div>`,
+  [["Cancel"], ["Modify", (b) => act(b, "/api/volumes/category", { body: { volsers: sel, category: $("[name=c]", b).value } })]]);
+}
+
+async function modifyConstructs(sel) {
+  await dialog("Modify Constructs", `<p>${sel.length} volume(s). The hosts give constructs at mount on a real TS7700; here they are labels.</p>
+    <div class="two">${Object.entries(S.construct_names).map(([k, n]) => field(n, `<select name="${k}"><option value="-">(keep)</option>${conOptions(k)}</select>`)).join("")}</div><div class="err"></div>`,
+  [["Cancel"], ["Modify", (b) => {
+    const c = {};
+    for (const k of Object.keys(S.construct_names)) { const v = $(`[name=${k}]`, b).value; if (v !== "-") c[k] = v; }
+    return act(b, "/api/volumes/constructs", { body: { volsers: sel, constructs: c } });
+  }]]);
+}
+
+async function deleteVolumes(sel) {
+  await dialog("Delete Virtual Volumes", `<p>Delete ${sel.length} volume(s) and their data: ${esc(sel.slice(0, 10).join(", "))}${sel.length > 10 ? "..." : ""}?</p>
+    <p>Only volumes in the insert category or a scratch category are deleted, unless you tick the box. A mounted volume is never deleted.</p>
+    <label><input type="checkbox" name="force"> Delete volumes of private categories too (their data is lost)</label><div class="err"></div>`,
+  [["Cancel"], ["Delete", async (b) => {
+    const r = await act(b, "/api/volumes/delete", { body: { volsers: sel, force: $("[name=force]", b).checked } });
+    if (r) { SEL.vols.clear(); show(PAGE); }
+    return r;
+  }]]);
+}
+
+async function details(v) {
+  const x = S.volumes.find((y) => y.volser === v);
+  if (!x) return;
+  const kv = [["VOLSER", x.volser], ["Media type", `${x.media} (3490E)`], ["Category", `${x.category} ${x.category_name}`], ["State", x.state],
+    ["Mounted on", x.drive_name ? `${x.drive_name} for ${x.host_name}` : "-"], ["Size in cache", bytes(x.size)], ["Mounts", x.mounts],
+    ["Last mounted", when(x.last_mounted)], ["Last written by a host", when(x.written)], ["Created", when(x.created)],
+    ...Object.entries(S.construct_names).map(([k, n]) => [n, x[k] || "-"])];
+  await dialog(`Virtual Volume Details - ${v}`, `<div class="kv">${kv.map(([k, val]) => `<span class="k">${esc(k)}</span><span>${esc(val)}</span>`).join("")}</div>`);
+}
+
+// --------------------------------------------------- categories
+
+PAGES.categories = () => {
+  const sys = [{ id: "FF00", name: "Insert", system: true, volumes: S.summary.by_category.FF00 || 0 }, { id: "FF20", name: "Damaged", system: true, volumes: S.summary.by_category.FF20 || 0 }];
+  $("#work").innerHTML = page("Categories", "User categories (0001-EFFF) for scratch and private volumes, and the system categories.",
+    `<div class="bar"><button class="btn pri" id="add">Add Category</button></div>
+    <table class="grid" id="ct" style="max-width:900px"><thead><tr><th>Category</th><th>Name</th><th>Type</th><th>Private category after a scratch mount</th><th>Volumes</th><th></th></tr></thead><tbody>
+    ${[...S.categories, ...sys].map((c) => `<tr><td class="mono">${c.id}</td><td>${esc(c.name)}</td><td>${c.system ? "System" : c.scratch ? "Scratch" : "Private"}</td>
+      <td class="mono">${esc(c.private || "")}</td><td>${c.volumes}</td>
+      <td>${c.system ? "" : `<a data-m="${c.id}">Modify</a> &nbsp; <a data-d="${c.id}">Delete</a>`}</td></tr>`).join("")}</tbody></table>
+    <p style="font-size:12px;color:#6f6f6f;max-width:900px">A scratch mount takes the least recently used volume of a scratch category, gives it a new label (its old data is not kept, as a TS7700 does not recall a scratch volume) and moves it to the category's private category. z/OS uses 0002 for scratch 3490E volumes and 000F for private ones by default.</p>`);
+  const editCat = (c) => (can("categories") ? dialog(c ? `Modify Category ${c.id}` : "Add Category",
+    `<div class="two">${field("Category (0001-EFFF)", `<input type="text" name="id" maxlength="4" value="${c ? c.id : ""}" ${c ? "disabled" : ""}>`)}
+      ${field("Name", `<input type="text" name="n" maxlength="16" value="${esc(c ? c.name : "")}">`)}</div>
+    <label><input type="checkbox" name="s" ${c && c.scratch ? "checked" : ""}> Scratch category</label>
+    ${field("Private category after a scratch mount", `<input type="text" name="p" maxlength="4" value="${esc(c ? c.private || "" : "000F")}">`)}<div class="err"></div>`,
+    [["Cancel"], [c ? "Modify" : "Add", (b) => act(b, `/api/categories/${(c ? c.id : $("[name=id]", b).value.trim()).toUpperCase()}`,
+      { method: "PUT", body: { name: $("[name=n]", b).value, scratch: $("[name=s]", b).checked, private: $("[name=p]", b).value.trim() } })]]) : denied());
+  $("#add").onclick = () => editCat(null);
+  $$("#ct a[data-m]").forEach((a) => { a.onclick = () => editCat(S.categories.find((c) => c.id === a.dataset.m)); });
+  $$("#ct a[data-d]").forEach((a) => {
+    a.onclick = () => (can("categories") ? dialog(`Delete Category ${a.dataset.d}`, `<p>Delete category ${a.dataset.d}?</p><div class="err"></div>`,
+      [["Cancel"], ["Delete", (b) => act(b, `/api/categories/${a.dataset.d}`, { method: "DELETE" })]]) : denied());
+  });
+};
+
+// --------------------------------------------------- constructs
+
+for (const k of ["sg", "mc", "sc", "dc"]) {
+  PAGES[k] = () => {
+    const n = S.construct_names[k], list = S.constructs[k];
+    const used = (name) => S.volumes.filter((v) => v[k] === name).length;
+    $("#work").innerHTML = page(`${n}s`, `The ${n.toLowerCase()} names hosts use (1-8 characters). In HERC-SE they are labels of the volumes.`,
+      `<div class="bar"><button class="btn pri" id="add">Add ${n}</button></div>
+      <table class="grid" id="cn" style="max-width:820px"><thead><tr><th>Name</th><th>Description</th><th>Volumes</th><th></th></tr></thead><tbody>
+      ${list.map((c) => `<tr><td class="mono">${esc(c.name)}</td><td>${esc(c.desc || "")}</td><td>${used(c.name)}</td><td><a data-m="${esc(c.name)}">Modify</a> &nbsp; <a data-d="${esc(c.name)}">Delete</a></td></tr>`).join("")
+      || `<tr><td colspan="4">None defined.</td></tr>`}</tbody></table>`);
+    const edit = (c) => (can("constructs") ? dialog(c ? `Modify ${n} ${c.name}` : `Add ${n}`,
+      field("Name", `<input type="text" name="n" maxlength="8" value="${esc(c ? c.name : "")}" ${c ? "disabled" : ""}>`) + field("Description", `<input type="text" name="d" maxlength="70" value="${esc(c ? c.desc : "")}">`) + `<div class="err"></div>`,
+      [["Cancel"], [c ? "Modify" : "Add", (b) => act(b, `/api/constructs/${k}/${encodeURIComponent(c ? c.name : $("[name=n]", b).value.trim())}`, { method: "PUT", body: { desc: $("[name=d]", b).value } })]]) : denied());
+    $("#add").onclick = () => edit(null);
+    $$("#cn a[data-m]").forEach((a) => { a.onclick = () => edit(list.find((c) => c.name === a.dataset.m)); });
+    $$("#cn a[data-d]").forEach((a) => {
+      a.onclick = () => (can("constructs") ? dialog(`Delete ${n} ${a.dataset.d}`, `<p>Delete ${n.toLowerCase()} ${esc(a.dataset.d)}?</p><div class="err"></div>`,
+        [["Cancel"], ["Delete", (b) => act(b, `/api/constructs/${k}/${encodeURIComponent(a.dataset.d)}`, { method: "DELETE" })]]) : denied());
+    });
+  };
+}
+
+// --------------------------------------------------- access
+
+PAGES.users = () => {
+  if (!can("users")) { $("#work").innerHTML = page("Users", "", "<p>Your role does not allow user administration.</p>"); return; }
+  const roleName = (g) => S.roles.find((r) => r.id === g[0])?.name || g[0];
+  $("#work").innerHTML = page("Users", "The Management Interface's users. A new user changes the password at the first login.",
+    `<div class="bar"><button class="btn pri" id="add">Add User</button></div>
+    <table class="grid" id="ut" style="max-width:900px"><thead><tr><th>Username</th><th>Role</th><th>State</th><th>Last login</th><th></th></tr></thead><tbody>
+    ${S.users.map((u) => `<tr><td>${esc(u.name)}</td><td>${esc(roleName(u.groups))}</td><td class="${u.state === "locked" ? "bad" : ""}">${esc(u.state)}</td>
+      <td>${when(u.last_login)}</td><td><a data-m="${esc(u.name)}">Modify</a> &nbsp; <a data-d="${esc(u.name)}">Delete</a></td></tr>`).join("")}</tbody></table>`);
+  const roles = (sel) => S.roles.map((r) => `<option value="${r.id}" ${sel === r.id ? "selected" : ""}>${esc(r.name)}</option>`).join("");
+  $("#add").onclick = () => dialog("Add User", field("Username", `<input type="text" name="n" maxlength="16">`) + field("Password", `<input type="password" name="p">`)
+    + field("Role", `<select name="r">${roles("operator")}</select>`) + `<div class="err"></div>`,
+  [["Cancel"], ["Add", (b) => act(b, "/api/users", { body: { name: $("[name=n]", b).value.trim(), password: $("[name=p]", b).value, role: $("[name=r]", b).value } })]]);
+  $$("#ut a[data-m]").forEach((a) => {
+    const u = S.users.find((x) => x.name === a.dataset.m);
+    a.onclick = () => dialog(`Modify User ${u.name}`, field("Role", `<select name="r">${roles(u.groups[0])}</select>`)
+      + field("New password (blank: unchanged)", `<input type="password" name="p">`)
+      + `<label><input type="checkbox" name="l" ${u.state === "locked" ? "checked" : ""}> Locked</label><div class="err"></div>`,
+    [["Cancel"], ["Modify", (b) => act(b, `/api/users/${encodeURIComponent(u.name)}`, { method: "PUT", body: { role: $("[name=r]", b).value, password: $("[name=p]", b).value, lock: $("[name=l]", b).checked } })]]);
+  });
+  $$("#ut a[data-d]").forEach((a) => {
+    a.onclick = () => dialog(`Delete User ${a.dataset.d}`, `<p>Delete user ${esc(a.dataset.d)}?</p><div class="err"></div>`,
+      [["Cancel"], ["Delete", (b) => act(b, `/api/users/${encodeURIComponent(a.dataset.d)}`, { method: "DELETE" })]]);
+  });
+};
+
+PAGES.roles = () => {
+  const perms = [["volumes", "Insert, modify and delete virtual volumes"], ["drives", "Stand-alone mounts, unmounts, host device numbers"],
+    ["categories", "Define categories"], ["constructs", "Define constructs"], ["hosts", "Define host attachments and keys"],
+    ["users", "Manage users"], ["settings", "Cluster settings and identification"]];
+  const has = { admin: ["volumes", "drives", "categories", "constructs", "hosts", "users", "settings"], lead: ["volumes", "drives", "categories", "constructs", "hosts"], operator: ["volumes", "drives"], monitor: [] };
+  $("#work").innerHTML = page("Roles and Permissions", "What each role may change. Every role may look at every page.",
+    `<table class="grid" style="max-width:900px"><thead><tr><th>Permission</th>${S.roles.map((r) => `<th>${esc(r.name)}</th>`).join("")}</tr></thead><tbody>
+    ${perms.map(([p, t]) => `<tr><td>${esc(t)}</td>${S.roles.map((r) => `<td>${has[r.id].includes(p) ? "&#x2714;" : ""}</td>`).join("")}</tr>`).join("")}</tbody></table>`);
+};
+
+// --------------------------------------------------- settings
+
+PAGES.clusterset = () => {
+  const y = S.system;
+  $("#work").innerHTML = page("Cluster Settings", "", `<div class="kv" style="max-width:760px">
+      <span class="k">Log out after inactivity</span><span>${y.logout_minutes} minutes</span>
+      <span class="k">Tape volume cache size</span><span>${bytes(S.summary.cache_size)} (shown in Cluster Summary; the directory can hold what its file system holds)</span>
+      <span class="k">Login message</span><span style="white-space:pre-wrap">${esc(y.login_message || "-")}</span></div>
+    <div class="bar" style="margin-top:12px"><button class="btn pri" id="m">Modify</button></div>`);
+  $("#m").onclick = () => (can("settings") ? dialog("Cluster Settings", field("Log out after inactivity (minutes)", `<input type="number" name="t" min="5" max="1440" value="${y.logout_minutes}">`)
+    + field("Tape volume cache size (GiB)", `<input type="number" name="c" min="1" value="${Math.round(S.summary.cache_size / (1 << 30))}">`)
+    + field("Login message", `<textarea name="m" rows="4">${esc(y.login_message)}</textarea>`) + `<div class="err"></div>`,
+  [["Cancel"], ["Modify", (b) => act(b, "/api/settings", { method: "PUT", body: { logout_minutes: +$("[name=t]", b).value, cache_gib: +$("[name=c]", b).value, login_message: $("[name=m]", b).value } })]]) : denied());
+};
+
+PAGES.hosts = () => {
+  $("#work").innerHTML = page("Host Attachments", "HERC-SE: each CPC whose partitions use the library has a host attachment. Its Support Element attaches with this console's address and the attachment's key (SE: Tape Libraries task).",
+    `<div class="bar"><button class="btn pri" id="add">Add Host</button></div>
+    <table class="grid" id="ht" style="max-width:960px"><thead><tr><th>Host</th><th>Description</th><th>Attached</th><th>Volumes mounted</th><th>Defined</th><th></th></tr></thead><tbody>
+    ${S.hosts.map((h) => `<tr><td>${esc(h.name)}</td><td>${esc(h.desc)}</td><td class="${h.attached ? "ok" : ""}">${h.attached ? "Yes" : "No"}</td><td>${h.mounted}</td>
+      <td>${when(h.created)}</td><td><a data-k="${h.id}">Attachment key</a> &nbsp; <a data-n="${h.id}">New key</a> &nbsp; <a data-d="${h.id}">Delete</a></td></tr>`).join("")
+    || `<tr><td colspan="6">No host attachments.</td></tr>`}</tbody></table>`);
+  $("#add").onclick = () => (can("hosts") ? dialog("Add Host", field("Host name (for example the CPC's name)", `<input type="text" name="n" maxlength="16">`)
+    + field("Description", `<input type="text" name="d" maxlength="64">`) + `<div class="err"></div>`,
+  [["Cancel"], ["Add", (b) => act(b, "/api/hosts", { body: { name: $("[name=n]", b).value.trim(), desc: $("[name=d]", b).value } })]]) : denied());
+  $$("#ht a[data-k]").forEach((a) => {
+    a.onclick = async () => {
+      if (!can("hosts")) return denied();
+      const h = S.hosts.find((x) => x.id === a.dataset.k);
+      const j = await api(`/api/hosts/${h.id}/key`);
+      dialog(`Attachment key - ${h.name}`, `<p>Give the CPC's Support Element (Tape Libraries task) this console's address and key:</p><pre>${esc(location.origin)}\n${esc(j.key)}</pre>`);
+    };
+  });
+  $$("#ht a[data-n]").forEach((a) => {
+    a.onclick = () => (can("hosts") ? dialog("New attachment key", "<p>Give this host a new key? Its Support Element must then be given the new key.</p><div class=\"err\"></div>",
+      [["Cancel"], ["New key", (b) => act(b, `/api/hosts/${a.dataset.n}/newkey`, { body: {} })]]) : denied());
+  });
+  $$("#ht a[data-d]").forEach((a) => {
+    a.onclick = () => (can("hosts") ? dialog("Delete host", "<p>Delete this host attachment? Its Support Element can no longer use the library.</p><div class=\"err\"></div>",
+      [["Cancel"], ["Delete", (b) => act(b, `/api/hosts/${a.dataset.d}`, { method: "DELETE" })]]) : denied());
+  });
+};
+
+start().catch((e) => { document.body.textContent = e.message; });
