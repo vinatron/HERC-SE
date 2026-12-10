@@ -957,7 +957,7 @@ const TASK_LISTS = {
     daily: { name: "Daily", tasks: [...MSG, "activate", "reset_normal", "deactivate", "start_all", "stop_all", "details"] },
     recovery: { name: "CPC Recovery", tasks: [...MSG, "start_all", "stop_all", "reset_normal", "reset_clear", "load", "load_media", "change_media", "mount", "power_on_reset", "psw_restart", "interrupt"] },
     custom: { name: "CPC Operational Customization", tasks: [...MSG, "profiles", "new_profile", "lp_add", "auto_activation", "scheduled_operations", "profile_data", "osa_facilities"] },
-    config: { name: "CPC Configuration", tasks: [...MSG, "details", "media_library", "shadow_files", "sioc", "storage_info", "shared_io", "storage_systems", "io_config"] },
+    config: { name: "CPC Configuration", tasks: [...MSG, "details", "media_library", "shadow_files", "sioc", "storage_info", "shared_io", "storage_systems", "tape_libraries", "io_config"] },
     chpid: { name: "CHPID Operations", tasks: [...MSG, "configure_chpid", "chpid_pd", "osa_facilities", "details"] },
     change: { name: "Change Management", tasks: [...MSG, "system_info"] },
     toolbox: { name: "CP Toolbox", tasks: [...MSG, "start_cp", "stop_cp", "display", "store_status", "psw_restart", "interrupt", "address_match", "hercules"] },
@@ -996,6 +996,7 @@ const TASKS = {
   osa_facilities: { label: "OSA Advanced Facilities", icon: ICONS.osa, target: ["chpid", "image", "cpc"], help: "Advanced facilities of an OSA channel (Hercules QETH or LCS, or a channel of 3270 devices): code level, card trace, port status and parameters, MAC address; for an OSE channel, OSA/SF configuration of the OSA Address Table (OAT); for an OSC channel, the OSA-ICC TN3270E server and session configuration, client connections and debug utilities" },
   global_osa: { label: "Global OSA Status", icon: ICONS.globalOsa, target: ["cpc"], help: "Every networking OSA channel (OSD, OSE) on the CPC with its PCHID, status, CHPID and port; Details for one" },
   io_config: { label: "Input/Output (I/O) Configuration", icon: ICONS.ioConfig, target: ["cpc"], help: "The CPC's IOCDSs (A0-A3): open, import and build IOCP source files, write protection, the channel paths, partitions and devices an IOCDS defines, and the device map of the files its devices use. A reset profile that names an IOCDS defines each partition's I/O from it (IOCP Mode)" },
+  tape_libraries: { label: "Tape Libraries", icon: ICONS.tapeLib, target: ["cpc"], help: "Hercules extension: the virtual tape libraries (TS7700-style) cabled to the CPC's channels: their address, attachment key and CHPIDs, the virtual drives the partitions have, and the volumes mounted on them" },
   storage_systems: { label: "Storage Systems", icon: ICONS.storageSys, target: ["cpc"], help: "Hercules extension: the storage systems (DS8884, ESS 2105, RAMAC 2) cabled to the CPC's channels: their address, attachment key and CHPIDs, and the volumes the CPC may use" },
   shared_io: { label: "Shared I/O", icon: ICONS.sharedIo, target: ["cpc"], help: "The device controller of the DASD that partitions share (the reset profile's Shared I/O page): its devices, the partitions using them, start and stop" },
   storage_info: { label: "Storage Information", icon: ICONS.storageInfo, target: ["cpc"], help: "The storage installed for the CPC (the host's memory), and each partition's storage: in its profile, and while it is active, as Hercules has it" },
@@ -1086,7 +1087,7 @@ async function runTask(id, sel = selected()) {
   ({ single_object: singleObject, add_object: addObject, change_object: (sel) => sel.filter((o) => o.kind === "cpc").forEach((o) => changeObject(o.cpc.id.split(":")[0])), remove_object: objectDefs, hwmsg: openHwMessages, osmsg: openOsMessages,
      console3270: (s) => openConsoles(s, "3270"), consoleAscii: (s) => openConsoles(s, "ascii"), grouping: groupingTask,
      load: openLoad, load_media: openLoadMedia, change_media: openChangeMedia, lp_add: openLpAdd, details: openDetails, mount: mountMedia, media_library: mediaLibrary,
-     configure_chpid: configureChpids, osa_facilities: (s) => osaFacilities(s), chpid_pd: (s) => s.forEach((o) => chpidDetails(o, true)), system_info: systemInfo, storage_info: storageInfo, shared_io: sharedIoWindow, storage_systems: storageSystemsWindow, io_config: ioConfigWindow, global_osa: globalOsaStatus, shadow_files: (sel) => sel.filter((o) => o.kind === "image").forEach((o) => shadowFiles(o.cpc, o.image.name)), activity: openActivity, activity_profiles: (sel) => sel.filter((o) => o.kind === "cpc").forEach((o) => activityProfiles(o.cpc)), monitors_dashboard: monitorsDashboard, sioc: (sel) => sel.forEach((o) => siocAnalyzer(o.cpc)),
+     configure_chpid: configureChpids, osa_facilities: (s) => osaFacilities(s), chpid_pd: (s) => s.forEach((o) => chpidDetails(o, true)), system_info: systemInfo, storage_info: storageInfo, shared_io: sharedIoWindow, storage_systems: storageSystemsWindow, tape_libraries: tapeLibrariesWindow, io_config: ioConfigWindow, global_osa: globalOsaStatus, shadow_files: (sel) => sel.filter((o) => o.kind === "image").forEach((o) => shadowFiles(o.cpc, o.image.name)), activity: openActivity, activity_profiles: (sel) => sel.filter((o) => o.kind === "cpc").forEach((o) => activityProfiles(o.cpc)), monitors_dashboard: monitorsDashboard, sioc: (sel) => sel.forEach((o) => siocAnalyzer(o.cpc)),
      power_on_reset: porWindow, auto_activation: autoActivation, scheduled_operations: scheduledOperations, profile_data: (sel) => sel.filter((o) => o.kind === "cpc").forEach((o) => profileData(o.cpc)),
      backup_critical: (sel) => sel.filter((o) => o.kind === "cpc").forEach((o) => backupWindow(o.cpc, false)),
      restore_critical: (sel) => sel.filter((o) => o.kind === "cpc").forEach((o) => backupWindow(o.cpc, true)), profiles: openProfiles, new_profile: newProfile, display: openDisplay, address_match: addressMatch, hercules: openHercules })[id](sel);
@@ -4028,6 +4029,125 @@ async function storageSystemsWindow(sel) {
         h("div", { class: "buttons right" }, addB, chgB, rmB, h("button", { onclick: fill }, "Refresh"), h("button", { class: "default", onclick: () => win.close() }, "OK"))),
     });
     const handler = (ev) => { if (ev.type === "storage_systems") fill(); };
+    S.listeners.add(handler);
+    win.opts.onClose = () => S.listeners.delete(handler);
+    fill();
+  }
+}
+
+// Tape Libraries (SE, CPC Configuration; Hercules extension): TS7700-style
+// virtual tape libraries the CPC is attached to (see hmcse/tape/attach.py).
+// Partitions get a library's virtual drives from IOCP (CNTLUNIT UNIT=3490,
+// CUADD on the library's CHPIDs) or profile lines (0580 3490 tl:TL01/VTD000).
+async function tapeLibrariesWindow(sel) {
+  for (const cpc of uniqueCpcs(sel)) {
+    const T = `Tape Libraries - ${cpc.name}`;
+    const path = `/api/cpcs/${encodeURIComponent(cpc.id)}/tape-libraries`;
+    let list = [], chosen = null, drive = null;
+    const libBody = h("tbody"), drvBody = h("tbody"), drvTitle = h("span");
+    const addB = h("button", { onclick: () => edit(null) }, "Add..."), chgB = h("button", { onclick: () => edit(chosen) }, "Change...");
+    const rmB = h("button", { onclick: remove }, "Remove");
+    const mountB = h("button", { onclick: mount }, "Mount Volume..."), unloadB = h("button", { onclick: unload }, "Unload");
+    const st = (x) => (x.connected ? "Communicating" : "No communication" + (x.error ? `: ${x.error}` : ""));
+    const show = () => {
+      libBody.replaceChildren(...(list.length ? list.map((x) => h("tr", { class: chosen && chosen.name === x.name ? "selected" : "", onclick: () => { chosen = x; drive = null; show(); } },
+        h("td", {}, x.name), h("td", {}, x.library || "-"), h("td", {}, x.library_id || "-"), h("td", {}, x.url),
+        h("td", {}, x.chpids.length ? x.chpids.join(", ") : "Any"), h("td", {}, x.host ? x.host.name : "-"),
+        h("td", { class: "num" }, String(Object.values(x.categories || {}).filter((c) => c.scratch).reduce((t, c) => t + c.free, 0))),
+        h("td", { class: "num" }, String(x.mounted.length)), h("td", { class: x.connected ? "" : "error" }, st(x))))
+        : [h("tr", {}, h("td", { colspan: 9 }, "No tape library is defined for this CPC."))]));
+      const x = chosen && list.find((y) => y.name === chosen.name);
+      chosen = x || null;
+      drvTitle.textContent = x ? `Virtual drives of ${x.name} defined in this CPC's partitions` : "Select a tape library to see its drives";
+      const rows = x ? x.drives.map((d) => ({ ...d, m: x.mounted.find((m) => m.image === d.image && m.devnum === d.devnum) })) : [];
+      drive = drive && rows.find((r) => r.image === drive.image && r.devnum === drive.devnum) || null;
+      drvBody.replaceChildren(...(x ? (rows.length ? rows.map((d) => h("tr", { class: drive && drive.image === d.image && drive.devnum === d.devnum ? "selected" : "", onclick: () => { drive = d; show(); } },
+        h("td", {}, d.image), h("td", {}, d.devnum), h("td", {}, d.drive), h("td", {}, `tl:${x.name}/${d.drive}`),
+        h("td", {}, d.m ? d.m.volser : "-"), h("td", {}, d.m ? fmtTime(d.m.since) : "-")))
+        : [h("tr", {}, h("td", { colspan: 6 }, "No partition defines a drive of this library (IOCP: CNTLUNIT UNIT=3490 on its CHPIDs; profile: devnum 3490 tl:NAME/VTDnnn)."))]) : []));
+      chgB.disabled = rmB.disabled = !x || !can("tape_libraries_change");
+      addB.disabled = !can("tape_libraries_change");
+      mountB.disabled = !drive || !!drive.m || !can("mount_media") || !x || !x.connected;
+      unloadB.disabled = !drive || !drive.m || !can("mount_media");
+    };
+    const fill = async () => {
+      try { list = await api("GET", path); } catch (e) { return showError(e.message, T); }
+      show();
+    };
+    async function edit(x) {
+      const name = h("input", { type: "text", maxlength: 8, value: x ? x.name : "TL01", disabled: !!x });
+      const url = h("input", { type: "text", value: x ? x.url : "http://", style: { width: "100%" } });
+      const key = h("input", { type: "password", placeholder: x ? "(unchanged)" : "", style: { width: "100%" } });
+      const chpids = h("input", { type: "text", value: x ? x.chpids.join(" ") : "", placeholder: "for example 50 51 (blank: any)" });
+      const err = h("div", { class: "error" });
+      const w = WM.create({
+        title: x ? `Change Tape Library ${x.name}` : "Add Tape Library", width: 580, height: 340, icon: ICONS.tapeLib,
+        content: (c) => c.append(
+          h("p", {}, "The tape library console's address, and the attachment key of a host attachment for this CPC (the library's Settings > Host Attachments). The CHPIDs are the channels cabled to it: in IOCP Mode, tape devices on a 3490 control unit reached over them are its virtual drives (CUADD x 16 + UNITADD: VTD000-VTD0FF)."),
+          h("div", { class: "form" }, ...field("Name", name, "used in device files: tl:NAME/VTDnnn"), ...field("Tape library console", url),
+            ...field("Attachment key", key), ...field("CHPIDs", chpids)),
+          err, h("div", { style: { flex: 1 } }),
+          h("div", { class: "buttons right" }, h("button", { class: "default", onclick: go }, x ? "Change" : "Add"), h("button", { onclick: () => w.close() }, "Cancel"))),
+      });
+      async function go() {
+        err.textContent = "Contacting the tape library...";
+        try {
+          const r = await api("PUT", `${path}/${encodeURIComponent(name.value.trim().toUpperCase())}`, { url: url.value, key: key.value, chpids: chpids.value });
+          w.close();
+          messageBox(T, `Tape library ${name.value.trim().toUpperCase()} (${r.library}, library ID ${r.library_id}) is attached.`);
+          chosen = { name: name.value.trim().toUpperCase() };
+          fill();
+        } catch (e) { err.textContent = e.message; }
+      }
+    }
+    async function remove() {
+      if (!chosen || !(await messageBox(T, `Remove tape library ${chosen.name}? Partitions activated afterwards do not get its drives.`, [["Yes", true], ["No", false]]))) return;
+      try { await api("DELETE", `${path}/${encodeURIComponent(chosen.name)}`); chosen = null; fill(); } catch (e) { showError(e.message, T); }
+    }
+    async function mount() {
+      if (!drive || !chosen) return;
+      const scratchCats = Object.entries(chosen.categories || {}).filter(([, c]) => c.scratch);
+      const vol = h("input", { type: "text", maxlength: 6, placeholder: "VOLSER, or blank for a scratch volume", style: { width: "100%" } });
+      const cat = h("select", {}, ...scratchCats.map(([id, c]) => h("option", { value: id }, `${id} ${c.name || ""} (${c.free} free)`)));
+      const err = h("div", { class: "error" });
+      const w = WM.create({
+        title: `Mount Volume - ${drive.image} ${drive.devnum}`, width: 520, height: 300, icon: ICONS.tapeLib,
+        content: (c) => c.append(
+          h("p", {}, `Mount a volume of ${chosen.name} on ${drive.drive} (device ${drive.devnum} of ${drive.image}). The SE takes the volume from the library and gives it back when the drive is unloaded or the partition is deactivated.`),
+          h("div", { class: "form" }, ...field("Volume", vol), ...field("Scratch category", cat, "used when no VOLSER is given")),
+          err, h("div", { style: { flex: 1 } }),
+          h("div", { class: "buttons right" }, h("button", { class: "default", onclick: go }, "Mount"), h("button", { onclick: () => w.close() }, "Cancel"))),
+      });
+      async function go() {
+        err.textContent = "Mounting...";
+        const v = vol.value.trim().toUpperCase();
+        try {
+          const r = await api("POST", `/api/cpcs/${encodeURIComponent(cpc.id)}/tape-libraries-mount`, { image: drive.image, devnum: drive.devnum, ...(v ? { volser: v } : { scratch: cat.value }) });
+          w.close();
+          messageBox(T, `Volume ${r.volser} is mounted on ${r.drive} (${drive.image} ${drive.devnum}).`);
+          fill();
+        } catch (e) { err.textContent = e.message; }
+      }
+    }
+    async function unload() {
+      if (!drive || !drive.m) return;
+      try {
+        await api("POST", `/api/cpcs/${encodeURIComponent(cpc.id)}/images/${encodeURIComponent(drive.image)}/actions/mount`, { devnum: drive.devnum });
+        messageBox(T, `The tape on ${drive.image} ${drive.devnum} is unloaded; volume ${drive.m.volser} goes back to ${chosen.name}.`);
+        setTimeout(fill, 1500);
+      } catch (e) { showError(e.message, T); }
+    }
+    const win = WM.create({
+      title: T, width: 1000, height: 520, icon: ICONS.tapeLib,
+      content: (c) => c.append(h("div", { class: "ext-banner" }, "Hercules extension: this task is not in the operations guides."),
+        h("div", { class: "listbox sunken", style: { height: "130px", marginTop: "6px" } }, h("table", { class: "details" },
+          h("thead", {}, h("tr", {}, ...["Name", "Library", "Library ID", "Tape library console", "CHPIDs", "Host attachment", "Scratch volumes", "Mounted here", "Status"].map((t) => h("th", {}, t)))), libBody)),
+        h("p", { style: { margin: "8px 0 4px" } }, drvTitle),
+        h("div", { class: "listbox sunken", style: { flex: 1 } }, h("table", { class: "details" },
+          h("thead", {}, h("tr", {}, ...["Partition", "Device", "Virtual drive", "Device file", "Volume", "Mounted since"].map((t) => h("th", {}, t)))), drvBody)),
+        h("div", { class: "buttons right" }, mountB, unloadB, addB, chgB, rmB, h("button", { onclick: fill }, "Refresh"), h("button", { class: "default", onclick: () => win.close() }, "OK"))),
+    });
+    const handler = (ev) => { if (ev.type === "tape_libraries" || ev.type === "media") fill(); };
     S.listeners.add(handler);
     win.opts.onClose = () => S.listeners.delete(handler);
     fill();

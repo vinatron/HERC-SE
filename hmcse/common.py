@@ -79,6 +79,8 @@ TASK_ROLES = {
     "shared_io": _OPS,                      # Shared I/O device controller (SE, CPC Configuration)
     "storage_systems": _SYS,                # DS8884 storage systems (Hercules extension): view
     "storage_systems_change": {_S},         # ... define, change, remove
+    "tape_libraries": _SYS,                 # tape libraries (Hercules extension): view
+    "tape_libraries_change": {_S},          # ... define, change, remove
     "storage_info": _OPS,                   # Storage Information (SE, CPC Configuration)
     "osa_facilities": _SYS,                 # OSA Advanced Facilities
     "media_library": _SYS,                  # Access Removable Media: upload, create, delete

@@ -6,8 +6,30 @@ storage system (docs/storage-progress.md, steps 1-16), on 2026-12-10.
 
 ## Where to pick up
 
-**T1-T3 done.** **Next: T4**, the SE attachment (Tape Libraries task, IOCP
-3490 control units, mount/demount through the SE's cache).
+**T1-T4 done.** **Next: T5**, mounts from the operating system's side: Mount
+Media listing library volumes, and mount message automation (IEF233A,
+IEC501A, ...) on the integrated console.
+
+* T4 validated by `val_tape_se.py` (a library and two SEs: CPC 1 in profile
+  mode `0580 3490 tl:TL01/VTD000`, CPC 2 in IOCP mode with `CNTLUNIT
+  UNIT=3490,CUADD=1` on CHPID 50 so 0590 = VTD010; guest programs from
+  `examples/tape-library-test/mktapeprog.py`): scratch mount on CPC 1, the
+  program writes the volume (600D); CPC 2 refused while CPC 1 holds it;
+  Mount Media's Unload gives it back (uploaded: written); CPC 2 mounts it on
+  VTD010 and reads it (600D); an Unmount at the library unloads CPC 2's
+  drive; a Stand-alone Mount at the library onto a drive whose last unload
+  left an interrupt the guest never took is refused with the reason (the
+  volume goes back); after a System Reset it is loaded and CPC 1 reads it
+  (600D); deactivation gives back what a partition held. And
+  `val_tape_sewin.py` (Chromium): the SE's Tape Libraries window, Mount
+  Volume (scratch) and Unload.
+* Learned: the SE must not poll Hercules with queries while a partition
+  runs (a query takes the partition's other messages, such as the disabled
+  wait, while it waits); the SE follows drives from Hercules' messages
+  (HHC00224I opened, HHC00201I closed) through a new line hook on the
+  image. Hercules refuses devinit while an interrupt is pending
+  (HHC02231E), so a mount onto a drive whose unload interrupt was not taken
+  is refused and the volume given back.
 
 * T2 validated by `val_tape_api.py` (scratchpad): logon with setup key;
   insert ranges and refusals; categories; constructs; hosts and keys; mount,
@@ -78,7 +100,7 @@ of one CPC at a time; the library refuses a second mount.
 | T1 | Research and design (this file) | done |
 | T2 | done, validated: Tape library console: server (`tape.sh`, port 9980), data model (library ID, cache directory, virtual volumes as AWS/HET files, categories, constructs, 256 virtual drives in 16 CUs, users and roles from common), mount/demount API with ownership, events (`hmcse/tape/`, `tape.sh`) | done |
 | T3 | done, validated: Management Interface GUI (`web/tape/`): Systems, Monitor, Virtual (drives, volumes with insert/eject/modify category/delete, categories), Constructs, Access, Settings | done |
-| T4 | SE attachment: Tape Libraries task (address, attachment key, CHPIDs); IOCP `CNTLUNIT UNIT=3490,CUADD=n` on the library's CHPIDs -> virtual drives; profile lines `devnum 3490 tl:NAME/DRIVE`; mount (download to the SE's cache, devinit), demount detection and return (upload when written), release on deactivation; ownership kept by the library | to do |
+| T4 | done, validated: SE attachment: Tape Libraries task (address, attachment key, CHPIDs); IOCP `CNTLUNIT UNIT=3490,CUADD=n` on the library's CHPIDs -> virtual drives; profile lines `devnum 3490 tl:NAME/DRIVE`; mount (download to the SE's cache, devinit), demount detection and return (upload when written), release on deactivation; ownership kept by the library | done |
 | T5 | Mounts: Mount Media lists library volumes (specific and scratch); mount message automation (IEF233A/IEC501A/IEF233D, VM and VSE equivalents) on the integrated console; mounts from the library console | to do |
 | T6 | End-to-end test: a guest program writes a tape on CPC 1, demounts, CPC 2 mounts and reads it; refusal of a second mount; crash/deactivate release | to do |
 | T7 | HMC (Tape Libraries through the HMC), container role and compose service, GNS3, docs (guide chapter), screenshots, PR | to do |

@@ -468,7 +468,7 @@ def herc_class(d) -> str:
     return UNIT_MAP.get(d["unit"], ("", ""))[1]
 
 
-def partition_devices(cfg: dict, name: str, devmap: dict, storage=None) -> tuple[list, list]:
+def partition_devices(cfg: dict, name: str, devmap: dict, storage=None, tape=None) -> tuple[list, list]:
     """A partition's devices: ([{devnum, type, chpid, statement, shared}],
     [problems]).  A DASD device more than one partition can use is shared
     (its statement comes from the shared I/O controller), unless it is a
@@ -511,6 +511,17 @@ def partition_devices(cfg: dict, name: str, devmap: dict, storage=None) -> tuple
                 if stmt:
                     out.append({"devnum": d["devnum"], "type": htype, "chpid": chpid, "statement": stmt,
                                 "shared": False, "storage": True})
+                i += 1
+                continue
+        if cls == "tape" and tape is not None and not f:
+            r = tape(d, htype)          # a virtual drive of a tape library (3490 control unit)
+            if r is not None:
+                stmt, problem = r
+                if problem:
+                    problems.append(problem)
+                if stmt:
+                    out.append({"devnum": d["devnum"], "type": htype, "chpid": chpid, "statement": stmt,
+                                "shared": False, "tape_library": True})
                 i += 1
                 continue
         shared = cls == "dasd" and len(d["partitions"]) > 1 and not f.startswith("ds8k:")
