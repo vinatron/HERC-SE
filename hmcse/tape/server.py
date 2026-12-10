@@ -275,6 +275,9 @@ class TapeConsole:
         drive = request.match_info["drive"]
         return await self._op(request, "drives", lambda s, b: self.lib.demount(None, drive, user=s["user"], forced=True))
 
+    async def drive_assign(self, request):
+        return await self._op(request, "drives", lambda s, b: self.lib.assign_devnums(b["drives"], str(b.get("devnum", ""))))
+
     async def user_add(self, request):
         return await self._op(request, "users", lambda s, b: self.lib.mkuser(
             str(b.get("name", "")).strip(), str(b.get("password", "")), str(b.get("role", ""))))
@@ -443,6 +446,7 @@ class TapeConsole:
         r.add_delete("/api/hosts/{id}", self.host_delete)
         r.add_get("/api/hosts/{id}/key", self.host_key)
         r.add_post("/api/hosts/{id}/newkey", self.host_newkey)
+        r.add_post("/api/drives/assign", self.drive_assign)
         r.add_post("/api/drives/{drive}/mount", self.drive_mount)
         r.add_post("/api/drives/{drive}/demount", self.drive_demount)
         r.add_post("/api/users", self.user_add)

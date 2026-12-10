@@ -6,17 +6,26 @@ storage system (docs/storage-progress.md, steps 1-16), on 2026-12-10.
 
 ## Where to pick up
 
-**T1 (design) and T2 (server and data model) done.** **Next: T3**, the
-Management Interface GUI (`web/tape/`). T2 is validated by `val_tape_api.py`
-(scratchpad): first logon with setup key; insert ranges (refused: existing,
-bad range); categories (insert cannot be a target; 0012 defined as scratch
-with private 001F); constructs (in use cannot be removed); hosts and keys;
-attachment: specific mount, a second host refused (volume in use, drive in
-use), download only by the holder, upload of the written volume, demount,
-the other host mounts and reads the same bytes; scratch mount (oldest volume
-of 0002, newly labelled, moved to 000F); delete refused while mounted;
-release of a host; library console mount and forced demount; roles (an
-operator may insert volumes, not define categories).
+**T1-T3 done.** **Next: T4**, the SE attachment (Tape Libraries task, IOCP
+3490 control units, mount/demount through the SE's cache).
+
+* T2 validated by `val_tape_api.py` (scratchpad): logon with setup key;
+  insert ranges and refusals; categories; constructs; hosts and keys; mount,
+  download by the holder only, written volume given back, demount, the other
+  host reads the same bytes; scratch mount (oldest volume of 0002, newly
+  labelled, moved to 000F); delete refused while mounted; release of a
+  host; library console mount and forced demount; roles.
+* T3 validated by `val_tape_gui.py` + `val_tape_gui.js` (Chromium): first
+  logon (new password, setup key); Host Attachments (add, attachment key);
+  Storage Groups; Categories (add 0012 scratch, F000 refused); Virtual
+  Volumes (insert ranges, existing refused, Modify Category, filter, delete
+  of a private volume refused, details); Virtual Tape Drives (Stand-alone
+  Mount specific and scratch, second mount of a volume refused, Assign Host
+  Device Numbers to a shift-selected range VTD000-VTD00F -> 0580-058F,
+  Unmount); Users (add an Operator); Events; Performance; Cluster Settings
+  (login message shown on the logon page); Modify Cluster Identification;
+  an Operator may not add a category. No script errors. Drives are named
+  VTD000-VTD0FF as in the TS7700 MI.
 
 ## What it is
 
@@ -68,7 +77,7 @@ of one CPC at a time; the library refuses a second mount.
 |---|---|---|
 | T1 | Research and design (this file) | done |
 | T2 | done, validated: Tape library console: server (`tape.sh`, port 9980), data model (library ID, cache directory, virtual volumes as AWS/HET files, categories, constructs, 256 virtual drives in 16 CUs, users and roles from common), mount/demount API with ownership, events (`hmcse/tape/`, `tape.sh`) | done |
-| T3 | Management Interface GUI (`web/tape/`): Systems, Monitor, Virtual (drives, volumes with insert/eject/modify category/delete, categories), Constructs, Access, Settings | to do |
+| T3 | done, validated: Management Interface GUI (`web/tape/`): Systems, Monitor, Virtual (drives, volumes with insert/eject/modify category/delete, categories), Constructs, Access, Settings | done |
 | T4 | SE attachment: Tape Libraries task (address, attachment key, CHPIDs); IOCP `CNTLUNIT UNIT=3490,CUADD=n` on the library's CHPIDs -> virtual drives; profile lines `devnum 3490 tl:NAME/DRIVE`; mount (download to the SE's cache, devinit), demount detection and return (upload when written), release on deactivation; ownership kept by the library | to do |
 | T5 | Mounts: Mount Media lists library volumes (specific and scratch); mount message automation (IEF233A/IEC501A/IEF233D, VM and VSE equivalents) on the integrated console; mounts from the library console | to do |
 | T6 | End-to-end test: a guest program writes a tape on CPC 1, demounts, CPC 2 mounts and reads it; refusal of a second mount; crash/deactivate release | to do |
