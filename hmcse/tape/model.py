@@ -366,6 +366,7 @@ class Library:
                         "volume": r.get("volume"), "host": r.get("host"),
                         "host_name": self.d["hosts"].get(r.get("host") or "", {}).get("name"),
                         "since": r.get("since"), "scratch": r.get("scratch", False),
+                        "previous": self.d.get("drive_prev", {}).get(str(i)),
                         "state": "Mounted" if r.get("volume") else "Ready"})
         return out
 
@@ -388,6 +389,19 @@ class Library:
         if not 0 <= i < DRIVES:
             raise TLError("TL0501E", f"{drive} is not a virtual drive (VTD000-VTD0FF, 00-FF, or CU/UA such as 0/03).")
         return i
+
+    def set_cluster_state(self, state: str, user: str = "") -> str:
+        """Cluster Summary > Actions > Cluster State: online, or service
+        preparation (no new mounts; the ones there stay until demounted)."""
+        if state not in ("online", "service"):
+            raise TLError("TL0802E", "The cluster state is online or service.")
+        self.d["cluster_state"] = state
+        self.event("warning" if state == "service" else "info",
+                   "Cluster placed in service preparation: no new mounts" if state == "service"
+                   else "Cluster brought online from service", user)
+        self.save()
+        self.notify("cluster", state)
+        return state
 
     def assign_devnums(self, drives, first: str) -> list:
         """Label drives with the host device numbers they are defined as
@@ -418,6 +432,8 @@ class Library:
         h = self.d["hosts"].get(hid)
         if not h:
             raise TLError("TL0403E", f"There is no host {hid}.")
+        if self.d.get("cluster_state", "online") != "online":
+            raise TLError("TL0801E", "The cluster is in service preparation: it takes no new mounts.")
         i = self._drive(drive)
         cur = self.d["drives"].get(str(i)) or {}
         if cur.get("volume"):
@@ -476,6 +492,7 @@ class Library:
         r = self.d["volumes"].get(v)
         if r:
             r.update(host=None, drive=None)
+        self.d.setdefault("drive_prev", {})[str(i)] = v
         hname = self.d["hosts"].get(cur.get("host") or "", {}).get("name", "?")
         del self.d["drives"][str(i)]
         self.event("warning" if forced else "info", f"Volume {v} demounted from drive {drive_name(i)} ({hname})"
@@ -510,7 +527,8 @@ class Library:
         cats = {c: {"name": x.get("name"), "scratch": x.get("scratch", False),
                     "free": sum(1 for v in self.d["volumes"].values() if v["category"] == c and not v.get("host"))}
                 for c, x in self.d["categories"].items()}
-        return {"library": self.d["name"], "library_id": self.d["library_id"], "composite_id": self.d["composite_id"],
+        return {"cluster_state": self.d.get("cluster_state", "online"),
+                "library": self.d["name"], "library_id": self.d["library_id"], "composite_id": self.d["composite_id"],
                 "mtm": MTM, "serial": self.d["serial"],
                 "host": {"id": hid, "name": h["name"]}, "drives": DRIVES, "mounted": mounted, "categories": cats,
                 "volumes": len(self.d["volumes"])}
@@ -647,7 +665,8 @@ def _request(lib: "Library", keywords: list, host: str | None = None) -> list:
     if k == "STATUS":
         mounted = len(d["drives"])
         return head + [
-            f"CLUSTER STATE: ONLINE        GRID: ONE CLUSTER" if len(kw) > 1 and kw[1] == "GRID" else "CLUSTER STATE: ONLINE",
+            f"CLUSTER STATE: {'ONLINE' if d.get('cluster_state', 'online') == 'online' else 'SERVICE PREP'}"
+            + ("        GRID: ONE CLUSTER" if len(kw) > 1 and kw[1] == "GRID" else ""),
             f"VIRTUAL DRIVES: {DRIVES:>4}  IN USE: {mounted:>4}  HOSTS ATTACHED: {s['hosts']:>3}",
             f"VIRTUAL VOLUMES: {s['volumes']:>7}  SCRATCH: {s['scratch']:>7}  MOUNTED: {s['mounted']:>4}",
             f"CACHE USED: {s['cache_used'] / (1 << 30):10.2f} GIB OF {s['cache_size'] / (1 << 30):10.2f} GIB",
