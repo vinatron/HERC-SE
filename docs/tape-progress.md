@@ -6,12 +6,9 @@ storage system (docs/storage-progress.md, steps 1-16), on 2026-12-10.
 
 ## Where to pick up
 
-**Resumed 2026-12-10; T5-T10 done. T11 in progress:** HMC done and
-validated (Tape Libraries, Mount Media's library volumes, mounts, LI REQ and
-automatic mounts forwarded to the SE with the SE's task checks;
-`val_tape_t11hmc.py` in the scratchpad). **Next in T11:** container role and
-compose service (`docker` branch), GNS3, the guide chapter, screenshots, then
-ask the user before opening the PR.
+**Resumed 2026-12-10; T1-T11 done** except the PR, which waits for the
+user's go-ahead (PR #7 is open too). After that: the recommended additions
+R1-R15 in `docs/todo.md`.
 Recommended additions (R1-R15, not started) are in `docs/todo.md`.
 Done during the pause, at the user's request: Console Default User Settings,
 I/O Menus page (the subsystem menus and the original distributed menus can
@@ -142,7 +139,7 @@ of one CPC at a time; the library refuses a second mount.
 | T8 | done, validated: TSSC service console (asked by the user): `/tssc` (`web/tape/tssc.*`, `hmcse/tape/service.py`), its own look and logon; role Service Representative (Administrator also has the service permission; others are refused). Attached Systems (heartbeat, Service Prep / Online), Service Events (opened by error events, reference code TSnnnn from the TLnnnnE message, and by failed health checks; close, reopen, call home, notes), Health Check (cache directory and free space, utilization, volume files, orphan files, drive mounts, Hercules utilities, cluster state), Data Collection (.tar.gz download without passwords or attachment keys), Call Home settings and test, Remote Support allow/deny with log, Code Levels, Console Log. No outbound connection is made: call home and remote support are recorded only. The MI's Service menu opens it. Test: `val_tape_t8.py`/`.js` in the scratchpad | done |
 | T9 | done, validated: Physical tape library (asked by the user): `hmcse/tape/physical.py`, GUI `/library` (`web/tape/library.*`: System with an original drawing of the frames, slots, drives and I/O station; Cartridges with eject and reclaim; Drives online/offline; I/O Station insert, close door (inventory), remove; Settings; Events). TS7700T back end, off until turned on: storage class tape partition (CP0 cache only, CP1-CP7 to tape), premigration (delay setting), migration when the tape partition in cache is over its size or by MI Virtual Volumes > Remove from Cache, recall on mount (MI, SE and automatic mounts), invalidation of the tape copy on rewrite, scratch mount or delete, reclamation (threshold or manual), cartridges as directories `<data>/physical/<VOLSER>`; errors TL10xxE open TSSC service events (no scratch cartridges, no drive online, cartridge missing); LI REQ PDRIVE, RECALLQ, PVOL and the back end in STATUS, LVOL, CACHE; MI: Physical Volume column, premigration queue gauge, Cluster Summary back-end line, Systems > Physical Library. Tests: `val_tape_t9api.py`, `val_tape_t9.py`/`.js`; regressions T5 (guest 600D), T7, T8, API pass | done |
 | T10 | done, validated: End-to-end test `examples/tape-library-test/e2e.py` (self-contained: makes its guest programs with `mktapeprog.py`, starts the library and two SEs, exit 0 when all 16 checks pass): IEF233A scratch mount answered on CPC 1, guest writes (600D), unload gives the volume back, premigration to a cartridge, Remove from Cache, IEC501A on CPC 2 recalls it, guest reads (600D), CPC 1's mount refused (TL0505E), LI REQ LVOL and RECALLQ from CPC 2's console, deactivation releases, the volume stays premigrated, TSSC health check passes | done |
-| T11 | HMC (Tape Libraries through the HMC), container role and compose service, GNS3, docs (guide chapter), screenshots, PR | to do |
+| T11 | done, validated: HMC (Tape Libraries, Mount Media's library volumes, mounts, LI REQ, Automatic Mounts forwarded with the SE's task checks; `val_tape_t11hmc.py`); container on `docker` 77bd21e (tape role, compose service, autosetup: L00000-L00019, physical library with JE0001-JE0008, a host and TL01 per CPC, LINUX01 drives 0580-0581 = VTDn00-n01; README.md, GNS3.md; built and run as compose project herc-tape: setup ran clean twice, mounts on both CPCs, TSSC health ok); guide chapter `docs/guide/tape.md` in the PDF, README section, CHANGES, screenshots 118-126 (`docs/guide/capture.js`, from the Docker lab); TL0510E split (TL0512E: volume file missing). PR: ask the user first | done (PR pending) |
 
 ## Design decisions
 

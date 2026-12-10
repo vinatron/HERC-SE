@@ -1082,6 +1082,40 @@ operator console: 3990-3/3990-6 LCUs (`UNIT=3990`), 3390 and 3380 devices, and
 |---|---|
 | ![ESS Specialist](screenshots/111-ess-s390.png) | ![RAMAC 2](screenshots/115-ramac-ckd.png) |
 
+### TS7700 tape library (Hercules extension)
+
+The tape library console (`./tape.sh`, port 9980) is a fourth kind of console,
+modelled on an IBM TS7760 (3957-VEC): it holds the tape volumes of any number
+of CPCs. Its **virtual volumes** are Hercules HET files in its tape volume
+cache; it has **256 virtual 3490E drives** in 16 virtual control units,
+categories, constructs, host attachments, and its own user IDs (`admin`/`admin`,
+changed at the first logon with the setup key it prints). Its **Management
+Interface** follows the TS7700 MI, with the LI REQ Command panel at the bottom.
+
+| Management Interface | Physical library |
+|---|---|
+| ![Virtual Volumes](screenshots/119-tl-virtual-volumes.png) | ![Physical library](screenshots/121-tl-library-system.png) |
+
+A CPC attaches with a host's **attachment key** (Settings > Host Attachments)
+in the SE's **Tape Libraries** task (CPC Configuration; also on the HMC). In
+IOCP Mode a `CNTLUNIT UNIT=3490,CUADD=n` on the library's CHPIDs gives a
+partition drives VTDn00-VTDn0F; in an image profile a drive is
+`0580 3490 tl:TL01/VTD000`. **Mount Media** lists the library's volumes, and
+the SE answers the operating system's mount messages (IEF233A, IEC501A, ...)
+from the library. A volume is used by one CPC at a time and goes back to the
+library when the drive is unloaded. `LI REQ,library,STATUS` and the other
+LIBRARY REQUEST keywords are answered on the partition's console.
+
+![Tape Libraries on the SE](screenshots/124-se-tape-libraries.png)
+
+Behind the cluster there is a **physical library** (`/library`, a TS4500-style
+GUI: frames, cartridges, drives, I/O station). With its back end on
+(TS7700T), volumes are premigrated to cartridges, removed from the cache when
+the tape partition is full or on request, and recalled when they are mounted.
+The **service console** (`/tssc`) has service events, a health check and data
+collection. The guide's chapter *TS7700 tape library* describes all of it;
+`examples/tape-library-test/e2e.py` checks the whole path with two CPCs.
+
 ### IOCP Mode
 
 The CPC's I/O can also be defined as on a real mainframe, from IOCP statements
