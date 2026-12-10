@@ -6,12 +6,9 @@ storage system (docs/storage-progress.md, steps 1-16), on 2026-12-10.
 
 ## Where to pick up
 
-**Resumed 2026-12-10; T5-T8 done. T9 in progress:** the back end is done
-and validated (`hmcse/tape/physical.py`, API in `server.py`, LI REQ PDRIVE/
-RECALLQ/PVOL, TSSC health checks; test `val_tape_t9api.py` in the
-scratchpad). **Next in T9:** the physical library GUI (`/library`) and the
-MI's parts (volume storage column, Remove from Cache, storage class tape
-partition, premigration queue gauge, Physical Library link).
+**Resumed 2026-12-10; T5-T9 done.** **Next: T10**, the end-to-end test
+(two CPCs, write/demount/remount/read, refusal, release, LI REQ, recall from a
+physical cartridge).
 Recommended additions (R1-R15, not started) are in `docs/todo.md`.
 Done during the pause, at the user's request: Console Default User Settings,
 I/O Menus page (the subsystem menus and the original distributed menus can
@@ -140,7 +137,7 @@ of one CPC at a time; the library refuses a second mount.
 | T6 | done, validated: Host console (asked by the user 2026-12-10): the TS7700's host console request function, z/OS `LIBRARY REQUEST` (LI REQ,library,keyword[,keyword]) commands answered with the library's text responses (STATUS, LVOL, CACHE, ...), and the library's CBR messages, from a partition's console | done |
 | T7 | done, validated: Faithful Management Interface (asked by the user): rework `web/tape/` after the real TS7700 MI screens in the Redbook figures: banner breadcrumb (composite > cluster > page), event bell, bottom bar with Physical Cache / Copy Queue / Health gauges and the LI REQ Command panel; tables with Last Refresh, sortable columns, Customize Columns (kept in the browser) and Total/Filtered/Selected; Virtual Tape Drives columns as the MI (time on drive, cache mount cluster, mount type, previously mounted volume, Properties); Grid Summary; Cluster Summary with an original frame drawing whose parts show details, Actions (identification, Cluster State Service Prep/Online: Service Prep refuses mounts with TL0801E, CSV download). Test: `val_tape_t7.py`/`.js` in the scratchpad | done |
 | T8 | done, validated: TSSC service console (asked by the user): `/tssc` (`web/tape/tssc.*`, `hmcse/tape/service.py`), its own look and logon; role Service Representative (Administrator also has the service permission; others are refused). Attached Systems (heartbeat, Service Prep / Online), Service Events (opened by error events, reference code TSnnnn from the TLnnnnE message, and by failed health checks; close, reopen, call home, notes), Health Check (cache directory and free space, utilization, volume files, orphan files, drive mounts, Hercules utilities, cluster state), Data Collection (.tar.gz download without passwords or attachment keys), Call Home settings and test, Remote Support allow/deny with log, Code Levels, Console Log. No outbound connection is made: call home and remote support are recorded only. The MI's Service menu opens it. Test: `val_tape_t8.py`/`.js` in the scratchpad | done |
-| T9 | Physical tape library (asked by the user): a TS4500-style library behind the cluster (frames, cartridge slots, physical drives, I/O station insert/eject, Tape Library GUI / operator panel), and the tape-attached back end (TS7700T: virtual volumes premigrated and migrated to physical cartridges, recalled on mount) | to do |
+| T9 | done, validated: Physical tape library (asked by the user): `hmcse/tape/physical.py`, GUI `/library` (`web/tape/library.*`: System with an original drawing of the frames, slots, drives and I/O station; Cartridges with eject and reclaim; Drives online/offline; I/O Station insert, close door (inventory), remove; Settings; Events). TS7700T back end, off until turned on: storage class tape partition (CP0 cache only, CP1-CP7 to tape), premigration (delay setting), migration when the tape partition in cache is over its size or by MI Virtual Volumes > Remove from Cache, recall on mount (MI, SE and automatic mounts), invalidation of the tape copy on rewrite, scratch mount or delete, reclamation (threshold or manual), cartridges as directories `<data>/physical/<VOLSER>`; errors TL10xxE open TSSC service events (no scratch cartridges, no drive online, cartridge missing); LI REQ PDRIVE, RECALLQ, PVOL and the back end in STATUS, LVOL, CACHE; MI: Physical Volume column, premigration queue gauge, Cluster Summary back-end line, Systems > Physical Library. Tests: `val_tape_t9api.py`, `val_tape_t9.py`/`.js`; regressions T5 (guest 600D), T7, T8, API pass | done |
 | T10 | End-to-end test: a guest program writes a tape on CPC 1, demounts, CPC 2 mounts and reads it; refusal of a second mount; release on deactivation; LI REQ; recall from a physical cartridge | to do |
 | T11 | HMC (Tape Libraries through the HMC), container role and compose service, GNS3, docs (guide chapter), screenshots, PR | to do |
 
