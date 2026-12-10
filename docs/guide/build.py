@@ -177,6 +177,8 @@ a { color: #0a3a8a; text-decoration: none; }
 
 
 def main():
+    # the storage chapter's list of messages comes from the code
+    subprocess.run([sys.executable, os.path.join(HERE, "storage_messages.py")], check=True)
     out = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(ROOT, "docs", "HERC-SE-Guide.pdf")
     parts = [open(os.path.join(HERE, "intro.md")).read(), readme_md(),
              open(os.path.join(HERE, "storage.md")).read(), task_reference(), console_reference(),
