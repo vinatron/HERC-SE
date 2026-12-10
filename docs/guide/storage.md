@@ -1168,8 +1168,9 @@ variable parts are shown as "...").
 | CMUN02216E | chfbvol: Volume ... cannot be made smaller. <br> chckdvol: Volume ... cannot be made smaller (... cylinders). |
 | CMUN02217E | ...: Volume ... could not be expanded: dasdcopy ended with ... |
 | CMUN02218E | ...: Volume ... has alias volumes ...; delete them first. |
-| CMUN02219E | mkfbvol: an FB volume is up to 16 TiB. <br> mkfbvol: a 9336 volume of the ... is up to ... blocks (9336 model 20). <br> ...: Volume ... is in FlashCopy relationship ...; remove it with rmflash first. |
+| CMUN02219E | mkfbvol: an FB volume is up to 16 TiB. <br> mkfbvol: a 9336 volume of the ... is up to ... blocks (9336 model 20). |
 | CMUN02220E | ...: Volume ... is in a Remote Mirror and Copy relationship; remove it with rmpprc first. |
+| CMUN02221E | ...: Volume ... is in FlashCopy relationship ...; remove it with rmflash first. |
 | CMUN02301E | ...: Volume group ... does not exist. |
 | CMUN02302E | ...: Volume ... is a CKD volume; SCSI volume groups hold FB volumes. |
 | CMUN02303E | mkvolgrp: There is already a volume group named ... |
