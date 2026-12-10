@@ -153,7 +153,7 @@ class Service:
         use = 100 * sm["cache_used"] / sm["cache_size"] if sm["cache_size"] else 0
         add("Cache utilization", "ok" if use < 90 else "warn",
             f"{use:.1f}% of the configured cache size used", None)
-        missing = [v for v in d["volumes"] if not os.path.exists(lib.vol_file(v))]
+        missing = [v for v, r in d["volumes"].items() if not r.get("migrated") and not os.path.exists(lib.vol_file(v))]
         for v in missing[:20]:
             open_problem(lib, "TS0301", f"Virtual volume {v} has no file in the tape volume cache", "error", "health check")
         add("Virtual volume files", "fail" if missing else "ok",
@@ -168,6 +168,21 @@ class Service:
         add("Virtual drive mounts", "fail" if bad else "ok",
             f"{len(bad)} drive(s) hold a volume or host that no longer exists" if bad else f"{len(d['drives'])} mount(s) consistent",
             "TS0401")
+        if lib.back.on:
+            b = lib.back
+            lost = [v for v, r in d["volumes"].items() if r.get("tape") and not os.path.exists(
+                os.path.join(b.cart_dir(r["tape"]["cartridge"]), f"{v}.het"))]
+            for v in lost[:20]:
+                open_problem(lib, "TS1101", f"The tape copy of virtual volume {v} is missing from cartridge "
+                                            f"{d['volumes'][v]['tape']['cartridge']}", "error", "health check")
+            add("Tape copies on cartridges", "fail" if lost else "ok",
+                f"{len(lost)} tape copies missing" + (f": {', '.join(lost[:8])}" if lost else ""), None)
+            online = sum(1 for x in b.d["drives"].values() if x["state"] == "online")
+            add("Physical drives", "ok" if online == len(b.d["drives"]) else "warn" if online else "fail",
+                f"{online} of {len(b.d['drives'])} online", "TS1102")
+            scratch = sum(1 for x in b.d["cartridges"].values() if x["state"] == "scratch")
+            add("Scratch cartridges", "ok" if scratch else "warn", f"{scratch} scratch cartridge(s) in {b.d['name']}", None)
+            add("Premigration queue", "ok" if len(b.queue()) < 100 else "warn", f"{len(b.queue())} volume(s) waiting", None)
         for tool in ("hetinit", "hetmap"):
             try:
                 utility(tool)

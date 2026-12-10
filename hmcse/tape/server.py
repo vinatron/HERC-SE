@@ -14,6 +14,11 @@ TSSC service console (/tssc; roles with the service permission):
   /api/tssc/state  /api/tssc/problems/{id}  /api/tssc/health  /api/tssc/collect
   /api/tssc/callhome[/test]  /api/tssc/remote  /api/tssc/cluster
 
+Physical library (/library; TS7700T back end):
+  /api/library/state  /api/library/settings  /api/library/io/insert|close|remove
+  /api/library/eject  /api/library/cartridges/{volser}/reclaim  /api/library/drives/{n}
+  /api/volumes/removecache
+
 Attachments (an SE, with a host's attachment key as Bearer token):
   GET  /api/attach/info            the host's view: drives it holds, categories
   GET  /api/attach/events          a websocket: the view again at each change
@@ -167,6 +172,9 @@ class TapeConsole:
                        "logout_minutes": d.get("logout_minutes", 30), "state": d.get("cluster_state", "online"),
                        "refreshed": time.time()},
             "summary": lib.summary(),
+            "back": {"enabled": lib.back.on, "name": lib.back.d["name"], "cartridges": len(lib.back.d["cartridges"]),
+                     "drives": len(lib.back.d["drives"]), "recalls": lib.back.d.get("recalls", 0),
+                     "partition_mib": lib.back.d["settings"]["partition_mib"]},
             "volumes": [lib.vol_row(v) for v in sorted(d["volumes"])],
             "drives": lib.drive_rows(),
             "categories": [{"id": c, **x, "volumes": lib.summary()["by_category"].get(c, 0)} for c, x in sorted(d["categories"].items())],
@@ -236,7 +244,8 @@ class TapeConsole:
 
     async def con_put(self, request):
         kind, name = request.match_info["kind"], request.match_info["name"]
-        return await self._op(request, "constructs", lambda s, b: self.lib.set_construct(kind, name, str(b.get("desc", ""))))
+        return await self._op(request, "constructs", lambda s, b: self.lib.set_construct(
+            kind, name, str(b.get("desc", "")), str(b.get("partition", "") or "")))
 
     async def con_delete(self, request):
         kind, name = request.match_info["kind"], request.match_info["name"]
@@ -474,6 +483,61 @@ class TapeConsole:
         out = self.lib.release_host(hid, user=h["name"])
         return web.json_response({"ok": True, "demounted": out})
 
+    # ---------------------------------------------- physical library (TS4500)
+
+    async def library_page(self, request):
+        page = os.path.join(WEB, "tape", "library.html")
+        if not os.path.exists(page):
+            return web.Response(text="The physical library's GUI is not installed.", status=503)
+        return web.FileResponse(page)
+
+    async def library_state(self, request):
+        s = self.require(request)
+        out = self.lib.back.rows()
+        out["me"] = {"user": s["user"], "groups": s["groups"],
+                     "can": sorted(set().union(*(ROLE_CAN.get(g, set()) for g in s["groups"])))}
+        out["cluster"] = {"name": self.d["name"], "library_id": self.d["library_id"]}
+        out["events"] = [e for e in self.d.get("events", [])[-400:]
+                         if any(w in e["text"] for w in ("artridge", "hysical", "recall", "migrat", "I/O station", "TS4500"))][-200:]
+        return web.json_response(out)
+
+    async def library_settings(self, request):
+        return await self._op(request, "settings", lambda s, b: self.lib.back.set_settings(b, s["user"]))
+
+    async def library_insert(self, request):
+        return await self._op(request, "library", lambda s, b: self.lib.back.io_insert(
+            str(b.get("first", "")), str(b.get("last", "") or ""), int(b.get("count") or 0), str(b.get("media", "JE")), s["user"]))
+
+    async def library_close(self, request):
+        return await self._op(request, "library", lambda s, b: self.lib.back.io_close(s["user"]))
+
+    async def library_remove(self, request):
+        return await self._op(request, "library", lambda s, b: self.lib.back.io_remove(s["user"]))
+
+    async def library_eject(self, request):
+        return await self._op(request, "library", lambda s, b: self.lib.back.eject(b.get("volsers") or [], s["user"]))
+
+    async def library_reclaim(self, request):
+        c = request.match_info["volser"].upper()
+        return await self._op(request, "library", lambda s, b: self.lib.back.reclaim(c, s["user"]))
+
+    async def library_drive(self, request):
+        i = request.match_info["drive"]
+        return await self._op(request, "library", lambda s, b: self.lib.back.set_drive(i, str(b.get("state", "")), s["user"]))
+
+    async def vol_removecache(self, request):
+        return await self._op(request, "volumes", lambda s, b: self.lib.back.remove_from_cache(b.get("volsers") or [], s["user"]))
+
+    async def _clock(self):
+        """The back end's work every 2 seconds (premigration, migration,
+        reclamation, idle drives)."""
+        while True:
+            await asyncio.sleep(2)
+            try:
+                self.lib.back.tick()
+            except Exception as e:      # noqa: BLE001 - the clock keeps going
+                print(f"tape back end: {e}", flush=True)
+
     # ------------------------------------------------------- TSSC (service)
 
     async def tssc_page(self, request):
@@ -524,6 +588,7 @@ class TapeConsole:
         return web.FileResponse(page)
 
     async def startup(self, app):
+        self.clock = asyncio.get_event_loop().create_task(self._clock())
         if not self.d.get("admin_changed"):
             print(f"\n  TS7760 tape library console: log on as admin (password admin) and enter setup key "
                   f"{common.SETUP_KEY}\n", flush=True)
@@ -534,6 +599,16 @@ class TapeConsole:
         r.add_get("/", self.index)
         if os.path.isdir(os.path.join(WEB, "tape")):
             r.add_static("/tape/", os.path.join(WEB, "tape"))
+        r.add_get("/library", self.library_page)
+        r.add_get("/api/library/state", self.library_state)
+        r.add_put("/api/library/settings", self.library_settings)
+        r.add_post("/api/library/io/insert", self.library_insert)
+        r.add_post("/api/library/io/close", self.library_close)
+        r.add_post("/api/library/io/remove", self.library_remove)
+        r.add_post("/api/library/eject", self.library_eject)
+        r.add_post("/api/library/cartridges/{volser}/reclaim", self.library_reclaim)
+        r.add_put("/api/library/drives/{drive}", self.library_drive)
+        r.add_post("/api/volumes/removecache", self.vol_removecache)
         r.add_get("/tssc", self.tssc_page)
         r.add_get("/api/tssc/state", self.tssc_state)
         r.add_post("/api/tssc/problems/{id}", self.tssc_problem)
@@ -581,6 +656,11 @@ class TapeConsole:
         r.add_post("/api/attach/demount", self.attach_demount)
         r.add_post("/api/attach/release", self.attach_release)
         app.on_startup.append(self.startup)
+
+        async def cleanup(app):
+            if getattr(self, "clock", None):
+                self.clock.cancel()
+        app.on_cleanup.append(cleanup)
         return app
 
 

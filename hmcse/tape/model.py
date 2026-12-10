@@ -37,9 +37,9 @@ CONSTRUCTS = {"sg": "Storage Group", "mc": "Management Class", "sc": "Storage Cl
 ROLES = {"admin": "Administrator", "lead": "Lead Operator", "operator": "Operator", "monitor": "Read Only",
          "service": "Service Representative"}
 ROLE_CAN = {                     # what each role may change
-    "admin": {"volumes", "categories", "constructs", "hosts", "drives", "users", "settings", "service"},
-    "lead": {"volumes", "categories", "constructs", "hosts", "drives"},
-    "operator": {"volumes", "drives"},
+    "admin": {"volumes", "categories", "constructs", "hosts", "drives", "users", "settings", "service", "library"},
+    "lead": {"volumes", "categories", "constructs", "hosts", "drives", "library"},
+    "operator": {"volumes", "drives", "library"},      # library: the physical library's cartridges and drives
     "monitor": set(),
     "service": {"service"},      # the TSSC service console (/tssc)
 }
@@ -104,6 +104,8 @@ class Library:
         if not d.get("serial"):
             self._factory(d)
         os.makedirs(self.cache_dir, exist_ok=True)
+        from .physical import Back
+        self.back = Back(self)      # the physical library behind the cluster (TS7700T)
 
     # ------------------------------------------------------------ factory
 
@@ -198,10 +200,12 @@ class Library:
         except OSError:
             size = 0
         cat = v["category"]
-        return {"volser": volser, **v, "size": size, "category_name": self.category_name(cat),
+        res = self.back.residency(v)
+        return {"volser": volser, **v, "size": size or (v.get("tape") or {}).get("size", 0), "category_name": self.category_name(cat),
                 "drive_name": drive_name(v["drive"]) if v.get("drive") is not None else None,
                 "host_name": self.d["hosts"].get(v.get("host") or "", {}).get("name"),
-                "state": "Mounted" if v.get("host") else ("Damaged" if cat == DAMAGED else "Resident")}
+                "storage": res, "pvol": (v.get("tape") or {}).get("cartridge"),
+                "state": "Mounted" if v.get("host") else ("Damaged" if cat == DAMAGED else res)}
 
     def _vols(self, volsers, what: str) -> list:
         out = []
@@ -251,6 +255,7 @@ class Library:
                 raise TLError("TL0112E", f"Volume {v} is in category {r['category']} ({self.category_name(r['category'])}), "
                                          "not insert or scratch: its data would be lost. Move it to a scratch category first.")
         for v in vols:
+            self.back.invalidate(v, self.d["volumes"][v])
             del self.d["volumes"][v]
             try:
                 os.remove(self.vol_file(v))
@@ -300,13 +305,18 @@ class Library:
 
     # --------------------------------------------------------- constructs
 
-    def set_construct(self, kind: str, name: str, desc: str = "") -> list:
+    def set_construct(self, kind: str, name: str, desc: str = "", partition: str = "") -> list:
+        """partition: of a storage class, the tape partition of its volumes
+        (CP0: cache only; CP1-CP7: premigrated to the physical library)."""
         if kind not in CONSTRUCTS:
             raise TLError("TL0109E", f"{kind} is not a construct (sg, mc, sc, dc).")
         name = (name or "").upper()
         if not NAME_RE.match(name):
             raise TLError("TL0301E", "A construct name is 1-8 letters, digits and _ . @ # $ -.")
-        self.d["constructs"][kind][name] = {"desc": (desc or "")[:70]}
+        partition = (partition or "").upper()
+        if partition and (kind != "sc" or not re.match(r"^CP[0-7]$", partition)):
+            raise TLError("TL0303E", "A storage class's tape partition is CP0 (cache only) to CP7.")
+        self.d["constructs"][kind][name] = {"desc": (desc or "")[:70], **({"partition": partition} if partition else {})}
         self.save()
         self.notify("construct", name)
         return [name]
@@ -474,10 +484,17 @@ class Library:
         if fresh:
             # a scratch mount gets an empty, newly labelled volume (as the TS7700
             # does not recall a scratch volume's old data), in the private category
+            self.back.invalidate(volser, r)
             self._init_file(volser)
             r["category"] = self.d["categories"][scratch.upper()].get("private") or "000F"
             if r["category"] not in self.d["categories"]:
                 r["category"] = "000F" if "000F" in self.d["categories"] else scratch.upper()
+        elif r.get("migrated"):
+            try:
+                self.back.recall(volser, user or h["name"])     # from its cartridge, before the host gets it
+            except TLError:
+                self.save()
+                raise
         r.update(host=hid, drive=i, mounts=r.get("mounts", 0) + 1, last_mounted=time.time())
         self.d["drives"][str(i)] = {"volume": volser, "host": hid, "since": time.time(), "scratch": fresh}
         self.event("info", f"Volume {volser} mounted on drive {drive_name(i)} for {h['name']}"
@@ -515,6 +532,7 @@ class Library:
         if not r or r.get("host") != hid:
             raise TLError("TL0509E", f"Volume {volser} is not mounted for this host.")
         os.replace(data_path, self.vol_file(volser))
+        self.back.invalidate(volser, r)         # the tape copy is old now: premigrated again
         r["written"] = time.time()
         self.save()
 
@@ -638,7 +656,10 @@ class Library:
         return {"volumes": len(vols), "mounted": sum(1 for r in vols.values() if r.get("host")),
                 "cache_used": used, "cache_size": self.d.get("cache_gib", 1024) << 30, "by_category": by_cat,
                 "scratch": sum(n for c, n in by_cat.items() if self.d["categories"].get(c, {}).get("scratch")),
-                "hosts": len(self.d["hosts"]), "drives_in_use": len(self.d["drives"])}
+                "hosts": len(self.d["hosts"]), "drives_in_use": len(self.d["drives"]),
+                "premigration_queue": len(self.back.queue()),
+                "migrated": sum(1 for r in vols.values() if r.get("migrated")),
+                "premigrated": sum(1 for r in vols.values() if r.get("tape") and not r.get("migrated"))}
 
 
 # ------------------------------------------------------- host console request
@@ -655,8 +676,9 @@ REQUEST_HELP = [
     ("SETTING", "the cluster's settings"),
     ("DRIVES", "the virtual drives in use"),
     ("CATS", "the categories and their volumes"),
-    ("PDRIVE", "the physical drives (none: the cluster has no back-end tape)"),
-    ("RECALLQ", "the recall queue (empty: no back-end tape)"),
+    ("PDRIVE", "the physical drives of the back-end tape library"),
+    ("RECALLQ", "the recall queue and the recalls"),
+    ("PVOL", "PVOL,volser: one physical volume (cartridge) of the back end"),
     ("HELP", "this list"),
 ]
 
@@ -677,7 +699,8 @@ def _request(lib: "Library", keywords: list, host: str | None = None) -> list:
             f"VIRTUAL DRIVES: {DRIVES:>4}  IN USE: {mounted:>4}  HOSTS ATTACHED: {s['hosts']:>3}",
             f"VIRTUAL VOLUMES: {s['volumes']:>7}  SCRATCH: {s['scratch']:>7}  MOUNTED: {s['mounted']:>4}",
             f"CACHE USED: {s['cache_used'] / (1 << 30):10.2f} GIB OF {s['cache_size'] / (1 << 30):10.2f} GIB",
-            "COPY QUEUE: 0  RECALL QUEUE: 0  BACK-END TAPE: NONE"]
+            "COPY QUEUE: 0  RECALL QUEUE: 0  BACK-END TAPE: " + (f"{lib.back.d['name']} PREMIGRATION QUEUE: "
+                                                                  f"{s['premigration_queue']}" if lib.back.on else "NONE")]
     if k == "LVOL":
         if len(kw) < 2:
             raise TLError("TL0702E", "LVOL needs a VOLSER: LVOL,volser.")
@@ -688,14 +711,16 @@ def _request(lib: "Library", keywords: list, host: str | None = None) -> list:
         return head + [
             f"VOLSER: {v}   MEDIA: {r['media']}   CATEGORY: {r['category']} ({r['category_name']})",
             f"STATE: {r['state'].upper()}" + (f" ON {r['drive_name']} FOR {r['host_name']}" if r.get("host") else ""),
-            f"SIZE IN CACHE: {r['size']} BYTES   RESIDENT IN CACHE: YES",
+            f"SIZE: {r['size']} BYTES   RESIDENT IN CACHE: {'NO' if r.get('migrated') else 'YES'}   STORAGE: {r['storage'].upper()}",
+            f"PHYSICAL VOLUME: {r['pvol'] or '-'}   TAPE PARTITION: {lib.back.partition(r) if lib.back.on else '-'}",
             f"MOUNTS: {r['mounts']}   LAST MOUNTED: {_ts(r['last_mounted'])}   LAST WRITTEN: {_ts(r['written'])}",
             "CONSTRUCTS: SG=" + (r.get("sg") or "-") + " MC=" + (r.get("mc") or "-") + " SC=" + (r.get("sc") or "-")
             + " DC=" + (r.get("dc") or "-")]
     if k == "CACHE":
         pct = 100 * s["cache_used"] / s["cache_size"] if s["cache_size"] else 0
         return head + [f"CACHE SIZE: {s['cache_size'] / (1 << 30):.2f} GIB   USED: {s['cache_used']} BYTES ({pct:.3f}%)",
-                       f"VOLUMES IN CACHE: {s['volumes']}   PREMIGRATION QUEUE: 0 (NO BACK-END TAPE)"]
+                       f"VOLUMES IN CACHE: {s['volumes'] - s['migrated']}   PREMIGRATED: {s['premigrated']}   MIGRATED: {s['migrated']}",
+                       f"PREMIGRATION QUEUE: {s['premigration_queue']}" + ("" if lib.back.on else " (NO BACK-END TAPE)")]
     if k == "SETTING":
         return head + [f"LOGOUT TIME: {d.get('logout_minutes', 30)} MIN   CACHE SIZE SETTING: {d.get('cache_gib', 1024)} GIB",
                        "SCRATCH CATEGORIES: " + (", ".join(f"{c}->{x.get('private', '000F')}" for c, x in sorted(
@@ -708,8 +733,28 @@ def _request(lib: "Library", keywords: list, host: str | None = None) -> list:
     if k == "CATS":
         return head + [f"{c} {lib.category_name(c):<16} {'SCRATCH' if (d['categories'].get(c) or {}).get('scratch') else '':<8} "
                        f"VOLUMES: {n}" for c, n in sorted(s["by_category"].items())]
-    if k in ("PDRIVE", "RECALLQ"):
-        return head + ["THIS CLUSTER HAS NO BACK-END TAPE: " + ("NO PHYSICAL DRIVES" if k == "PDRIVE" else "NO RECALLS")]
+    if k in ("PDRIVE", "RECALLQ", "PVOL") and not lib.back.on:
+        return head + ["THIS CLUSTER HAS NO BACK-END TAPE: " + {"PDRIVE": "NO PHYSICAL DRIVES", "RECALLQ": "NO RECALLS",
+                                                               "PVOL": "NO PHYSICAL VOLUMES"}[k]]
+    if k == "PDRIVE":
+        b = lib.back.rows()
+        return head + [f"PHYSICAL LIBRARY {b['name']}   DRIVES: {len(b['drives'])}"] + [
+            f"DRIVE {x['id'] + 1:<3} {x['serial']:<9} {x['state'].upper():<8} {x['cartridge'] or '-':<7} MOUNTS: {x['mounts']}"
+            for x in b["drives"]]
+    if k == "RECALLQ":
+        return head + ["RECALL QUEUE: 0 (RECALLS ARE DONE AT MOUNT)",
+                       f"RECALLS SINCE INSTALL: {lib.back.d.get('recalls', 0)}   MIGRATED VOLUMES: {s['migrated']}"]
+    if k == "PVOL":
+        if len(kw) < 2:
+            raise TLError("TL0702E", "PVOL needs a VOLSER: PVOL,volser.")
+        x = lib.back.d["cartridges"].get(kw[1])
+        if not x:
+            return head + [f"PHYSICAL VOLUME {kw[1]} IS NOT IN THIS LIBRARY"]
+        c = next(r for r in lib.back.rows()["cartridges"] if r["volser"] == kw[1])
+        return head + [f"PHYSICAL VOLUME: {kw[1]}   MEDIA: {c['media']}   POOL: {c['pool']}   STATE: {c['state'].upper()}",
+                       f"LOCATION: {c['location']}   VIRTUAL VOLUMES: {c['volumes']}   ACTIVE DATA: {c['active']} BYTES",
+                       f"USED: {c['used_pct']}%   ACTIVE: {c['active_pct']}%   MOUNTS: {c['mounts']}"] + (
+            ["VOLUMES: " + " ".join(sorted(x["volumes"])[:40])] if x["volumes"] else [])
     if k == "HELP":
         return head + [f"{a:<8} {b}" for a, b in REQUEST_HELP]
     return head + [f"KEYWORD {k} IS NOT SUPPORTED BY THIS LIBRARY (KEYWORD HELP LISTS THE KEYWORDS)"]
