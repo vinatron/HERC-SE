@@ -28,6 +28,7 @@ give Docker Desktop more memory (Settings > Resources) and run the build again.
 | SE 1 (S/390 watermark) | http://localhost:9950 | 03E5DE (2818-M05, serial 03E5DE) |
 | SE 2 (zSeries watermark) | http://localhost:9951 | 0714C7 (2828-H06, serial 0714C7) |
 | DS8884 storage console | http://localhost:9970 | both (storage system DS01) |
+| TS7760 tape library console | http://localhost:9980 (service console /tssc, physical library /library) | both (tape library TL01) |
 
 The default user IDs of the operations guides are set up on every console:
 
@@ -61,6 +62,12 @@ connection for each CPC. The ESS Copy Services CLI is on the PATH in the
 image: `docker compose -f container/compose.yaml exec storage rsList2105s.sh
 -s localhost -u admin -p passw0rd`.
 
+The tape library console has its own user IDs too: **admin**, whose password
+is `TAPE_PASSWORD` on the setup service (`passw0rd` unless you set another). It
+is in the `dev` branch as well: build `docker-dev` (an image built from
+`docker` has no tape library console until `dev` is merged, and the `tape`
+service only says so).
+
 The CPCs come from `SES` on the setup service, one `host=NAME:TYPE:MODEL:SERIAL`
 per SE. The name is left blank, so each CPC is named after its serial number;
 serials shorter than six hex digits get leading zeros (3E5DE is 03E5DE), as
@@ -93,7 +100,15 @@ The setup service has already:
   Systems**) with its host connection's attachment key, and given LINUX01
   devices 0B80 and 0B81: volumes 8000 and 8001 (`ds8k:DS01/8000`). Both CPCs'
   LINUX01 use the same two volumes. The volume files are in the `storage`
-  volume, under `/data/storage_data/pools`.
+  volume, under `/data/storage_data/pools`,
+* set up the tape library console: virtual volumes L00000-L00019 in scratch
+  category 0002, its physical library (TS7700T back end) on with cartridges
+  JE0001-JE0008, and a host attachment for each CPC,
+* defined tape library **TL01** on each SE (CPC Configuration > **Tape
+  Libraries**) with its attachment key, and given LINUX01 devices 0580 and 0581:
+  virtual drives VTD000-VTD001 on CPC 1 and VTD010-VTD011 on CPC 2
+  (`tl:TL01/VTD000`). The volumes are in the `tape` volume, under
+  `/data/tape_data/cache` (and their tape copies under `/data/tape_data/physical`).
 
 ## Try it
 
@@ -131,7 +146,18 @@ Log on to the HMC as **SYSPROG**.
    and the SEs list it in **Storage Systems** at once. The DSCLI is there too:
    the terminal icon at the bottom right, or from the host
    `docker compose -f container/compose.yaml exec storage /app/dscli -hmc1 localhost -user admin`.
-8. CHPID 0.0D is an OSC channel in 3215 mode. Connect a telnet client to the
+8. Tape: with LINUX01 active, Recovery > **Mount Media** on 0580 lists the
+   library's volumes (or a scratch volume of category 0002); CPC Configuration >
+   **Tape Libraries** shows the drives and has Library Request (LI REQ). The
+   library's Management Interface is http://localhost:9980 (admin): Virtual
+   Volumes shows each volume's storage (resident, premigrated to a cartridge,
+   migrated) and the physical volume, and the LI REQ Command panel is at the
+   bottom. http://localhost:9980/library is the physical library (frames,
+   cartridges, drives, I/O station) and http://localhost:9980/tssc the service
+   console (a user with the Service Representative role, or admin). An operating
+   system's mount messages (IEF233A, IEC501A, ...) on the console are answered
+   by the SE (Tape Libraries > Automatic Mounts).
+9. CHPID 0.0D is an OSC channel in 3215 mode. Connect a telnet client to the
    host's port 3215 (`telnet localhost 3215`); at `OSAC1002I Send Session Name +`
    type TPFCON for device 0D00 (TPFCON2 for 0D01).
 

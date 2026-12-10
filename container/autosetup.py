@@ -15,6 +15,12 @@ an ESS 2105 or a RAMAC 2) and volumes LL00-LL03 and, in the second LCU, MM00-MM0
 and 8100-8101 on a DS8884), a host connection for each CPC (FICON, ESCON or
 S/370 channel), and storage system DS01 on each SE (LINUX01 has devices
 0B80-0B81 on the first two volumes).
+Then the tape library console (TAPE, when its image has it): the admin
+password (TAPE_PASSWORD) with its setup key, scratch volumes L00000-L00019
+(category 0002), its physical library on with cartridges JE0001-JE0008, a
+host attachment for each CPC, and tape library TL01 on each SE (LINUX01 has
+devices 0580-0581: drives VTD000-VTD001 on the first CPC, VTD010-VTD011 on
+the second, and so on).
 Consoles that are already set up are left as they are, so this can run again.
 """
 import json
@@ -48,6 +54,8 @@ HMC = os.environ.get("HMC_NAME", "hmc")
 STORAGE = os.environ.get("STORAGE", "").strip()
 STORAGE_PASSWORD = os.environ.get("STORAGE_PASSWORD", "") or "passw0rd"
 STORAGE_MODEL = os.environ.get("STORAGE_MODEL", "").strip().lower() or "ds8884"
+TAPE = os.environ.get("TAPE", "").strip()
+TAPE_PASSWORD = os.environ.get("TAPE_PASSWORD", "") or "passw0rd"
 # what the setup makes on each storage system model: RAID type, two LCUs
 # (pool pair), four lab volumes and two work volumes, the CPCs' host profile
 LABS = {
@@ -144,7 +152,7 @@ def osc3215(se, host, cpc):
 
 
 tokens, names = {}, {}
-for host, spec in SES:
+for n_se, (host, spec) in enumerate(SES):
     se = Client(f"http://{host}:9950")
     new = not se.wait()["configured"]
     if new:
@@ -175,7 +183,10 @@ for host, spec in SES:
                            # two volumes of the storage system (when there is one; else
                            # the SE leaves them out with a warning at activation)
                            + ([f"0B80 3390 ds8k:DS01/{LAB['lcu']}00", f"0B81 3390 ds8k:DS01/{LAB['lcu']}01"]
-                              if STORAGE else []),
+                              if STORAGE else [])
+                           # two virtual drives of the tape library (the CPC's own pair)
+                           + ([f"0580 3490 tl:TL01/VTD{n_se:02X}0", f"0581 3490 tl:TL01/VTD{n_se:02X}1"]
+                              if TAPE else []),
                 "osc3215": ["0D"], "console_ascii": "0009",
                 "load": {"address": GUEST if os.path.exists(GUEST) else "", "loadparm": "", "parm": "", "clear": True}}
         st, r = se.call("PUT", f"/api/cpcs/{cpc}/images/LINUX01/profile", prof)
@@ -292,7 +303,65 @@ def storage():
         say(f"{host}: storage system DS01", f"defined ({r.get('volumes')} volumes)" if st == 200 else f"not defined: {r}")
 
 
+def tape():
+    """The tape library console, its physical library and its attachment to each CPC."""
+    tl = Client(f"http://{TAPE}:9980")
+    for _ in range(120):
+        try:
+            info = tl.call("GET", "/api/info")[1]
+            break
+        except OSError:
+            try:
+                if "has no tape library console" in open(f"/setup/{TAPE}/console.log").read():
+                    return say(f"{TAPE}: this image has no tape library console (build it from docker-dev)")
+            except FileNotFoundError:
+                pass
+            time.sleep(1)
+    else:
+        return say(f"{TAPE}: the tape library console did not answer")
+    if info.get("setup_key_needed"):
+        st, r = tl.call("POST", "/api/login", {"user": "admin", "password": "admin"})
+        if st != 200:
+            return say(f"{TAPE}: cannot log on as admin: {r}")
+        st, r = tl.call("POST", "/api/password", {"old": "admin", "new": TAPE_PASSWORD, "setup_key": setup_key(TAPE)})
+        if st != 200:
+            return say(f"{TAPE}: the admin password was not set: {r.get('error')}")
+        say(f"{TAPE}: tape library console set up ({info.get('name')}); admin's password is TAPE_PASSWORD")
+    st, r = tl.call("POST", "/api/login", {"user": "admin", "password": TAPE_PASSWORD})
+    if st != 200:
+        return say(f"{TAPE}: cannot log on as admin with TAPE_PASSWORD: {r.get('error')}")
+    state = tl.call("GET", "/api/state")[1]
+    if not state["volumes"]:
+        st, r = tl.call("POST", "/api/volumes/insert", {"first": "L00000", "count": 20, "category": "0002"})
+        say(f"{TAPE}: scratch volumes L00000-L00019", "inserted" if st == 200 else f"not inserted: {r.get('error')}")
+    lib = tl.call("GET", "/api/library/state")[1]
+    if not lib["cartridges"]:
+        tl.call("PUT", "/api/library/settings", {"enabled": True})
+        tl.call("POST", "/api/library/io/insert", {"first": "JE0001", "count": 8, "media": "JE"})
+        st, r = tl.call("POST", "/api/library/io/close", {})
+        say(f"{TAPE}: physical library {lib['name']} on, cartridges JE0001-JE0008", "inserted" if st == 200 else f"not inserted: {r.get('error')}")
+    hosts = {h["name"]: h["id"] for h in tl.call("GET", "/api/state")[1]["hosts"]}
+    for host, _ in SES:
+        cpc = names[host]
+        if cpc not in hosts:
+            st, r = tl.call("POST", "/api/hosts", {"name": cpc, "desc": f"CPC {cpc} ({host})"})
+            hosts = {h["name"]: h["id"] for h in tl.call("GET", "/api/state")[1]["hosts"]}
+        key = tl.call("GET", f"/api/hosts/{hosts[cpc]}/key")[1].get("key")
+        se = Client(f"http://{host}:9950")
+        st, r = se.call("POST", "/api/logon", {"user": "SYSPROG", "password": pw("SYSPROG")})
+        if st != 200:
+            say(f"{host}: cannot log on as SYSPROG to define TL01: {r}")
+            continue
+        if any(x["name"] == "TL01" for x in se.call("GET", f"/api/cpcs/{cpc}/tape-libraries")[1]):
+            continue
+        st, r = se.call("PUT", f"/api/cpcs/{cpc}/tape-libraries/TL01", {"url": f"http://{TAPE}:9980", "key": key})
+        say(f"{host}: tape library TL01", "defined" if st == 200 else f"not defined: {r}")
+
+
 if STORAGE:
     storage()
+if TAPE:
+    tape()
 say("done. Log on as SYSPROG or OPERATOR to operate, ACSADMIN for users and definitions"
-    + (f"; the storage console as admin (STORAGE_PASSWORD)." if STORAGE else "."))
+    + (f"; the storage console as admin (STORAGE_PASSWORD)" if STORAGE else "")
+    + (f"; the tape library console as admin (TAPE_PASSWORD)" if TAPE else "") + ".")

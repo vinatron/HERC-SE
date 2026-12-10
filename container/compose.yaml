@@ -10,8 +10,13 @@
 # (ACSADMIN / PASSWORD manages users and object definitions only).
 # http://localhost:9970  is the storage console (a DS8884, or the model set by
 # x-storage-model below): admin, with STORAGE_PASSWORD below.
+# http://localhost:9980  is the tape library console (a TS7760: Management
+# Interface; /tssc its service console, /library its physical library):
+# admin, with TAPE_PASSWORD below.
 # The "setup" service does the first-run setup, defines both SEs on the HMC,
-# gives the storage system a few CKD volumes and attaches both CPCs to it.
+# gives the storage system a few CKD volumes and attaches both CPCs to it, and
+# gives the tape library scratch volumes and cartridges and attaches both
+# CPCs to it.
 
 name: herc-se
 
@@ -82,6 +87,16 @@ services:
       # host folder mounted here (give it to the hercules user first):
       # - /srv/zlab/fastpool:/pools/fast
 
+  tape:
+    <<: *console
+    command: ["tape"]
+    ports: ["9980:9980"]   # Management Interface, /tssc, /library, attachments
+    volumes:
+      - tape:/data
+      # The tape volume cache is /data/tape_data/cache and the physical library's
+      # cartridges /data/tape_data/physical; a host folder can hold it all:
+      # - /srv/zlab/tape:/data/tape_data
+
   hmc:
     <<: *console
     command: ["hmc"]
@@ -92,7 +107,7 @@ services:
     image: herc-se:test
     pull_policy: never
     restart: "no"
-    depends_on: [se1, se2, hmc, storage]
+    depends_on: [se1, se2, hmc, storage, tape]
     command: ["python3", "/app/container/autosetup.py"]
     environment:
       SES: se1=:2818:M05:3E5DE,se2=:2828:H06:714C7   # NAME:TYPE:MODEL:SERIAL; blank name = serial
@@ -100,14 +115,18 @@ services:
       STORAGE: storage          # the storage console's host name; blank: no storage system
       STORAGE_PASSWORD: passw0rd    # the storage console's admin password (8+ characters, a digit)
       STORAGE_MODEL: *storage_model
+      TAPE: tape                # the tape library console's host name; blank: no tape library
+      TAPE_PASSWORD: passw0rd   # the tape library console's admin password (8+ characters)
     volumes:
       - se1:/setup/se1:ro
       - se2:/setup/se2:ro
       - hmc:/setup/hmc:ro
       - storage:/setup/storage:ro
+      - tape:/setup/tape:ro
 
 volumes:
   se1:
   se2:
   hmc:
   storage:
+  tape:

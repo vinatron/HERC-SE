@@ -2,7 +2,8 @@
 # Test container for the Hercules SE / HMC console.
 # One image runs any role: "se" (Support Element with Hercules), "hmc", or
 # "storage" (a DS8884 storage console: the DASD of the CPCs, one Hercules
-# device server per LCU).
+# device server per LCU), or "tape" (a TS7760-style tape library console: the
+# virtual tape volumes of the CPCs, and its physical library).
 # Build from the repository root:
 #   docker compose -f container/compose.yaml build
 
@@ -99,9 +100,10 @@ RUN chmod 4755 /opt/hercules/bin/hercifc
 COPY --from=guest /opt/guest /opt/guest
 COPY --chown=hercules:hercules hmcse /app/hmcse
 COPY --chown=hercules:hercules web /app/web
-# storage.sh and dscli (the storage console) are on the dev branch until it is
-# merged into main: copied when they are there (a pattern may match nothing).
-COPY --chown=hercules:hercules README.md CHANGES.md se.sh hmc.sh storage.s[h] dscl[i] make-ubuntu-ins.py /app/
+# storage.sh and dscli (the storage console) and tape.sh (the tape library) are
+# on the dev branch until it is merged into main: copied when they are there
+# (a pattern may match nothing).
+COPY --chown=hercules:hercules README.md CHANGES.md se.sh hmc.sh storage.s[h] tape.s[h] dscl[i] make-ubuntu-ins.py /app/
 COPY --chown=hercules:hercules container/entrypoint.sh container/autosetup.py /app/container/
 # The ESS Copy Services CLI (rsExecuteTask.sh, rsQuery.sh, ... in esscli/ on
 # dev): written here so that they are on the PATH and need no esscli/ folder
@@ -120,6 +122,7 @@ WORKDIR /app
 VOLUME /data
 # 6794: the HMC Web Services API (HTTPS); openssl makes its self-signed certificate.
 # 9970: the storage console (Storage Management GUI, DSCLI, attachments).
-EXPOSE 9950 9960 6794 9970
+# 9980: the tape library console (Management Interface, TSSC, physical library, attachments).
+EXPOSE 9950 9960 6794 9970 9980
 ENTRYPOINT ["/usr/bin/tini", "-g", "--", "/app/container/entrypoint.sh"]
 CMD ["se"]
