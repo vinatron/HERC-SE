@@ -6,9 +6,12 @@ storage system (docs/storage-progress.md, steps 1-16), on 2026-12-10.
 
 ## Where to pick up
 
-**Resumed 2026-12-10; T5-T10 done.** **Next: T11**: HMC (Tape Libraries
-through the HMC), container role and compose service, GNS3, docs (guide
-chapter), screenshots, PR.
+**Resumed 2026-12-10; T5-T10 done. T11 in progress:** HMC done and
+validated (Tape Libraries, Mount Media's library volumes, mounts, LI REQ and
+automatic mounts forwarded to the SE with the SE's task checks;
+`val_tape_t11hmc.py` in the scratchpad). **Next in T11:** container role and
+compose service (`docker` branch), GNS3, the guide chapter, screenshots, then
+ask the user before opening the PR.
 Recommended additions (R1-R15, not started) are in `docs/todo.md`.
 Done during the pause, at the user's request: Console Default User Settings,
 I/O Menus page (the subsystem menus and the original distributed menus can
