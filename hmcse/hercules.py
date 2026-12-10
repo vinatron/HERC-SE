@@ -104,6 +104,7 @@ class HerculesImage:
         self.cpus = {}            # "CP00" -> {"state": "operating"|"stopped"|"stopping", "util": int}
         self.hao_index = []       # Automatic Operator: Hercules' rule index -> profile rule
         self.hao_hits = {}        # Hercules' rule index -> matches since the rules were given
+        self.line_hooks = []      # fn(line) for each Hercules message line (tape libraries); not for queries
         self.psw = ""
         self.target_cpu = ""
         self.wait = False
@@ -294,6 +295,11 @@ class HerculesImage:
                 await self._os(line)
 
     async def _handle_hhc(self, line: str):
+        for fn in list(self.line_hooks):
+            try:
+                fn(line)
+            except Exception:       # noqa: BLE001 - a hook must not stop the log reader
+                pass
         m = _IFACE_OPENED.match(line)
         if m:                                   # an OSA (LCS, QETH) or CTCI device's host interface
             self.ifaces[m.group(1).upper().zfill(4)] = m.group(2)

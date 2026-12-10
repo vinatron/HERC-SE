@@ -31,6 +31,7 @@ from .reset import ResetProfiles
 from .shared_io import SharedIO
 from .hmc_shared import SEEndpoint
 from .storage.attach import StorageSystems
+from .tape.attach import TapeLibraries
 from .dynio import DynamicIO, key_of
 from .ctc import CtcSE
 from .osaport import OsaPorts
@@ -165,6 +166,7 @@ class SupportElement:
         self.shared_io = SharedIO(self)
         self.hmc_shared = SEEndpoint(self)
         self.storage = StorageSystems(self)     # DS8884 storage systems (Hercules extension)
+        self.tape = TapeLibraries(self)         # TS7700-style tape libraries (Hercules extension)
         self.dynio = DynamicIO(self)            # dynamic I/O (Hercules extension)
         self.ctc = CtcSE(self)
         self.io_config = iocp.IOConfig(self)
@@ -192,6 +194,9 @@ class SupportElement:
 
     def _make_image(self, name: str) -> HerculesImage:
         img = HerculesImage(name, os.path.join(self.data_dir, "images", name), self._emit)
+        # tape libraries follow their drives from Hercules' messages (a query
+        # would take the partition's other messages while it waits)
+        img.line_hooks.append(lambda line, n=name: self.tape.on_line(n, line) if hasattr(self, "tape") else None)
         self.images[name] = img
         return img
 
@@ -271,6 +276,7 @@ class SupportElement:
         prof = self.config.data["images"].get(name, {})
         cfg = self.io_config.active()
         problems = []
+        self.tape.reset(name)
         if cfg is None:
             lines = list(prof.get("devices", []))
         elif name not in cfg["partitions"]:
@@ -278,10 +284,13 @@ class SupportElement:
             problems.append(f"Partition {name} is not defined in the active IOCDS {self.cpc.get('iocds_active')}")
         else:
             devs, problems = iocp.partition_devices(cfg, name, self.io_config.devmap,
-                                                    storage=self.storage.iocp_resolver(cfg, name))
+                                                    storage=self.storage.iocp_resolver(cfg, name),
+                                                    tape=self.tape.iocp_resolver(cfg, name))
             lines = self.osaport.member_lines(name, [d["statement"] for d in devs if d["statement"]])
             lines += [l for l in prof.get("devices", []) if len(l.split()) > 1 and l.split()[1].upper() == "SYSG"]
         lines, more, _ = self.storage.resolve_lines(lines)      # ds8k:NAME/LLVV files: storage system volumes
+        problems = problems + more
+        lines, more = self.tape.resolve_lines(name, lines)      # tl:NAME/VTDnnn files: tape library drives
         problems = problems + more
         own = {d["devnum"] for d in profile_devices(lines)}
         lines += [l for l in self.shared_io.client_lines(name) if l.split()[0] not in own]
@@ -308,7 +317,8 @@ class SupportElement:
         if cfg is not None and name in cfg["partitions"]:
             chpids = {d["devnum"]: d["partitions"][name] for d in cfg["devices"] if name in d["partitions"]}
             devs = [dict(d, chpid=chpids.get(d["devnum"], d["chpid"])) for d in devs]
-        return [dict(d, shared=d["devnum"] in shared, storage=self.storage.label(d["options"])) for d in devs]
+        return [dict(d, shared=d["devnum"] in shared, storage=self.storage.label(d["options"]),
+                     tape_library=self.tape.label(name, d["devnum"])) for d in devs]
 
     def device_files(self, name: str) -> dict:
         """devnum -> file for an image's devices: its profile, as changed by
@@ -349,6 +359,7 @@ class SupportElement:
         self.shared_io.routes(r)
         self.hmc_shared.routes(r)
         self.storage.routes(r)
+        self.tape.routes(r)
         self.dynio.routes(r)
         self.ctc.routes(r)
         self.io_config.routes(r)
@@ -843,6 +854,7 @@ class SupportElement:
             d["media"] = os.path.basename(d["file"]) if d["file"].startswith(self.media.dir + os.sep) else ""
             d["shared"] = bool(configured.get(d["devnum"], {}).get("shared"))
             d["storage"] = configured.get(d["devnum"], {}).get("storage", "")     # ds8k:NAME/LLVV
+            d["tape_library"] = configured.get(d["devnum"], {}).get("tape_library", "")    # tl:NAME/VTDnnn
             d["configured"] = configured.get(d["devnum"], {}).get("file", "")
         if live and request.query.get("holders"):
             # serially shared tape: which other image holds a drive's configured file
@@ -1265,6 +1277,7 @@ class SupportElement:
             await self.reset.power_restored()
         await self.hmc_shared.start()
         await self.storage.start()
+        await self.tape.start()
         self.ctc.start()
         self.osaport.start()
         self.schedule.start()
@@ -1281,6 +1294,7 @@ class SupportElement:
                     await img.deactivate()
                 except Exception:
                     pass
+        await self.tape.stop()           # after the images: give back the volumes they held
         await self.shared_io.stop()
         await self.hmc_shared.stop()
         await self.storage.stop()
