@@ -12,7 +12,7 @@ live writes and Global Copy reach the secondary; the secondary's hosts
 cannot use targets until failoverpprc; pause/resume; a failed secondary
 suspends the pair and the primary's hosts carry on; `val_gui_pprc.py`:
 the Remote Mirror page on both consoles; keys hidden in the event log).
-**Step 13 done** (guide: Messages and limits; step 12 revalidated on a fresh machine 2026-12-10: `val_models.py`, `val_ramac_se.py`, `val_cu.py ess2105`, `val_server.py`). **Step 12 done** (storage console models), in these parts:
+**Step 14 done** (container: storage model setting and ESS CLI). **Step 13 done** (guide: Messages and limits; step 12 revalidated on a fresh machine 2026-12-10: `val_models.py`, `val_ramac_se.py`, `val_cu.py ess2105`, `val_server.py`). **Step 12 done** (storage console models), in these parts:
 
 * 12a done, validated (`val_models.py ess2105|ramac2`, DS8884 regressions
   `val_server.py`, `val_flash.py`): one back end, `storage.sh --model
@@ -89,6 +89,7 @@ or FB volumes cannot be reached from a client.
 | 11 | done, validated: Copy services: FlashCopy (freeze via tunnel + `sf+`, copy frozen base, `sf- vol merge`), Metro Mirror / Global Copy to a second storage console (forward SHRD_WRITE frames); `mkflash`/`mkpprc`...; never rsync a file Hercules has open | to do |
 | 12 | done, validated: Storage console modes (asked by the user): IBM ESS 2105 "Shark" in S/390 mode (ESS Specialist-style interface, ESS CLI of its era, 3990-6 LCUs, 3390/3380, ESCON/FICON, CU type 2105) and RAMAC 2 Array for the S/370 era (3990-3 / 3880 emulation, 3380 volumes, and 9336 FBA volumes as the user asked (9336 attaches through a 6310 control unit), operator-panel / 3270-style configuration). Same back end; mode chosen at setup (e.g. `--model`). Research period manuals first | to do |
 | 13 | done: guide section "Messages and limits" (where messages appear, message ranges and what to do, SE messages, limits per model) and the full list of DSCLI messages, generated from the code by `docs/guide/storage_messages.py` (run by `build.py`) | done |
+| 14 | done, validated: container (`docker` 4a524a1): `x-storage-model` in compose.yaml (storage `--model` and the setup), autosetup layouts per model (LCUs 00/01, RAID 5, ESCON / S/370 hosts on ESS and RAMAC), `rs*.sh` on the image PATH. Built from dev + these files; the full lab set itself up as ess2105, ramac2 and ds8884, and LINUX01 on both CPCs got DS01 volumes 0B80-0B81 with cu 2105, 3990-6 and 2107; `rsTestConnection.sh` and `rsList2105s.sh` ran in the container. Also: `storage_messages.py` output made stable (same on every run) | done |
 
 ## Design and decisions (from the user)
 
