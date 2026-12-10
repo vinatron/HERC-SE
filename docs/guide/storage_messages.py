@@ -39,6 +39,7 @@ def collect() -> dict:
 
     def add(code, text):
         text = re.sub(r"\.\.\.(\s*\.\.\.)+", "...", " ".join(text.split())).strip(" ,")
+        text = text.replace("....", "...")
         if text:
             out[code].add(text)
 
@@ -60,9 +61,8 @@ def collect() -> dict:
                     add(m.group(1), m.group(2))
     # a piece of a longer message (one branch of a conditional) is left out
     for code, texts in out.items():
-        for t in list(texts):
-            if any(u != t and u.startswith(t.rstrip(". ")) for u in texts):
-                texts.discard(t)
+        drop = {t for t in texts if any(len(u) > len(t) and u.startswith(t.rstrip(". ")) for u in texts)}
+        texts.difference_update(drop)
     return out
 
 
@@ -70,7 +70,7 @@ def table() -> str:
     msgs = collect()
     rows = ["| Code | Message |", "|---|---|"]
     for code in sorted(msgs, key=lambda c: (c[3], c)):
-        texts = sorted(msgs[code], key=len)
+        texts = sorted(msgs[code], key=lambda t: (len(t), t))
         shown = texts[:3]
         more = f" (and {len(texts) - 3} more)" if len(texts) > 3 else ""
         rows.append(f"| {code} | " + " <br> ".join(t.replace("|", "\\|") for t in shown) + more + " |")
