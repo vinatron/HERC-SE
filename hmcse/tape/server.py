@@ -158,7 +158,8 @@ class TapeConsole:
             "system": {"name": d["name"], "desc": d.get("desc", ""), "serial": d["serial"], "mtm": MTM,
                        "library_id": d["library_id"], "composite_id": d["composite_id"], "installed": d.get("installed"),
                        "cache": lib.cache_dir, "drives": DRIVES, "login_message": d.get("login_message", ""),
-                       "logout_minutes": d.get("logout_minutes", 30)},
+                       "logout_minutes": d.get("logout_minutes", 30), "state": d.get("cluster_state", "online"),
+                       "refreshed": time.time()},
             "summary": lib.summary(),
             "volumes": [lib.vol_row(v) for v in sorted(d["volumes"])],
             "drives": lib.drive_rows(),
@@ -277,6 +278,22 @@ class TapeConsole:
 
     async def drive_assign(self, request):
         return await self._op(request, "drives", lambda s, b: self.lib.assign_devnums(b["drives"], str(b.get("devnum", ""))))
+
+    async def cluster_state(self, request):
+        return await self._op(request, "settings", lambda s, b: self.lib.set_cluster_state(str(b.get("state", "")), s["user"]))
+
+    async def cluster_csv(self, request):
+        """Cluster Summary: the cluster's information as a CSV file."""
+        self.require(request)
+        d, sm = self.d, self.lib.summary()
+        rows = [("Distributed library", d["library_id"]), ("Composite library", d["composite_id"]), ("Cluster name", d["name"]),
+                ("Description", d.get("desc", "")), ("Machine type-model", MTM), ("Serial number", d["serial"]),
+                ("Cluster state", d.get("cluster_state", "online")), ("Virtual drives", DRIVES),
+                ("Virtual volumes", sm["volumes"]), ("Cache used (bytes)", sm["cache_used"]), ("Cache size (bytes)", sm["cache_size"]),
+                ("Host attachments", sm["hosts"])]
+        text = "\n".join(",".join('"' + str(x).replace('"', '""') + '"' for x in r) for r in rows) + "\n"
+        return web.Response(text=text, content_type="text/csv",
+                            headers={"Content-Disposition": f'attachment; filename="{d["name"]}-cluster.csv"'})
 
     async def user_add(self, request):
         return await self._op(request, "users", lambda s, b: self.lib.mkuser(
@@ -485,6 +502,8 @@ class TapeConsole:
         r.add_get("/api/hosts/{id}/key", self.host_key)
         r.add_post("/api/hosts/{id}/newkey", self.host_newkey)
         r.add_post("/api/drives/assign", self.drive_assign)
+        r.add_put("/api/cluster/state", self.cluster_state)
+        r.add_get("/api/cluster/csv", self.cluster_csv)
         r.add_post("/api/drives/{drive}/mount", self.drive_mount)
         r.add_post("/api/drives/{drive}/demount", self.drive_demount)
         r.add_post("/api/users", self.user_add)
