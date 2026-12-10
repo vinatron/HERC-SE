@@ -1114,68 +1114,68 @@ variable parts are shown as "...").
 | CMUC00168I | resyncflash: FlashCopy volume pair ...:... successfully resynchronized. |
 | CMUC00169I | reverseflash: FlashCopy volume pair ...:... successfully reversed. |
 | CMUC00196I | failoverpprc: Remote Mirror and Copy pair ...:... successfully reversed. |
-| CMUN00001E | The command line could not be read: |
+| CMUN00001E | The command line could not be read: ... |
 | CMUN00002E | help: ... is not a DSCLI command. <br> ...: Unknown command. Enter help for the list of commands. |
 | CMUN00010E | ...: The dash (-) cannot be used in interactive mode. |
-| CMUN00011E | dscli: ... needs a value. <br> chsi: Give -name or -desc. <br> mkuser: Give the user name. (and 22 more) |
-| CMUN00012E | Invalid ... range .... <br> mkaliasvol: -qty is 1-255. <br> chfbvol: -cap is the new size. (and 27 more) |
-| CMUN00013E | mkvolgrp: -type is .... <br> chlcu: -lcutype is .... <br> mklcu: -lcutype is .... (and 16 more) |
+| CMUN00011E | dscli: ... needs a value. <br> chsi: Give -name or -desc. <br> chuser: Give the user name. (and 22 more) |
+| CMUN00012E | Invalid ... range ... <br> mkaliasvol: -qty is 1-255. <br> chfbvol: -cap is the new size. (and 27 more) |
+| CMUN00013E | chlcu: -lcutype is ... <br> mklcu: -lcutype is ... <br> mkvolgrp: -type is ... (and 16 more) |
 | CMUN00014E | This storage system (...) has a configuration; its model cannot be changed. |
 | CMUN00015E | ...: the ... has no copy services. <br> mkfbvol: the ... has no FB volumes. |
 | CMUN00018E | Logon failed (HTTP ...). <br> Your user ID has no access. <br> The current password is not correct. (and 1 more) |
 | CMUN00019E | The user account is locked; an administrator can unlock it. |
-| CMUN00020E | A password cannot be the user name. <br> The new password must differ from the current one. <br> The password of this user ID has expired: log on interactively to change it. (and 1 more) |
+| CMUN00020E | A password cannot be the user name. <br> The new password must differ from the current one. <br> A password has at least ... characters, with letters and at least one digit. (and 1 more) |
 | CMUN00021E | mkuser: User ... already exists. |
-| CMUN00022E | rmuser: User ... does not exist. <br> chuser: User ... does not exist. <br> showuser: User ... does not exist. |
+| CMUN00022E | chuser: User ... does not exist. <br> rmuser: User ... does not exist. <br> showuser: User ... does not exist. |
 | CMUN00023E | chuser: you cannot lock yourself. <br> rmuser: you cannot delete yourself. <br> rmuser: the last administrator cannot be deleted. (and 1 more) |
 | CMUN00030E | The session ended (logged off after a time without activity); log on again. |
 | CMUN00034E | Unable to connect to the storage management console server ...: ... |
-| CMUN00035E | dscli: cannot read the password file ...: .... <br> dscli: the password file ... may be read by others; make it readable by its owner only (chmod 600). |
-| CMUN00036E | dscli: cannot read the script ...: .... |
+| CMUN00035E | dscli: cannot read the password file ...: ... <br> dscli: the password file ... may be read by others; make it readable by its owner only (chmod 600). |
+| CMUN00036E | dscli: cannot read the script ...: ... |
 | CMUN00037E | dscli: the script stopped at line ...: ... |
 | CMUN00062E | ...: You are not authorized to run this command (groups: ...). |
 | CMUN02005E | ...: Extent pool ... does not exist. |
-| CMUN02006E | ...: Extent pool ... is a ... extent pool, not .... |
-| CMUN02007E | mkextpool: Extent pool ... already exists. <br> mkextpool: There is already an extent pool named .... |
-| CMUN02008E | mkextpool: The storage server cannot write in .... <br> mkextpool: ... is already the directory of another extent pool. <br> mkextpool: The directory ... does not exist on the storage server. |
+| CMUN02006E | ...: Extent pool ... is a ... extent pool, not ... |
+| CMUN02007E | mkextpool: Extent pool ... already exists. <br> mkextpool: There is already an extent pool named ... |
+| CMUN02008E | mkextpool: The storage server cannot write in ... <br> mkextpool: ... is already the directory of another extent pool. <br> mkextpool: The directory ... does not exist on the storage server. |
 | CMUN02009E | rmextpool: Extent pool ... has volumes; delete them first. |
 | CMUN02101E | mklcu: LCU ... already exists. |
 | CMUN02102E | mklcu: LSS ... has FB volumes. |
 | CMUN02103E | mklcu: Address group ... holds FB LSSs; CKD LCUs need another address group. |
-| CMUN02104E | mklcu: Subsystem identifier ... is already used. <br> chlcu: Subsystem identifier ... is already used. |
-| CMUN02105E | rmlcu: LCU ... does not exist. <br> chlcu: LCU ... does not exist. <br> showlcu: LCU ... does not exist. |
+| CMUN02104E | chlcu: Subsystem identifier ... is already used. <br> mklcu: Subsystem identifier ... is already used. |
+| CMUN02105E | chlcu: LCU ... does not exist. <br> rmlcu: LCU ... does not exist. <br> showlcu: LCU ... does not exist. |
 | CMUN02106E | rmlcu: LCU ... has volumes; delete them first. |
 | CMUN02107E | showlss: LSS ... does not exist. |
 | CMUN02201E | ...: Volume ... already exists. <br> mkaliasvol: Volume ... already exists. |
 | CMUN02202E | ...: LCU ... does not exist; create it with mklcu first. |
 | CMUN02203E | ...: LSS ... is a CKD LCU. |
 | CMUN02204E | ...: Address group ... holds CKD LCUs. |
-| CMUN02205E | ...: Volume ... is in an ... LSS, so it needs a rank group ... extent pool; ... is rank group .... |
+| CMUN02205E | ...: Volume ... is in an ... LSS, so it needs a rank group ... extent pool; ... is rank group ... |
 | CMUN02206E | ...: The Hercules utility ... is not installed on the storage server. <br> The Hercules utility dasdcopy is not installed on the storage server. <br> ...: The Hercules utility dasdcopy is not installed on the storage server. |
 | CMUN02207E | ...: Volume ... could not be created in ...: ... |
 | CMUN02208E | chckdvol: a 3380 volume has ... cylinders. <br> mkckdvol: a 3380 volume has ... or ... cylinders. |
 | CMUN02209E | mkckdvol: -cap is 1-... cylinders... <br> chckdvol: -cap is at most ... cylinders. |
-| CMUN02210E | chfbvol: Extent pool ... does not have ... more extents. <br> chckdvol: Extent pool ... does not have ... more extents. <br> mkfbvol: Extent pool ... has ... available extents; ... volume(s) need .... (and 1 more) |
+| CMUN02210E | chfbvol: Extent pool ... does not have ... more extents. <br> chckdvol: Extent pool ... does not have ... more extents. <br> mkfbvol: Extent pool ... has ... available extents; ... volume(s) need ... (and 1 more) |
 | CMUN02211E | mkaliasvol: ... is not a CKD base volume. |
 | CMUN02212E | mkaliasvol: base volume ... and alias ... are in different LCUs. |
 | CMUN02213E | mkaliasvol: the alias volume IDs go past the end of the LCU. |
 | CMUN02214E | ...: Volume ... does not exist. <br> ...: ... volume ... does not exist. <br> chfbvol: FB volume ... does not exist. (and 3 more) |
 | CMUN02215E | chckdvol: ... is an alias volume. |
 | CMUN02216E | chfbvol: Volume ... cannot be made smaller. <br> chckdvol: Volume ... cannot be made smaller (... cylinders). |
-| CMUN02217E | ...: Volume ... could not be expanded: dasdcopy ended with .... |
+| CMUN02217E | ...: Volume ... could not be expanded: dasdcopy ended with ... |
 | CMUN02218E | ...: Volume ... has alias volumes ...; delete them first. |
 | CMUN02219E | mkfbvol: an FB volume is up to 16 TiB. <br> mkfbvol: a 9336 volume of the ... is up to ... blocks (9336 model 20). <br> ...: Volume ... is in FlashCopy relationship ...; remove it with rmflash first. |
 | CMUN02220E | ...: Volume ... is in a Remote Mirror and Copy relationship; remove it with rmpprc first. |
 | CMUN02301E | ...: Volume group ... does not exist. |
 | CMUN02302E | ...: Volume ... is a CKD volume; SCSI volume groups hold FB volumes. |
-| CMUN02303E | mkvolgrp: There is already a volume group named .... |
+| CMUN02303E | mkvolgrp: There is already a volume group named ... |
 | CMUN02304E | mkvolgrp: too many volumes for the volume group type. |
-| CMUN02305E | rmvolgrp: Volume group ... (...) cannot be deleted. <br> chvolgrp: Volume group ... (...) cannot be changed. |
-| CMUN02306E | rmvolgrp: Volume group ... is used by host connection(s) .... |
+| CMUN02305E | chvolgrp: Volume group ... (...) cannot be changed. <br> rmvolgrp: Volume group ... (...) cannot be deleted. |
+| CMUN02306E | rmvolgrp: Volume group ... is used by host connection(s) ... |
 | CMUN02401E | mkhostconnect: WWPN ... already has a host connection. |
 | CMUN02402E | chhostconnect: the volume group type does not suit the host. <br> mkhostconnect: FICON hosts use the FICON/ESCON All volume group; SCSI hosts use a SCSI volume group. |
 | CMUN02403E | ...: I/O port ... does not exist. <br> setioport: I/O port ... does not exist. <br> showioport: I/O port ... does not exist. |
-| CMUN02404E | rmhostconnect: Host connection ... does not exist. <br> chhostconnect: Host connection ... does not exist. <br> showhostconnect: Host connection ... does not exist. |
+| CMUN02404E | chhostconnect: Host connection ... does not exist. <br> rmhostconnect: Host connection ... does not exist. <br> showhostconnect: Host connection ... does not exist. |
 | CMUN03024E | mkarray: Array site ... does not exist. |
 | CMUN03025E | mkarray: Array site ... is already assigned to an array. |
 | CMUN03026E | mkrank: Array ... does not exist. <br> rmarray: Array ... does not exist. |
@@ -1190,7 +1190,7 @@ variable parts are shown as "...").
 | CMUN03102E | ...: Volume ... is an alias volume. |
 | CMUN03103E | ...: The source and target of ...:... are the same volume. |
 | CMUN03104E | ...: Volumes ... and ... are not of the same type. |
-| CMUN03105E | ...: Target volume ... is smaller than source volume .... |
+| CMUN03105E | ...: Target volume ... is smaller than source volume ... |
 | CMUN03106E | ...: FlashCopy pair ...:... already exists. |
 | CMUN03107E | ...: Volume ... is already a FlashCopy target. |
 | CMUN03108E | ...: Volume ... is a FlashCopy target; a cascaded relationship is not supported. |
@@ -1198,26 +1198,26 @@ variable parts are shown as "...").
 | CMUN03110E | resyncflash: ... <br> reverseflash: ... <br> mkflash: The FlashCopy was not made: ... |
 | CMUN03111E | ...: FlashCopy pair ...:... does not exist. |
 | CMUN03112E | resyncflash: FlashCopy pair ...:... was not made with -record. <br> reverseflash: FlashCopy pair ...:... was not made with -record. |
-| CMUN03113E | Volume ... could not be copied to ...: dasdcopy ended with .... |
+| CMUN03113E | Volume ... could not be copied to ...: dasdcopy ended with ... |
 | CMUN03200E | ...: Remote mirror and copy needs the storage console's device servers. |
 | CMUN03201E | The remote storage console answered: ... |
 | CMUN03202E | mkpprcpath: LSS ... does not exist. |
 | CMUN03203E | mkpprcpath: The remote storage console ... cannot be reached: ... |
-| CMUN03204E | mkpprcpath: ... is storage image ..., not .... |
-| CMUN03205E | mkpprcpath: The remote WWNN is ..., not .... |
+| CMUN03204E | mkpprcpath: ... is storage image ..., not ... |
+| CMUN03205E | mkpprcpath: The remote WWNN is ..., not ... |
 | CMUN03206E | mkpprcpath: The key is not of a '...' host connection. |
-| CMUN03207E | rmpprcpath: There is no path ...:... to .... |
+| CMUN03207E | rmpprcpath: There is no path ...:... to ... |
 | CMUN03208E | rmpprcpath: Path ...:... has Remote Mirror and Copy pairs. |
 | CMUN03209E | mkpprc: There is no path from LSS ... to LSS ... of ...; make one with mkpprcpath. |
 | CMUN03210E | mkpprc: Volume ... does not exist or is an alias. |
 | CMUN03211E | mkpprc: Volume ... is already a Remote Mirror and Copy source. |
 | CMUN03212E | mkpprc: Volume ... is a Remote Mirror and Copy target. |
-| CMUN03213E | mkpprc: The remote storage system has no volume .... |
+| CMUN03213E | mkpprc: The remote storage system has no volume ... |
 | CMUN03214E | mkpprc: Volumes ... and ... are not of the same type. |
-| CMUN03215E | mkpprc: Target volume ... is smaller than .... |
+| CMUN03215E | mkpprc: Target volume ... is smaller than ... |
 | CMUN03216E | mkpprc: Volume ... could not be frozen: ... |
 | CMUN03217E | mkpprc: The initial copy of ... failed: ... |
-| CMUN03218E | ...: There is no Remote Mirror and Copy pair ...:.... |
+| CMUN03218E | ...: There is no Remote Mirror and Copy pair ...:... |
 | CMUN03219E | resumepprc: Pair ... is not suspended. |
 | CMUN03220E | failoverpprc: Volume ... is not a Remote Mirror and Copy target. |
 
