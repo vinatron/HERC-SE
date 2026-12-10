@@ -27,6 +27,9 @@ Activate an image with architecture mode ESA/390 that has the drive, mount a
 library volume on it (Tape Libraries, Mount Media), Load OUTDIR/write.ins,
 unload the drive; on the other CPC mount the same volume and Load
 OUTDIR/read.ins.
+
+e2e.py next to this file runs the whole check on one machine: a library
+with its physical library and two SEs.
 """
 import os
 import sys
