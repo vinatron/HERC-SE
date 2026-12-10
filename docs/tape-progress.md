@@ -6,7 +6,9 @@ storage system (docs/storage-progress.md, steps 1-16), on 2026-12-10.
 
 ## Where to pick up
 
-**T1-T4 done.** **Next: T5**, mounts from the operating system's side: Mount
+**T1-T4 done.** The user asked (2026-12-10) for the real TS7700 consoles too:
+the faithful MI, the host LI REQ console, the TSSC service console and the
+physical tape library (T6-T9 below). **Next: T5**, mounts from the operating system's side: Mount
 Media listing library volumes, and mount message automation (IEF233A,
 IEC501A, ...) on the integrated console.
 
@@ -102,8 +104,12 @@ of one CPC at a time; the library refuses a second mount.
 | T3 | done, validated: Management Interface GUI (`web/tape/`): Systems, Monitor, Virtual (drives, volumes with insert/eject/modify category/delete, categories), Constructs, Access, Settings | done |
 | T4 | done, validated: SE attachment: Tape Libraries task (address, attachment key, CHPIDs); IOCP `CNTLUNIT UNIT=3490,CUADD=n` on the library's CHPIDs -> virtual drives; profile lines `devnum 3490 tl:NAME/DRIVE`; mount (download to the SE's cache, devinit), demount detection and return (upload when written), release on deactivation; ownership kept by the library | done |
 | T5 | Mounts: Mount Media lists library volumes (specific and scratch); mount message automation (IEF233A/IEC501A/IEF233D, VM and VSE equivalents) on the integrated console; mounts from the library console | to do |
-| T6 | End-to-end test: a guest program writes a tape on CPC 1, demounts, CPC 2 mounts and reads it; refusal of a second mount; crash/deactivate release | to do |
-| T7 | HMC (Tape Libraries through the HMC), container role and compose service, GNS3, docs (guide chapter), screenshots, PR | to do |
+| T6 | Host console (asked by the user 2026-12-10): the TS7700's host console request function, z/OS `LIBRARY REQUEST` (LI REQ,library,keyword[,keyword]) commands answered with the library's text responses (STATUS, LVOL, CACHE, ...), and the library's CBR messages, from a partition's console | to do |
+| T7 | Faithful Management Interface (asked by the user): rework `web/tape/` after the real TS7700 MI screens in the Redbook figures (layout, navigation, tables, actions, wording), with original icons and drawings (no IBM artwork) | to do |
+| T8 | TSSC service console (asked by the user): a TS3000 System Console-style service console for the cluster (service menus, cluster status, data collection, call home settings), its own page and logon | to do |
+| T9 | Physical tape library (asked by the user): a TS4500-style library behind the cluster (frames, cartridge slots, physical drives, I/O station insert/eject, Tape Library GUI / operator panel), and the tape-attached back end (TS7700T: virtual volumes premigrated and migrated to physical cartridges, recalled on mount) | to do |
+| T10 | End-to-end test: a guest program writes a tape on CPC 1, demounts, CPC 2 mounts and reads it; refusal of a second mount; release on deactivation; LI REQ; recall from a physical cartridge | to do |
+| T11 | HMC (Tape Libraries through the HMC), container role and compose service, GNS3, docs (guide chapter), screenshots, PR | to do |
 
 ## Design decisions
 
