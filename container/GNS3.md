@@ -1,11 +1,11 @@
 # Running HERC-SE in GNS3
 
-These steps put the Support Elements, the HMC and the storage console (DS8884, ESS 2105 or RAMAC 2) of
+These steps put the Support Elements, the HMC, the storage console (DS8884, ESS 2105 or RAMAC 2) and the tape library console (TS7760) of
 this image into a GNS3 project as Docker nodes, so they can sit on a GNS3 network with routers, switches and other
 hosts. They work from the `docker` branch (the released code) and the `docker-dev`
 branch (the development code); only the branch you build from and the image tag
-differ. The storage console is in the development code until `dev` is merged
-into `main`: use an image built from `docker-dev` for it.
+differ. The storage console and the tape library console are in the development
+code until `dev` is merged into `main`: use an image built from `docker-dev` for them.
 
 How GNS3 runs a Docker node, and what that means here:
 
@@ -82,27 +82,28 @@ The image is built for the machine's architecture (x86-64 or ARM64), so build it
 on, or for, the same kind of machine as the GNS3 VM. `docker images herc-se` on the
 VM should list it.
 
-## 2. Create the templates: SE, HMC and Storage
+## 2. Create the templates: SE, HMC, Storage and Tape
 
 In the GNS3 GUI (2.2): **Edit > Preferences > Docker > Docker containers > New**
 (in GNS3 3.0, create a new Docker container template the same way from the
 templates list). Create one template for the Support Element, one for the HMC,
-and one for the storage console (only if you want a storage system):
+one for the storage console (only if you want a storage system) and one for the
+tape library console (only if you want a tape library):
 
-| Field | Support Element | HMC | Storage |
-|---|---|---|---|
-| Server | the GNS3 VM (or your Linux server) | the same | the same |
-| Image | existing image `herc-se:latest` | `herc-se:latest` | `herc-se:latest` |
-| Name | `HERC-SE SE` | `HERC-SE HMC` | `HERC-SE Storage` |
-| Network adapters | 2 (eth0: management, eth1: OSA uplink; see step 6) | 1 | 1 |
-| Start command | `se` | `hmc` | `storage` |
-| Console type | `http` | `http` | `http` |
-| Environment | `BACKGROUND=s390` (or `zseries`, `s370`, `none`, `auto`) | nothing | nothing, or `STORAGE_MODEL=ess2105` or `ramac2` (default `ds8884`) |
+| Field | Support Element | HMC | Storage | Tape |
+|---|---|---|---|---|
+| Server | the GNS3 VM (or your Linux server) | the same | the same | the same |
+| Image | existing image `herc-se:latest` | `herc-se:latest` | `herc-se:latest` | `herc-se:latest` |
+| Name | `HERC-SE SE` | `HERC-SE HMC` | `HERC-SE Storage` | `HERC-SE Tape` |
+| Network adapters | 2 (eth0: management, eth1: OSA uplink; see step 6) | 1 | 1 | 1 |
+| Start command | `se` | `hmc` | `storage` | `tape` |
+| Console type | `http` | `http` | `http` | `http` |
+| Environment | `BACKGROUND=s390` (or `zseries`, `s370`, `none`, `auto`) | nothing | nothing, or `STORAGE_MODEL=ess2105` or `ramac2` (default `ds8884`) | nothing |
 
 Then edit each template (**Configure template**) and set:
 
 * **HTTP port in the container:** `9950` for the SE, `9960` for the HMC, `9970`
-  for the storage console.
+  for the storage console, `9980` for the tape library console.
 * **HTTP path:** `/`
 * **Category:** End devices, and a symbol of your choice.
 
@@ -112,7 +113,8 @@ Leave *Additional directories to make persistent* empty: `/data` is kept already
 
 1. Drag two **HERC-SE SE** nodes and one **HERC-SE HMC** node into the project,
    and an **Ethernet switch**. Rename them, for example SE1, SE2 and HMC1. For a
-   storage system, add a **HERC-SE Storage** node too, for example DS01.
+   storage system, add a **HERC-SE Storage** node too, for example DS01, and for
+   a tape library a **HERC-SE Tape** node, for example TL01.
 2. Link `eth0` of each to the switch. The HMC reaches the SEs over this network,
    and the SEs reach the storage console, so they must be on the same link (or
    routed to each other).
@@ -241,6 +243,20 @@ lists them.
    (`ds8k:DS01/8000`) for its image profiles; in IOCP Mode, a `CNTLUNIT
    UNIT=2107,CUADD=80` gives its devices volumes 80xx by unit address
    (`UNIT=2105` for an ESS, `UNIT=3990` and `UNIT=6310` for a RAMAC).
+8. **Set up the tape library console** (if you added one). Open it
+   (`http://10.0.0.30:9980`) and log on as **admin**, password **admin**; it asks
+   for a new password and its setup key (`docker exec GNS3.TL01.<project id> grep
+   "setup key" /data/console.log`). Insert virtual volumes (Virtual > Virtual
+   Volumes > **Insert Virtual Volumes**, for example L00000, 20 volumes, category
+   0002) and add a host for each CPC (Settings > Host Attachments > **Add Host**);
+   each host shows its **attachment key**. For the physical library (TS7700T back
+   end) open `http://10.0.0.30:9980/library`: Settings, turn the back end on, then
+   I/O Station > **Insert Cartridges** and **Close Door**.
+9. **Attach each CPC to the tape library.** On each SE, as SYSPROG: CPC
+   Configuration > **Tape Libraries** > **Add**: name `TL01`, the console's address
+   `http://10.0.0.30:9980` and the CPC's attachment key. Give an image profile
+   drives such as `0580 3490 tl:TL01/VTD000` (each CPC its own drives), or in IOCP
+   Mode a `CNTLUNIT UNIT=3490,CUADD=n` on the library's CHPIDs (drives VTDn00-VTDn0F).
 
 Unlike `compose.yaml`, nothing else is prepared: create image profiles with the
 SE's Customize Activation Profiles (Operational Customization). The Ubuntu 20.04

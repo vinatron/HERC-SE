@@ -1,5 +1,5 @@
 #!/bin/sh
-# Start the console in this container: "se", "hmc" or "storage" (or any other
+# Start the console in this container: "se", "hmc", "storage" or "tape" (or any other
 # command, such as /app/dscli).
 # Configuration and data live in /data, so they survive restarts.  The console's
 # output is also kept in /data/console.log, where autosetup.py finds the
@@ -37,6 +37,16 @@ case "$role" in
     # is first set up; a configured one keeps its model
     python3 -m hmcse.storage.server --port "${PORT:-9970}" --config /data/storage_config.json \
          --data /data/storage_data ${STORAGE_MODEL:+--model "$STORAGE_MODEL"} "$@" 2>&1 | tee -a /data/console.log ;;
+  tape)
+    shift || true
+    if [ ! -d /app/hmcse/tape ]; then
+      echo "This image has no tape library console: build it from the docker-dev branch (or from docker once dev is merged into main)." | tee -a /data/console.log
+      exec sleep infinity
+    fi
+    # the TS7760-style tape library: Management Interface (/), service console
+    # (/tssc), physical library (/library) and the SEs' attachments
+    python3 -m hmcse.tape.server --port "${PORT:-9980}" --config /data/tape_config.json \
+         --data /data/tape_data "$@" 2>&1 | tee -a /data/console.log ;;
   *)
     exec "$@" ;;
 esac
