@@ -38,6 +38,10 @@ NAME_RE = re.compile(r"^[A-Z0-9][A-Z0-9_-]{0,7}$")
 FILE_RE = re.compile(r"^tl:([A-Za-z0-9][A-Za-z0-9_-]{0,7})/(?:VTD)?([0-9A-Fa-f]{1,3})$")
 TAPE_TYPES = {"3490", "3480", "3590"}
 BUSY_MSG = re.compile(r"^HHC02231E \d+:([0-9A-Fa-f]{4}) busy or interrupt pending")
+# operating system mount requests: z/OS IEF233A / IEF233D (allocation) and
+# IEC501A / IEC501E (open), "M devnum,volser,..."; SCRTCH and PRIVAT ask for
+# a scratch volume
+MOUNT_MSG = re.compile(r"\b(IEF233A|IEF233D|IEC501A|IEC501E)\s+M\s+([0-9A-Fa-f]{3,4}),([A-Za-z0-9#@$]{1,6})")
 TAPE_MSG = re.compile(r"^HHC00(?:224|201)I \d+:([0-9A-Fa-f]{4}) Tape file (\S+?),? type \w+:?( tape closed)?", re.I)
 POLL = 3.0
 
@@ -69,6 +73,7 @@ class TapeLibraries:
         self.bindings: dict[str, dict] = {}     # image -> devnum -> (library, drive)
         self.wake = asyncio.Event()
         self.refused: dict = {}                 # (image, devnum) -> time Hercules refused a devinit
+        self.pending: set = set()               # (image, devnum) automatic mounts in progress
 
     @property
     def cfg(self) -> dict:
@@ -342,6 +347,45 @@ class TapeLibraries:
                                         + (", written" if written else "") + ")")
         await self.se._emit({"type": "tape_libraries"})
 
+    @property
+    def automount(self) -> dict:
+        """Tape Libraries, Automatic Mounts: answer the operating system's
+        mount requests on library drives, and the scratch category used for
+        SCRTCH / PRIVAT requests."""
+        d = self.se.config.data.get("tape_automount") or {}
+        return {"enabled": d.get("enabled", True) is not False, "scratch": d.get("scratch") or "0002"}
+
+    def on_os(self, image: str, text: str):
+        """An operating system message of an image: a mount request for a
+        library drive is answered by mounting the volume (Automatic Mounts)."""
+        m = MOUNT_MSG.search(text)
+        if not m or not self.automount["enabled"]:
+            return
+        devnum, volser = m.group(2).upper().zfill(4), m.group(3).upper()
+        b = self.bindings.get(image, {}).get(devnum)
+        if not b or (image, devnum) in self.pending or f"{b[0]}/{b[1]}" in self.mounts:
+            return
+        self.pending.add((image, devnum))
+        asyncio.get_event_loop().create_task(self._automount(image, devnum, volser, m.group(1)))
+
+    async def _automount(self, image: str, devnum: str, volser: str, msgid: str):
+        img = self.se.images.get(image)
+        try:
+            if not img or not img.running:
+                return
+            scratch = volser in ("SCRTCH", "PRIVAT")
+            try:
+                r = await self.mount(img, devnum, "" if scratch else volser, self.automount["scratch"] if scratch else "",
+                                     "Automatic mount")
+                await img._hw("SE0090I", f"Tape library {r['library']}: volume {r['volser']} mounted on {devnum} "
+                                         f"({r['drive']}) for the operating system's {msgid} request"
+                                         + (f" (scratch, category {self.automount['scratch']})" if scratch else ""))
+            except Exception as e:      # noqa: BLE001 - tell the operator
+                await img._hw("SE0091W", f"The {msgid} mount request for {'a scratch volume' if scratch else volser} on "
+                                         f"{devnum} was not answered: {e}")
+        finally:
+            self.pending.discard((image, devnum))
+
     def on_line(self, image: str, line: str):
         """A Hercules message of an image: "HHC00224I 0:0580 Tape file PATH, type
         HET: display ..." when a drive opens a tape file, "HHC00201I 0:0580 Tape
@@ -442,7 +486,7 @@ class TapeLibraries:
             mine = [dict(drive=vtd(int(k.split("/")[1])), **{x: m[x] for x in ("volser", "image", "devnum", "since")})
                     for k, m in sorted(self.mounts.items()) if k.split("/")[0] == name]
             drives = sorted({(img, dv, vtd(b[1])) for img, bs in self.bindings.items() for dv, b in bs.items() if b[0] == name})
-            out.append({"name": name, "url": c["url"], "chpids": c.get("chpids", []), "connected": bool(st.get("connected")),
+            out.append({"automount": self.automount, "name": name, "url": c["url"], "chpids": c.get("chpids", []), "connected": bool(st.get("connected")),
                         "error": st.get("error", ""), "since": st.get("since"), "library": i.get("library"),
                         "library_id": i.get("library_id"), "mtm": i.get("mtm"), "host": i.get("host"),
                         "categories": i.get("categories", {}), "volumes": i.get("volumes"), "mounted": mine,
@@ -540,8 +584,40 @@ class TapeLibraries:
             return web.json_response({"error": str(e)}, status=409)
         return web.json_response({"ok": True, **r})
 
+    async def volumes_api(self, request):
+        """The volumes of a library this CPC may mount (Mount Media's list)."""
+        self._check(request, "mount_media")
+        name = request.match_info["name"].upper()
+        if name not in self.cfg:
+            return web.json_response({"error": f"There is no tape library {name}"}, status=404)
+        try:
+            body = await self._call(name, "GET", "/api/attach/volumes")
+        except Exception as e:      # noqa: BLE001
+            return web.json_response({"error": f"Tape library {name}: {e}"}, status=502)
+        return web.json_response({**body, "automount": self.automount})
+
+    async def automount_get(self, request):
+        self._check(request, "tape_libraries")
+        return web.json_response(self.automount)
+
+    async def automount_put(self, request):
+        user = self._check(request, "tape_libraries_change")
+        body = await request.json()
+        scratch = str(body.get("scratch") or "0002").upper()
+        if not re.match(r"^[0-9A-F]{4}$", scratch):
+            return web.json_response({"error": "The scratch category is four hexadecimal digits"}, status=400)
+        self.se.config.data["tape_automount"] = {"enabled": bool(body.get("enabled", True)), "scratch": scratch}
+        self.se.config.save()
+        self.se.console.log_event(user, f"Tape library automatic mounts {'on' if body.get('enabled', True) else 'off'}, "
+                                        f"scratch category {scratch}")
+        await self.se._emit({"type": "tape_libraries"})
+        return web.json_response(self.automount)
+
     def routes(self, r):
         r.add_get("/api/cpcs/{cpc}/tape-libraries", self.get)
         r.add_put("/api/cpcs/{cpc}/tape-libraries/{name}", self.put)
         r.add_delete("/api/cpcs/{cpc}/tape-libraries/{name}", self.delete)
         r.add_post("/api/cpcs/{cpc}/tape-libraries-mount", self.mount_api)
+        r.add_get("/api/cpcs/{cpc}/tape-libraries/{name}/volumes", self.volumes_api)
+        r.add_get("/api/cpcs/{cpc}/tape-automount", self.automount_get)
+        r.add_put("/api/cpcs/{cpc}/tape-automount", self.automount_put)

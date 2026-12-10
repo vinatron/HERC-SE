@@ -197,6 +197,7 @@ class SupportElement:
         # tape libraries follow their drives from Hercules' messages (a query
         # would take the partition's other messages while it waits)
         img.line_hooks.append(lambda line, n=name: self.tape.on_line(n, line) if hasattr(self, "tape") else None)
+        img.os_hooks.append(lambda text, n=name: self.tape.on_os(n, text) if hasattr(self, "tape") else None)
         self.images[name] = img
         return img
 

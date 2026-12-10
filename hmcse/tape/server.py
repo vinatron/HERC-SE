@@ -353,6 +353,23 @@ class TapeConsole:
                 except Exception:       # noqa: BLE001 - the SE reconnects
                     streams.discard(ws)
 
+    async def attach_volumes(self, request):
+        """The volumes a host may mount: all but damaged ones; a volume mounted
+        for another host is listed as in use."""
+        hid, _ = self._host(request)
+        cat = request.query.get("category", "").upper()
+        out = []
+        for v in sorted(self.d["volumes"]):
+            r = self.d["volumes"][v]
+            if r["category"] == "FF20" or (cat and r["category"] != cat):
+                continue
+            out.append({"volser": v, "category": r["category"], "category_name": self.lib.category_name(r["category"]),
+                        "mounted": bool(r.get("host")), "mine": r.get("host") == hid,
+                        "drive": drive_name(r["drive"]) if r.get("drive") is not None else None})
+            if len(out) >= 5000:
+                break
+        return web.json_response({"volumes": out, "categories": self.lib.host_view(hid)["categories"]})
+
     async def attach_mount(self, request):
         hid, _ = self._host(request)
         b = await request.json()
@@ -455,6 +472,7 @@ class TapeConsole:
         r.add_put("/api/settings", self.settings)
         r.add_get("/api/attach/info", self.attach_info)
         r.add_get("/api/attach/events", self.attach_events)
+        r.add_get("/api/attach/volumes", self.attach_volumes)
         r.add_post("/api/attach/mount", self.attach_mount)
         r.add_get("/api/attach/volume/{volser}", self.attach_volume_get)
         r.add_put("/api/attach/volume/{volser}", self.attach_volume_put)

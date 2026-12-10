@@ -105,6 +105,7 @@ class HerculesImage:
         self.hao_index = []       # Automatic Operator: Hercules' rule index -> profile rule
         self.hao_hits = {}        # Hercules' rule index -> matches since the rules were given
         self.line_hooks = []      # fn(line) for each Hercules message line (tape libraries); not for queries
+        self.os_hooks = []        # fn(text) for each operating system message (tape library mount requests)
         self.psw = ""
         self.target_cpu = ""
         self.wait = False
@@ -495,6 +496,12 @@ class HerculesImage:
         await self.emit({"type": "hwmsg", "image": self.name, "msg": msg})
 
     async def _os(self, text: str, echo: bool = False):
+        if not echo:
+            for fn in list(self.os_hooks):
+                try:
+                    fn(text)
+                except Exception:       # noqa: BLE001 - a hook must not stop the log reader
+                    pass
         msg = {"seq": self._next(), "time": time.time(), "text": text, "echo": echo}
         self.os_messages.append(msg)
         await self.emit({"type": "osmsg", "image": self.name, "msg": msg})
