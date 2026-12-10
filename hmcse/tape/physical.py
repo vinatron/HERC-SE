@@ -104,6 +104,7 @@ class Back:
             active = sum(x["volumes"].values())
             carts.append({"volser": c, **{k: x[k] for k in ("media", "pool", "state", "used", "inserted", "mounts")},
                           "location": self._where(c, x), "volumes": len(x["volumes"]), "active": active,
+                          "home": slot_name(x["slot"], per) if x.get("slot") is not None else None,
                           "active_pct": round(100 * active / self.capacity(), 3), "used_pct": round(100 * x["used"] / self.capacity(), 3)})
         drives = [{"id": int(i), "name": f"Drive {int(i) + 1}", "location": f"F1 drive {int(i) + 1}", "type": DRIVE_TYPE,
                    **dr} for i, dr in sorted(p["drives"].items(), key=lambda x: int(x[0]))]
@@ -383,6 +384,8 @@ class Back:
                 raise TLError("TL1014E", f"Volume {v} has no copy on tape yet: it can only be removed from the cache when premigrated.")
             if r.get("host"):
                 raise TLError("TL0111E", f"Volume {v} is mounted.")
+            if r.get("migrated"):
+                raise TLError("TL1017E", f"Volume {v} is no longer in the cache: it is on cartridge {r['tape']['cartridge']} only.")
         out = [v for v in vols if self._migrate(v)]
         lib.event("info", f"Removed {len(out)} volume(s) from the cache ({vols[0]}...): on tape only", user)
         lib.save()

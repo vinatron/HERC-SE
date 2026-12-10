@@ -139,7 +139,7 @@ function listen() {
 // ------------------------------------------------------------ chrome
 
 const MENU = [
-  ["systems", "Systems", [["grid", "Grid Summary"], ["cluster", "Cluster Summary"]]],
+  ["systems", "Systems", [["grid", "Grid Summary"], ["cluster", "Cluster Summary"], ["library", "Physical Library"]]],
   ["monitor", "Monitor", [["events", "Events"], ["performance", "Performance"]]],
   ["virtual", "Virtual", [["drives", "Virtual Tape Drives"], ["volumes", "Virtual Volumes"], ["categories", "Categories"]]],
   ["constructs", "Constructs", [["sg", "Storage Groups"], ["mc", "Management Classes"], ["sc", "Storage Classes"], ["dc", "Data Classes"]]],
@@ -180,8 +180,9 @@ function statusBar() {
   const pct = m.cache_size ? (100 * m.cache_used / m.cache_size) : 0;
   $("#g-cache i").style.width = `${Math.max(pct, 0.5).toFixed(1)}%`;
   $("#g-cache span").textContent = `Physical Cache: ${pct.toFixed(1)}% (${bytes(m.cache_used)})`;
-  $("#g-copy i").style.width = "0%";
-  $("#g-copy span").textContent = "Copy Queue: 0 GiB";
+  const q = m.premigration_queue || 0;
+  $("#g-copy i").style.width = S.back.enabled ? `${Math.min(100, q * 10)}%` : "0%";
+  $("#g-copy span").textContent = S.back.enabled ? `Premigration Queue: ${q} volume(s)` : "Copy Queue: 0 GiB";
   $("#g-health").classList.toggle("warn", svc);
   $("#g-health span").textContent = svc ? "Health: Service Prep" : "Health: Normal";
   const seen = +(localStorage.getItem("tl-seen") || 0);
@@ -237,7 +238,7 @@ function fly(el) {
   $$(".o", f).forEach((o) => {
     o.onclick = () => {
       f.remove(); el.classList.remove("open");
-      if (o.dataset.p === "tssc") window.open("/tssc", "_blank");     // the service console: its own page and logon
+      if (o.dataset.p === "tssc" || o.dataset.p === "library") window.open(`/${o.dataset.p}`, "_blank");    // their own pages
       else show(o.dataset.p);
     };
   });
@@ -356,7 +357,9 @@ PAGES.cluster = () => {
         <span class="k">Machine type-model</span><span>${esc(y.mtm)}</span><span class="k">Serial number</span><span>${esc(y.serial)}</span>
         <span class="k">Virtual drives</span><span>${y.drives} (3490E, 16 virtual control units: IOCP CNTLUNIT UNIT=3490, CUADD 0-F)</span>
         <span class="k">Cache directory</span><span class="mono">${esc(y.cache)}</span><span class="k">Installed</span><span>${when(y.installed)}</span>
-        <span class="k">Cluster state</span><span class="${svc ? "warn" : "ok"}" id="cstate">${svc ? "Service Prep" : "Online"}</span></div></div></div>`);
+        <span class="k">Cluster state</span><span class="${svc ? "warn" : "ok"}" id="cstate">${svc ? "Service Prep" : "Online"}</span>
+        <span class="k">Back-end tape</span><span id="backend">${S.back.enabled ? `<a href="/library" target="_blank">${esc(S.back.name)}</a> (TS7700T: ${S.back.cartridges} cartridge(s), ${S.back.drives} drives;
+          ${m.premigrated} premigrated, ${m.migrated} migrated, ${S.back.recalls} recall(s))` : "None (disk only)"}</span></div></div></div>`);
   $$(".csum [data-part]").forEach((el) => { el.onclick = () => { SEL.part = el.dataset.part; show("cluster"); }; });
   refreshWire();
   const ident = () => (can("settings") ? dialog("Modify Cluster Identification",
@@ -568,12 +571,13 @@ const VOL_COLS = [
   { k: "volser", t: "VOLSER", c: () => "mono" },
   { k: "media", t: "Media Type" },
   { k: "category", t: "Category", v: (v) => `<span class="mono">${v.category}</span> ${esc(v.category_name)}` },
-  { k: "state", t: "State", c: (v) => (v.state === "Mounted" ? "ok" : v.state === "Damaged" ? "bad" : "") },
+  { k: "state", t: "State", c: (v) => (v.state === "Mounted" ? "ok" : v.state === "Damaged" ? "bad" : v.state === "Migrated" ? "warn" : "") },
   { k: "drive_name", t: "Drive", c: () => "mono" },
   { k: "host_name", t: "Host" },
   { k: "size", t: "Size", v: (v) => bytes(v.size) },
   { k: "mounts", t: "Mounts" },
   { k: "last_mounted", t: "Last Mounted", s: (v) => v.last_mounted || 0, v: (v) => (v.last_mounted ? when(v.last_mounted) : "-") },
+  { k: "pvol", t: "Physical Volume", c: () => "mono", v: (v) => esc(v.pvol || "") },
   { k: "sg", t: "Storage Group", v: (v) => esc(v.sg || "-") },
   { k: "mc", t: "Management Class", v: (v) => esc(v.mc || "-") },
   { k: "sc", t: "Storage Class", off: true, v: (v) => esc(v.sc || "-") },
@@ -598,6 +602,7 @@ PAGES.volumes = () => {
     const sel = [...SEL.vols], none = !sel.length || !can("volumes");
     popMenu(e, [["Modify Category...", () => modifyCategory(sel), none], ["Modify Constructs...", () => modifyConstructs(sel), none],
       ["Delete Virtual Volumes...", () => deleteVolumes(sel), none], ["Virtual Volume Details", () => details(sel[0]), sel.length !== 1],
+      ["Remove from Cache...", () => removeFromCache(sel), none || !S.back.enabled],
       ["Customize Columns...", () => customizeColumns(e, "vt", VOL_COLS)]]);
   };
 };
@@ -605,6 +610,12 @@ PAGES.volumes = () => {
 const catOptions = (sel, withInsert) => (withInsert ? `<option value="FF00" ${sel === "FF00" ? "selected" : ""}>FF00 Insert</option>` : "")
   + S.categories.map((c) => `<option value="${c.id}" ${sel === c.id ? "selected" : ""}>${c.id} ${esc(c.name)}${c.scratch ? " (scratch)" : ""}</option>`).join("");
 const conOptions = (k) => `<option value="">(none)</option>` + S.constructs[k].map((c) => `<option>${esc(c.name)}</option>`).join("");
+
+async function removeFromCache(sel) {
+  await dialog("Remove from Cache", `<p>Remove ${sel.length} volume(s) from the tape volume cache? They stay on their physical volumes (cartridges)
+    of ${esc(S.back.name)}, and a mount recalls them. Only premigrated volumes can be removed.</p><div class="err"></div>`,
+  [["Cancel"], ["Remove", (b) => act(b, "/api/volumes/removecache", { body: { volsers: sel } })]]);
+}
 
 async function insertVolumes() {
   await dialog("Insert Virtual Volumes", `<p>A range of new virtual volumes: each is a standard-labelled volume in the tape volume cache.</p>
@@ -692,12 +703,13 @@ for (const k of ["sg", "mc", "sc", "dc"]) {
     const used = (name) => S.volumes.filter((v) => v[k] === name).length;
     $("#work").innerHTML = page(`${n}s`, `The ${n.toLowerCase()} names hosts use (1-8 characters). In HERC-SE they are labels of the volumes.`,
       `<div class="bar"><button class="btn pri" id="add">Add ${n}</button></div>
-      <table class="grid" id="cn" style="max-width:820px"><thead><tr><th>Name</th><th>Description</th><th>Volumes</th><th></th></tr></thead><tbody>
-      ${list.map((c) => `<tr><td class="mono">${esc(c.name)}</td><td>${esc(c.desc || "")}</td><td>${used(c.name)}</td><td><a data-m="${esc(c.name)}">Modify</a> &nbsp; <a data-d="${esc(c.name)}">Delete</a></td></tr>`).join("")
-      || `<tr><td colspan="4">None defined.</td></tr>`}</tbody></table>`);
+      <table class="grid" id="cn" style="max-width:820px"><thead><tr><th>Name</th><th>Description</th>${k === "sc" ? "<th>Tape partition</th>" : ""}<th>Volumes</th><th></th></tr></thead><tbody>
+      ${list.map((c) => `<tr><td class="mono">${esc(c.name)}</td><td>${esc(c.desc || "")}</td>${k === "sc" ? `<td>${esc(c.partition || "CP1")}</td>` : ""}<td>${used(c.name)}</td><td><a data-m="${esc(c.name)}">Modify</a> &nbsp; <a data-d="${esc(c.name)}">Delete</a></td></tr>`).join("")
+      || `<tr><td colspan="5">None defined.</td></tr>`}</tbody></table>`);
     const edit = (c) => (can("constructs") ? dialog(c ? `Modify ${n} ${c.name}` : `Add ${n}`,
-      field("Name", `<input type="text" name="n" maxlength="8" value="${esc(c ? c.name : "")}" ${c ? "disabled" : ""}>`) + field("Description", `<input type="text" name="d" maxlength="70" value="${esc(c ? c.desc : "")}">`) + `<div class="err"></div>`,
-      [["Cancel"], [c ? "Modify" : "Add", (b) => act(b, `/api/constructs/${k}/${encodeURIComponent(c ? c.name : $("[name=n]", b).value.trim())}`, { method: "PUT", body: { desc: $("[name=d]", b).value } })]]) : denied());
+      field("Name", `<input type="text" name="n" maxlength="8" value="${esc(c ? c.name : "")}" ${c ? "disabled" : ""}>`) + field("Description", `<input type="text" name="d" maxlength="70" value="${esc(c ? c.desc : "")}">`)
+      + (k === "sc" ? field("Tape partition", `<select name="p">${["CP0", "CP1", "CP2", "CP3", "CP4", "CP5", "CP6", "CP7"].map((x) => `<option value="${x}" ${(c?.partition || "CP1") === x ? "selected" : ""}>${x}${x === "CP0" ? " (cache only)" : " (premigrated to tape)"}</option>`).join("")}</select>`) : "") + `<div class="err"></div>`,
+      [["Cancel"], [c ? "Modify" : "Add", (b) => act(b, `/api/constructs/${k}/${encodeURIComponent(c ? c.name : $("[name=n]", b).value.trim())}`, { method: "PUT", body: { desc: $("[name=d]", b).value, ...(k === "sc" ? { partition: $("[name=p]", b).value } : {}) } })]]) : denied());
     $("#add").onclick = () => edit(null);
     $$("#cn a[data-m]").forEach((a) => { a.onclick = () => edit(list.find((c) => c.name === a.dataset.m)); });
     $$("#cn a[data-d]").forEach((a) => {
