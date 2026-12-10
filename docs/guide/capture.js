@@ -11,6 +11,10 @@ const path = require("path");
 
 const SE = "http://127.0.0.1:9950/", SE2 = "http://127.0.0.1:9951/", HMC = "http://127.0.0.1:9960/";
 const DS = "http://127.0.0.1:9970/";      // the DS8884 storage console (its own logon: admin / passw0rd)
+// The tape library console (its own logon: admin / passw0rd): Management Interface,
+// physical library and service console. Its shots (118-126) are taken from the
+// Docker lab (container/compose.yaml on the docker-dev branch), which has the same ports.
+const TL = "http://127.0.0.1:9980/", TLLIB = "http://127.0.0.1:9980/library", TSSC = "http://127.0.0.1:9980/tssc";
 const net = require("net");
 const last = ".window:last-of-type";
 const cpc = (name) => `S.cpcs.find((c) => c.name === "${name}")`;
@@ -511,6 +515,40 @@ const SHOTS = {
     await p.evaluate(() => { customizeApiSettings(); });
     await p.waitForTimeout(1200);
   }],
+  // The tape library (Hercules extension).
+  "118-tl-cluster-summary": [TL, async (p) => {
+    await p.evaluate(() => { SEL.part = "node"; show("cluster"); });
+    await p.waitForTimeout(800);
+  }],
+  "119-tl-virtual-volumes": [TL, async (p) => { await p.evaluate(() => show("volumes")); await p.waitForTimeout(800); }],
+  "120-tl-lireq": [TL, async (p) => {
+    await p.evaluate(() => show("drives"));
+    await p.click("#lireq-b");
+    await p.fill("#lq-kw", "STATUS,GRID");
+    await p.press("#lq-kw", "Enter");
+    await p.waitForTimeout(1000);
+  }],
+  "121-tl-library-system": [TLLIB, async (p) => { await p.waitForTimeout(800); }],
+  "122-tl-library-cartridges": [TLLIB, async (p) => { await p.click('#side .i[data-p="cartridges"]'); await p.waitForTimeout(800); }],
+  "123-tl-tssc-health": [TSSC, async (p) => { await p.click('#tree .it[data-p="health"]'); await p.waitForTimeout(800); }],
+  "124-se-tape-libraries": [SE, async (p) => {
+    await p.evaluate(`(() => { tapeLibrariesWindow([{ kind: "cpc", cpc: ${cpc("03E5DE")} }]); })()`);
+    await p.waitForTimeout(2000);
+    await p.click("td:text-is('TL01')");
+    await p.waitForTimeout(800);
+  }],
+  "125-se-mount-media-library": [SE, async (p) => {
+    await p.evaluate(`mountWindow(${image("03E5DE", "LINUX01")})`);
+    await p.waitForTimeout(2500);
+    await p.click(`${last} td:text-is('0581')`).catch(() => {});
+    await p.waitForTimeout(1500);
+  }],
+  "126-hmc-tape-libraries": [HMC, async (p) => {
+    await p.evaluate(`(() => { tapeLibrariesWindow([{ kind: "cpc", cpc: ${cpc("0714C7")} }]); })()`);
+    await p.waitForTimeout(2000);
+    await p.click("td:text-is('TL01')");
+    await p.waitForTimeout(800);
+  }],
   "85-shared-tape": [SE2, async (p) => {
     await p.evaluate(`mountWindow(${image("0714C7", "PRODB")})`);
     await p.waitForTimeout(3000);
@@ -529,6 +567,22 @@ async function dsLogon(browser, noLogon) {
   await page.fill("[name=password]", "passw0rd");
   await page.click(".go");
   await page.waitForSelector("#shell:not(.hidden) .page", { timeout: 15000 });
+  await page.waitForTimeout(1200);
+  return page;
+}
+
+// The tape library console's pages (Management Interface, physical library,
+// service console) share its logon: admin / passw0rd in the lab.
+async function tlLogon(browser, url) {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 });
+  page.errors = [];
+  page.on("pageerror", (e) => page.errors.push(e.message));
+  await page.goto(url);
+  await page.waitForSelector("[name=user]", { timeout: 15000 });
+  await page.fill("[name=user]", "admin");
+  await page.fill("[name=password]", "passw0rd");
+  await page.press("[name=password]", "Enter");
+  await page.waitForSelector("#shell:not(.hidden)", { timeout: 15000 });
   await page.waitForTimeout(1200);
   return page;
 }
@@ -557,6 +611,8 @@ async function logon(browser, url, user = "SYSPROG", password = "PASSWORD") {
     try {
       if (url === DS) {
         page = await dsLogon(browser, opts.noLogon);
+      } else if (url.startsWith(TL)) {
+        page = await tlLogon(browser, url);
       } else {
         page = await logon(browser, url, opts.user, opts.password);
         // Close what opens at logon (Tip of the Day and the like).

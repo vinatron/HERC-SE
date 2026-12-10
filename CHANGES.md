@@ -41,6 +41,16 @@ their own version under Console Actions → What's New.
 - `examples/shared-volume-test`: a standalone guest program that checks that two CPCs share a volume.
 - A sixth Hercules patch: a shared FBA device given as host:port:devnum works.
 
+### TS7700 tape library (Hercules extension)
+- A tape library console (`tape.sh`, port 9980) modelled on a TS7760 (3957-VEC): virtual tape volumes (HET files in its tape volume cache) for any number of CPCs, 256 virtual 3490E drives in 16 virtual control units, categories (scratch and private), storage groups, management, storage and data classes, host attachments and users with roles.
+- Management Interface after the TS7700 MI: Grid and Cluster Summary (Service Prep / Online, CSV), Events, Performance, Virtual Tape Drives (stand-alone mount, unmount, host device numbers), Virtual Volumes (insert, category, constructs, delete, remove from cache), Categories, Constructs, Users and Roles, Settings; sortable tables with Customize Columns; the LI REQ Command panel and the cache, queue and health gauges.
+- Tape Libraries (SE and HMC): attach a CPC with its attachment key. IOCP Mode maps a 3490 control unit's CUADD and UNITADD on the library's CHPIDs to a virtual drive; profiles name drives as `tl:NAME/VTDnnn`. Mount Media lists the library's volumes (or a scratch volume of a category); a mounted volume goes back to the library when the drive is unloaded or the partition deactivated.
+- Automatic mounts: the SE answers the operating system's mount requests (IEF233A, IEF233D, IEC501A, IEC501E) from the library (SE0090I, SE0091W).
+- LIBRARY REQUEST: `LI REQ,library,keyword` on a partition's console is answered in CBR1280I (STATUS, LVOL, CACHE, SETTING, DRIVES, CATS, PDRIVE, RECALLQ, PVOL, HELP).
+- Service console (`/tssc`, Service Representative role): attached systems, service events opened by errors and health checks, health check, data collection, call home and remote support settings (recorded only; nothing is sent), code levels.
+- Physical library behind the cluster (`/library`, a TS4500-style GUI) and the TS7700T back end: cartridges, I/O station, physical drives; volumes of a tape partition are premigrated to cartridges, migrated out of the cache when the partition is full or on request, and recalled on mount; reclamation.
+- `examples/tape-library-test`: a guest program that writes and reads a library volume, and `e2e.py`, an end-to-end check with two CPCs.
+
 ### Channels, I/O and media
 - Channel paths (CHPIDs), Configure Channel Path On/Off and Channel Problem Determination.
 - OSA Advanced Facilities, OSA/SF and OSC (OSA-ICC) channels, with 3215 mode.

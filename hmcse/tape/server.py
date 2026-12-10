@@ -439,9 +439,9 @@ class TapeConsole:
         if not r or r.get("host") != hid:
             return web.json_response({"error": f"TL0509E Volume {volser} is not mounted for this host"}, status=409)
         if not os.path.exists(self.lib.vol_file(volser)):
-            self.lib.event("error", f"TL0510E Volume {volser} has no file in the tape volume cache (mount for {h['name']})")
+            self.lib.event("error", f"TL0512E Volume {volser} has no file in the tape volume cache (mount for {h['name']})")
             self.lib.save()
-            return web.json_response({"error": f"TL0510E Volume {volser} has no file in the tape volume cache"}, status=409)
+            return web.json_response({"error": f"TL0512E Volume {volser} has no file in the tape volume cache"}, status=409)
         return web.FileResponse(self.lib.vol_file(volser), headers={"Content-Type": "application/octet-stream"})
 
     async def attach_volume_put(self, request):
