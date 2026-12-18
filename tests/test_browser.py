@@ -53,3 +53,20 @@ def test_se_and_hmc_windows(consoles):
     hmc.logon("ACSADMIN").post("/api/se-definitions", {"url": se.url, "token": se.config()["api_token"], "name": "CPC3"})
     assert until(lambda: [c for c in hmc.api.get("/api/cpcs") if c["se"]["reachable"]], 30)
     checked(run_node("consoles.js", env={"SE": se.url, "HMC": hmc.url}), 6)
+
+
+def test_ds_gui_import_volume(consoles):
+    import os
+    from tests.test_import import cckd
+    from pathlib import Path
+    st = consoles("storage")
+    api = st.setup_admin()
+    for line in ["mkextpool -rankgrp 0 -stgtype ckd ckd0", "mkextpool -rankgrp 0 -stgtype fb fb0", "mkarray -arsite S1",
+                 "mkarray -arsite S2", "mkrank -array A0 -stgtype ckd -extpool P0", "mkrank -array A1 -stgtype fb -extpool P2",
+                 "mklcu -qty 1 -id 80 -ss 8080"]:
+        assert api.post("/api/dscli", {"command": line, "confirmed": True})["rc"] == 0, line
+    imp = Path(st.dir) / "data" / "import"
+    os.makedirs(imp)
+    cckd(imp / "sysres.cckd", 0x90, 50)
+    (imp / "broken.img").write_bytes(b"not a volume")
+    checked(run_node("ds_import.js", env={"URL": st.url, "PASSWORD": PASSWORD}), 6)

@@ -30,7 +30,7 @@ suggestion: the first group protects what already exists.
 |---|---|
 | R11 | **Space-efficient (thin) volumes and extent space release**, and a pool usage alert from the threshold already kept |
 | R12 | **FlashCopy consistency groups** across volumes (`-freeze` for a set, then `unfreezeflash`) and Global Mirror (Global Copy plus FlashCopy) for the remote mirror |
-| R13 | **Volume import**: give an existing DASD image file to the storage system as a volume (today volumes are made empty) |
+| R13 | ~~done 2026-12-18: `importvol`, `lsimportfile`, Volumes > Import volume...; `tests/test_import.py`, a guest's data survives the import (hercules tier)~~ **Volume import**: give an existing DASD image file to the storage system as a volume (today volumes are made empty) |
 
 ## 4. Consoles
 

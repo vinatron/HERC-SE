@@ -148,7 +148,7 @@ VALUE_FLAGS = {"dev", "fmt", "delim", "hdr", "bnr", "p", "r", "extpool", "cap", 
                "topology", "pw", "group", "id", "ss", "lcutype", "rankgrp", "stgtype", "raidtype", "arsite", "array",
                "desc", "threshold", "lcu", "lss", "path", "state", "voltype", "host", "hostconnect", "eam", "nvs", "v",
                "addrgrp", "seqnum", "pmir", "remotedev", "remotewwnn", "srclss", "tgtlss", "remoteurl", "remotekey",
-               "mode"}
+               "mode", "file"}
 
 
 def parse(line: str):
@@ -671,6 +671,24 @@ def c_showckdvol(st, s, a):
 def c_mkfbvol(st, s, a):
     return "\n".join(st.mkfbvol(_ids(a), a.need("extpool"), a.need("cap"), a.get("type", "ds"), a.get("name", ""),
                                 a.get("volgrp", ""), a.get("sam", "standard")))
+
+
+@command("lsimportfile", VIEW, "lsimportfile", "HERC-SE extension: the DASD images in the import directory, and what each holds.")
+def c_lsimportfile(st, s, a):
+    rows = [[f["file"], f.get("kind", "-").upper() if not f["error"] else "-", f.get("devtype", "-"),
+             str(f.get("cyl", f.get("blocks", "-"))) if not f["error"] else "-", "yes" if f.get("compressed") else "no",
+             str(f["size"]), f["error"] or "-"] for f in st.import_files()]
+    return table(s, "ImportFile", ["name", "type", "devtype", "cyls/blocks", "compressed", "bytes", "error"], rows)
+
+
+@command("importvol", LOGIC, "importvol -extpool extent_pool_ID -file file_name [-volser volser] [-name name] [-move] volume_ID",
+         "HERC-SE extension: makes a volume of an existing DASD image (CKD, CCKD, FBA, CFBA) in the import directory.")
+def c_importvol(st, s, a):
+    ids = _ids(a)
+    if len(ids) != 1:
+        raise Usage("CMUN00011E importvol: Give one volume ID.")
+    return "\n".join(st.importvol(ids[0], a.need("extpool"), a.need("file"), a.get("volser", ""), a.get("name", ""),
+                                  a.has("move")))
 
 
 @command("chfbvol", LOGIC, "chfbvol [-name new_name] [-cap new_capacity] [-quiet] volume_ID ...", "Changes FB volumes; -cap expands them.")

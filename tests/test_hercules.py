@@ -171,3 +171,41 @@ def test_device_servers_check_the_host(consoles, tmp_path):
     assert "[0 cyls]" in lines["0B01"], out                          # refused: not in the FCP host's volume group
     events = [e["text"] for e in api.get("/api/state")["events"]]
     assert any("cpc_fcp asked for volume 8001, which it may not use" in e for e in events), events[-5:]
+
+
+def test_imported_image_keeps_its_data(tmp_path):
+    """R13: a guest writes a record on a plain (uncompressed) 3390 image; the
+    image is imported into the storage system (converted with ckd2cckd); a
+    guest reads the record back through the storage system's device server."""
+    import shutil
+    prog = tmp_path / "prog"
+    for mode in ("write", "read"):
+        mkprog(prog, mode, "0B80", "WRITTEN BEFORE THE IMPORT")
+    img = tmp_path / "old.ckd"
+    subprocess.run([os.path.join(os.path.dirname(hercules_bin()), "dasdinit"), str(img), "3390", "OLD001", "30"],
+                   check=True, capture_output=True)
+
+    async def go():
+        assert await guest(str(tmp_path), [f"0B80 3390 {img}"], prog / "write.ins") == "600D"
+        st = Storage(ConfigFile(str(tmp_path / "c.json"), {}), str(tmp_path / "data"))
+        ds = DeviceServers(st)
+        await ds.start()
+        sess = dscli.Session("admin", ["admin"], st)
+        try:
+            for c in ["mkextpool -rankgrp 0 -stgtype ckd ckd0", "mkarray -arsite S1", "mkrank -array A0 -stgtype ckd -extpool P0",
+                      "mklcu -qty 1 -id 80 -ss 8080"]:
+                text, rc, _ = await dscli.run_async(st, sess, c, confirmed=True)
+                assert rc == 0, (c, text)
+            os.makedirs(st.import_dir, exist_ok=True)
+            shutil.copyfile(img, os.path.join(st.import_dir, "old.ckd"))
+            text, rc, _ = await dscli.run_async(st, sess, "importvol -extpool P0 -file old.ckd -volser OLD001 8000", confirmed=True)
+            assert rc == 0, text
+            v = st.d["volumes"]["8000"]
+            assert v["cyl"] == 30 and open(st.vol_file(v), "rb").read(8) == b"CKD_C370"      # stored compressed
+            await asyncio.sleep(3)
+            port = ds.port_of("8000")
+            assert await guest(str(tmp_path), [f"0B80 3390 127.0.0.1:{port}:8000"], prog / "read.ins") == "600D"
+        finally:
+            await ds.stop()
+
+    asyncio.run(go())

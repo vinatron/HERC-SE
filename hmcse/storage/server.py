@@ -322,6 +322,11 @@ class StorageConsole:
         self.storage.save()
         return web.json_response({"ok": not rc, "rc": rc, "results": out})
 
+    async def import_files(self, request):
+        """The DASD images in the import directory (importvol), for the GUI."""
+        self.require(request, {"admin", "op_storage", "op_volume"})
+        return web.json_response({"folder": self.storage.import_dir, "files": self.storage.import_files()})
+
     async def backup(self, request):
         """The console's configuration as a backup (users, hosts and their
         keys, pools, volume definitions; not the volumes' contents):
@@ -617,6 +622,7 @@ class StorageConsole:
         r.add_get("/api/events", self.events_ws)
         r.add_put("/api/settings", self.settings)
         r.add_get("/api/backup", self.backup)
+        r.add_get("/api/import", self.import_files)
         r.add_get("/api/hosts/{id}/key", self.host_key)
         r.add_get("/api/attach/info", self.attach_get)
         r.add_get("/api/attach/events", self.attach_events)

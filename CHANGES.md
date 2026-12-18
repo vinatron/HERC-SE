@@ -57,6 +57,9 @@ their own version under Console Actions → What's New.
 - An SE, a storage console and an HMC end, when they start, the Hercules processes a run of theirs left when it stopped without shutting down (partitions, device servers, the Shared DASD Server): nothing could control them, and they kept their ports and files.
 - The storage console and the HMC stop their Hercules processes first when they shut down, before they wait for open connections, so a service manager's time limit does not leave them running.
 
+### Storage system
+- Volumes made of existing DASD images (HERC-SE extension): `lsimportfile` and `importvol -extpool P -file NAME [-volser V] [-move] ID`, and Volumes > Import volume... in the DS8884 GUI. CKD (3390, 3380) and FBA images, compressed or not, from the storage server's import directory; type and size from the image's header; stored compressed.
+
 ### HTTPS
 - The storage and tape library consoles serve HTTPS with `--tls` (a self-signed certificate made in the data directory) or `--tls-cert` / `--tls-key`, and print the certificate's SHA-256 fingerprint. An SE attaching to them at an https:// address pins the certificate (given in the new Certificate field, or the one the console shows) and refuses another one; the storage volumes' tunnels use wss://.
 

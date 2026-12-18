@@ -1018,6 +1018,27 @@ mkhostconnect -profile "IBM System z - FICON" -host CPC1 cpc1
 LCU 80's volumes are in pool P0 (even), LCU 81's in P1 (odd). Each base volume
 of LCU 80 gets two aliases, numbered down from 80FF.
 
+## Importing a DASD image
+
+*HERC-SE extension (a DS8000 has no such function).* An existing DASD image,
+for example a system residence volume made elsewhere, becomes a storage
+system volume with its contents: copy it to the storage server's import
+directory, `<data>/import`, then
+
+```
+dscli> lsimportfile
+dscli> importvol -extpool P0 -file sysres.cckd -volser SYSRES 8010
+```
+
+or **Volumes > Import volume...** in the GUI. `lsimportfile` lists the files
+there with what each holds. The image's header gives its type and size: CKD
+(3390, 3380; compressed CCKD or not), or FBA (9336; compressed CFBA or not).
+The volume is checked as `mkckdvol` and `mkfbvol` check it (the model's device
+types, 3380 sizes, the pool's storage type and free extents, the LCU), and
+stored compressed in the pool: an uncompressed image is converted with
+Hercules' `ckd2cckd` or `fba2cfba`, a compressed one copied, or moved with
+`-move`. Only files in the import directory can be imported.
+
 ## HTTPS
 
 `--tls` serves the console over HTTPS, with a self-signed certificate it makes

@@ -42,7 +42,8 @@ browser tiers with them.
 | `test_tape_recovery.py` | fast, hercules | A killed SE gives back its tape volumes when it starts again (written data uploaded; unfinished mounts; stale copies), and ends the Hercules processes the last run left |
 | `test_backup.py` | fast | Backups: an SE's storage and tape definitions (without its tape mounts) restored and connected at once; the tape and storage consoles' own backups and --restore |
 | `test_tls.py` | fast, hercules | HTTPS consoles (--tls): the SE pins their certificates, refuses a wrong or changed one, takes a new one when given; a guest's DASD I/O through an HTTPS storage console |
-| `test_hercules.py` | hercules | The tape library end to end with two CPCs (`examples/tape-library-test/e2e.py`), FlashCopy point in time with guest programs, and the storage system's device servers refusing a volume to a host that may not use it |
+| `test_import.py` | fast | DASD images as volumes: headers, lsimportfile, importvol and its refusals |
+| `test_hercules.py` | hercules | The tape library end to end with two CPCs (`examples/tape-library-test/e2e.py`), FlashCopy point in time with guest programs, the storage system's device servers refusing a volume to a host that may not use it, and an imported image keeping a guest's data |
 
 The browser checks are Node.js scripts in `tests/browser/`: each prints
 `ok` or `FAIL` per check and exits non-zero on a failure or a script error

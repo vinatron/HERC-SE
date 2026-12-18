@@ -658,6 +658,7 @@ function volumeGrid(p, rows, groupBy, order) {
     actions: (sel) => [
       ["Create volumes", createVolumes, can(...LOGIC) && S.pools.length > 0],
       ["Create aliases...", () => createAliases(sel), can(...LOGIC) && sel.length > 0 && sel.every((v) => v.kind === "ckd")],
+      ["Import volume...", importVolume, can(...LOGIC) && S.pools.length > 0],
       "-",
       ["Rename...", () => renameVolume(sel[0]), can(...LOGIC) && sel.length === 1],
       ["Expand...", () => expandVolume(sel), can(...LOGIC) && sel.length > 0 && sel.every((v) => v.kind === sel[0].kind && v.kind !== "alias")],
@@ -667,6 +668,32 @@ function volumeGrid(p, rows, groupBy, order) {
       ["Properties", () => volumeProps(sel[0]), sel.length === 1],
     ],
   });
+}
+
+// HERC-SE extension: a volume made of an existing DASD image (importvol)
+async function importVolume() {
+  let r;
+  try { r = await api("/api/import"); } catch (x) { return dialog("Import Volume", `<p class="bad">${esc(x.message)}</p>`, [["Close", null]]); }
+  const ok = r.files.filter((f) => !f.error);
+  const desc = (f) => (f.kind === "ckd" ? `${f.devtype}, ${f.cyl} cylinders` : `9336, ${f.blocks} blocks`) + (f.compressed ? ", compressed" : "");
+  const pools = (kind) => S.pools.filter((x) => x.stgtype === kind).map((x) => `<option>${esc(x.id)}</option>`).join("");
+  const v = dialog("Import Volume", `<p class="muted">HERC-SE extension: an existing DASD image (CKD, CCKD, FBA or CFBA), put in the
+      storage server's import directory <span class="mono">${esc(r.folder)}</span>, becomes a volume. Its type and size come from the image.</p>
+    ${ok.length ? `<div class="form">
+      <label>Image:</label><select name="file">${ok.map((f) => `<option value="${esc(f.file)}" data-kind="${f.kind}">${esc(f.file)} (${esc(desc(f))})</option>`).join("")}</select>
+      <label>Pool:</label><select name="pool">${pools(ok[0].kind)}</select>
+      <label>Volume ID:</label><input name="id" maxlength="4" placeholder="for example 8010">
+      <label>Volser:</label><input name="volser" maxlength="6" placeholder="(CKD; blank: none)">
+      <label></label><label><input type="checkbox" name="move"> Move the file (instead of copying it)</label></div>`
+      : `<p>There are no DASD images in the import directory.</p>`}
+    ${r.files.filter((f) => f.error).map((f) => `<p class="muted">${esc(f.file)}: ${esc(f.error)}</p>`).join("")}`,
+  ok.length ? [["Import", async (d) => {
+    const cmd = `importvol -extpool ${val(d, "pool")} -file "${val(d, "file")}"` + (val(d, "volser") ? ` -volser ${val(d, "volser")}` : "")
+      + (val(d, "move") ? " -move" : "") + ` ${val(d, "id")}`;
+    runTask("Import Volume", [cmd], () => refresh().then(() => show(PAGE)));
+  }], ["Cancel", null, true]] : [["Close", null]]);
+  const file = v.querySelector("[name=file]");
+  if (file) file.onchange = () => { v.querySelector("[name=pool]").innerHTML = pools(file.selectedOptions[0].dataset.kind); };
 }
 
 PAGES.volumes = (p) => {
