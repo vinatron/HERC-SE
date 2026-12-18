@@ -52,6 +52,9 @@ their own version under Console Actions → What's New.
 - Physical library behind the cluster (`/library`, a TS4500-style GUI) and the TS7700T back end: cartridges, I/O station, physical drives; volumes of a tape partition are premigrated to cartridges, migrated out of the cache when the partition is full or on request, and recalled on mount; reclamation.
 - `examples/tape-library-test`: a guest program that writes and reads a library volume, and `e2e.py`, an end-to-end check with two CPCs.
 
+### Tests
+- A test suite in `tests/` (`python3 -m pytest`): a fast tier that needs no Hercules, a browser tier (Playwright) and a tier that runs guest programs on Hercules; GitHub Actions runs the first two on every push and pull request, and all three nightly. With `FERRITE_SE_URL` set it also tests the HMC with a Ferrite SE.
+
 ### Channels, I/O and media
 - Channel paths (CHPIDs), Configure Channel Path On/Off and Channel Problem Determination.
 - OSA Advanced Facilities, OSA/SF and OSC (OSA-ICC) channels, with 3215 mode.

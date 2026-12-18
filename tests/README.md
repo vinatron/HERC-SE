@@ -37,6 +37,7 @@ browser tiers with them.
 | `test_hmc.py` | fast | HMC with an SE: object definitions, a storage system and a tape library defined and used through the HMC, OPERATOR's task checks; Ferrite links left out of the Shared DASD Server and CTC Connections |
 | `test_web.py` | fast | Every JavaScript file parses; the tape console's pages are served |
 | `test_browser.py` | browser | Tape Management Interface, service console, physical library GUI, and the SE's and HMC's Tape Libraries windows (`tests/browser/*.js`) |
+| `test_ferrite.py` | (needs a Ferrite SE) | The HMC with a Ferrite SE (`examples/ferrite-test/e2e.py`): runs when `FERRITE_SE_URL` (and `FERRITE_SE_TOKEN`) are set, skipped otherwise |
 | `test_hercules.py` | hercules | The tape library end to end with two CPCs (`examples/tape-library-test/e2e.py`), FlashCopy point in time with guest programs, and the storage system's device servers refusing a volume to a host that may not use it |
 
 The browser checks are Node.js scripts in `tests/browser/`: each prints
@@ -50,8 +51,7 @@ kept in the repository; they are candidates for the hercules and browser
 tiers: OSA (QDIO, LCS, OSA/SF, shared OSA ports), OSA-ICC (3270, 3215),
 CTC connections, the Shared DASD Server across CPCs, dynamic I/O, Metro
 Mirror / Global Copy, the ESS Specialist and RAMAC consoles, IOCP Mode
-details, the Linux installer guest, and the Ferrite link (needs a Ferrite SE:
-`examples/ferrite-test/e2e.py`).
+details and the Linux installer guest.
 
 ## Writing a test
 
