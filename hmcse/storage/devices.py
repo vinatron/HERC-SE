@@ -299,6 +299,10 @@ class DeviceServers:
             self.samples.append({"t": time.time(), "iops": (ops - last[0]) / 10, "mbps": (b - last[1]) / 10 / 1e6,
                                  "conns": len(self.connections)})
             last = (ops, b)
+            try:
+                self.storage.check_pools()      # written space-efficient volumes take more extents
+            except Exception:       # noqa: BLE001 - the sampler keeps going
+                pass
 
     def status(self) -> list:
         return [{"lss": k, "running": s.running, "port": s.port if s.running else None, "started": s.started,

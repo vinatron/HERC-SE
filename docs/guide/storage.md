@@ -1018,6 +1018,25 @@ mkhostconnect -profile "IBM System z - FICON" -host CPC1 cpc1
 LCU 80's volumes are in pool P0 (even), LCU 81's in P1 (odd). Each base volume
 of LCU 80 gets two aliases, numbered down from 80FF.
 
+## Thin volumes and pool alerts
+
+A volume made with `-sam ese` (extent space-efficient; **Allocation: Thin** in
+Create Volumes) takes extents from its pool as it is written, not when it is
+made: what it takes is what its compressed image file holds, up to its size.
+A pool can so hold more volumes than its extents (overprovisioning); a
+standard volume still needs all its extents when it is made.
+`initckdvol -action releasespace ID` (`initfbvol` for FB; **Release space...**
+in the GUI) gives a thin volume's extents back; as on a DS8000 its data is
+erased, and the volume is empty and usable afterwards (a CKD volume keeps its
+volume serial).
+
+Each pool has a threshold (`chextpool -threshold`, 15% by default): when less
+than that share of its extents is free, the storage console logs
+CMUN02262W, and CMUN02263E when the pool is full (thin volumes cannot get
+more extents); it says so again when the pool is below its threshold. The
+device servers check every 10 seconds, so a thin volume that grows as a host
+writes to it is noticed too.
+
 ## Importing a DASD image
 
 *HERC-SE extension (a DS8000 has no such function).* An existing DASD image,

@@ -605,11 +605,25 @@ class Storage:
         return os.path.join(self.pool_dir(base["pool"]), f"{v['id']}.{'cckd' if v['kind'] == 'ckd' else 'cfba'}")
 
     def vol_extents(self, v: dict) -> int:
+        """The extents a volume takes from its pool: all of its size for a
+        standard volume; for a space-efficient (ESE) one, what its image
+        file holds now (thin provisioning), up to its size."""
         if v["kind"] == "alias":
             return 0
-        if v["kind"] == "ckd":
-            return math.ceil(v["cyl"] / CKD_EXTENT_CYL)
-        return math.ceil(v["blocks"] * 512 / FB_EXTENT_BYTES)
+        full = math.ceil(v["cyl"] / CKD_EXTENT_CYL) if v["kind"] == "ckd" else math.ceil(v["blocks"] * 512 / FB_EXTENT_BYTES)
+        if v.get("sam") == "ese":
+            try:
+                size = os.path.getsize(self.vol_file(v))
+            except OSError:
+                size = 0
+            return min(full, math.ceil(size / (CKD_EXTENT_BYTES if v["kind"] == "ckd" else FB_EXTENT_BYTES)))
+        return full
+
+    def vol_capacity_extents(self, v: dict) -> int:
+        """The extents a volume would take fully allocated."""
+        if v["kind"] == "alias":
+            return 0
+        return math.ceil(v["cyl"] / CKD_EXTENT_CYL) if v["kind"] == "ckd" else math.ceil(v["blocks"] * 512 / FB_EXTENT_BYTES)
 
     def vol_row(self, v: dict) -> dict:
         r = dict(v)
@@ -710,7 +724,8 @@ class Storage:
         pid = extpool.upper().split("/")[-1] if extpool else ""
         pool = self._pool(pid, "ckd", "mkckdvol")
         ids = [volid(i) for i in id_list(ids)]
-        need = math.ceil(cyl / CKD_EXTENT_CYL) * len(ids)
+        # a space-efficient (ESE) volume takes extents as it is written, not now
+        need = 0 if (sam or "standard").lower() == "ese" else math.ceil(cyl / CKD_EXTENT_CYL) * len(ids)
         avail = self.pool_extents(pid) - self.pool_used(pid)
         if need > avail:
             raise DSError("CMUN02210E", f"mkckdvol: Extent pool {pid} has {avail} available extents; "
@@ -730,6 +745,7 @@ class Storage:
             self.save()
             msgs.append(f"CMUC00021I mkckdvol: CKD volume {vid} successfully created.")
             self.notify("volume", vid)
+        self.check_pools()
         return msgs
 
     # ------------------------------------------------- importing images (HERC-SE)
@@ -959,6 +975,59 @@ class Storage:
             tgt["volser"] = src.get("volser", "")       # the copy has the source's label
         self.save()
 
+    def releasespace(self, ids: list, kind: str, cmd: str) -> list:
+        """initckdvol / initfbvol -action releasespace: a space-efficient
+        volume gives its extents back to the pool. As on a DS8000, its data
+        is erased: the volume is empty afterwards (a new image file; a CKD
+        volume keeps its volume serial)."""
+        ids = [volid(i) for i in id_list(ids)]
+        for vid in ids:
+            v = self.d["volumes"].get(vid)
+            if not v or (kind == "ckd" and v["kind"] != "ckd") or (kind == "fb" and v["kind"] != "fb"):
+                raise DSError("CMUN02214E", f"{cmd}: {'CKD' if kind == 'ckd' else 'FB'} volume {vid} does not exist.")
+            if v.get("sam") != "ese":
+                raise DSError("CMUN02260E", f"{cmd}: Volume {vid} is a standard volume: only the space of an "
+                                            "extent space-efficient (ESE) volume can be released.")
+            if self.flash_pairs_of(vid) or any(vid in k.split(":") for k in self.d.get("pprc", {})) \
+                    or vid in self.d.get("pprc_secondary", {}):
+                raise DSError("CMUN02261E", f"{cmd}: Volume {vid} is in a copy services relationship.")
+        msgs = []
+        for vid in ids:
+            v = self.d["volumes"][vid]
+            before = self.vol_extents(v)
+            self.notify("volume-offline", vid)        # detached, so Hercules closes the file first
+            self._make_file(v, cmd)
+            self.notify("volume", vid)
+            self.event("info", f"{cmd}: space of volume {vid} released ({before} extent(s) back to pool {v['pool']})")
+            msgs.append(f"CMUC00340I {cmd}: Space of volume {vid} successfully released.")
+        self.save()
+        self.check_pools()
+        return msgs
+
+    def check_pools(self):
+        """The pools' alerts: an event when a pool's use crosses its
+        threshold (the pool's %threshold of free extents) and when it is full
+        (space-efficient volumes cannot get more extents). Called after
+        changes and by the device servers' sampler (written ESE volumes)."""
+        for pid, p in self.d["pools"].items():
+            ext, used = self.pool_extents(pid), self.pool_used(pid)
+            if not ext:
+                continue
+            pct = 100 * used / ext
+            level = "full" if used >= ext else "threshold" if pct >= 100 - p.get("threshold", 15) else ""
+            if level == p.get("alert", ""):
+                continue
+            p["alert"] = level
+            if level == "full":
+                self.event("error", f"CMUN02263E Extent pool {pid} ({p['name']}) is full: {used} of {ext} extents are "
+                                    "allocated; space-efficient volumes cannot get more extents.")
+            elif level == "threshold":
+                self.event("warning", f"CMUN02262W Extent pool {pid} ({p['name']}) is {pct:.0f}% allocated: less than its "
+                                      f"threshold of {p.get('threshold', 15)}% of its extents is free.")
+            else:
+                self.event("info", f"Extent pool {pid} ({p['name']}) is {pct:.0f}% allocated, below its threshold again.")
+            self.save()
+
     def rmvol(self, ids: list, kind: str, cmd: str) -> list:
         ids = [volid(i) for i in id_list(ids)]
         for vid in ids:
@@ -1027,7 +1096,7 @@ class Storage:
         pid = extpool.upper().split("/")[-1] if extpool else ""
         pool = self._pool(pid, "fb", "mkfbvol")
         ids = [volid(i) for i in id_list(ids)]
-        need = math.ceil(blocks * 512 / FB_EXTENT_BYTES) * len(ids)
+        need = 0 if (sam or "standard").lower() == "ese" else math.ceil(blocks * 512 / FB_EXTENT_BYTES) * len(ids)
         avail = self.pool_extents(pid) - self.pool_used(pid)
         if need > avail:
             raise DSError("CMUN02210E", f"mkfbvol: Extent pool {pid} has {avail} available extents; "
@@ -1051,6 +1120,7 @@ class Storage:
                 self.notify("lss", vid[:2])
             msgs.append(f"CMUC00025I mkfbvol: FB volume {vid} successfully created.")
             self.notify("volume", vid)
+        self.check_pools()
         return msgs
 
     def chfbvol(self, ids: list, name: str | None = None, cap=None) -> list:

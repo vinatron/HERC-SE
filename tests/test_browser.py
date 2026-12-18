@@ -69,4 +69,4 @@ def test_ds_gui_import_volume(consoles):
     os.makedirs(imp)
     cckd(imp / "sysres.cckd", 0x90, 50)
     (imp / "broken.img").write_bytes(b"not a volume")
-    checked(run_node("ds_import.js", env={"URL": st.url, "PASSWORD": PASSWORD}), 6)
+    checked(run_node("ds_import.js", env={"URL": st.url, "PASSWORD": PASSWORD}), 8)

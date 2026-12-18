@@ -209,3 +209,38 @@ def test_imported_image_keeps_its_data(tmp_path):
             await ds.stop()
 
     asyncio.run(go())
+
+
+def test_release_space_of_a_live_thin_volume(tmp_path):
+    """R11: a guest writes a space-efficient volume behind a device server;
+    releasing its space erases it (the record is gone) and leaves it usable."""
+    prog = tmp_path / "prog"
+    for mode in ("write", "read"):
+        mkprog(prog, mode, "0B80", "ON A THIN VOLUME")
+
+    async def go():
+        st = Storage(ConfigFile(str(tmp_path / "c.json"), {}), str(tmp_path / "data"))
+        ds = DeviceServers(st)
+        FlashCopy(st, ds)
+        await ds.start()
+        sess = dscli.Session("admin", ["admin"], st)
+        run = lambda c: dscli.run_async(st, sess, c, confirmed=True)   # noqa: E731
+        try:
+            for c in ["mkextpool -rankgrp 0 -stgtype ckd ckd0", "mkarray -arsite S1", "mkrank -array A0 -stgtype ckd -extpool P0",
+                      "mklcu -qty 1 -id 80 -ss 8080", "mkckdvol -extpool P0 -cap 1113 -sam ese -volser THIN01 8000"]:
+                text, rc, _ = await run(c)
+                assert rc == 0, (c, text)
+            await asyncio.sleep(2)
+            dev = lambda: [f"0B80 3390 127.0.0.1:{ds.port_of('8000')}:8000"]   # noqa: E731
+            assert await guest(str(tmp_path), dev(), prog / "write.ins") == "600D"
+            assert await guest(str(tmp_path), dev(), prog / "read.ins") == "600D"
+            text, rc, _ = await run("initckdvol -action releasespace 8000")
+            assert rc == 0, text
+            await asyncio.sleep(2)
+            assert await guest(str(tmp_path), dev(), prog / "read.ins") == "0BA4"      # erased: no record
+            assert await guest(str(tmp_path), dev(), prog / "write.ins") == "600D"     # and usable
+            assert await guest(str(tmp_path), dev(), prog / "read.ins") == "600D"
+        finally:
+            await ds.stop()
+
+    asyncio.run(go())

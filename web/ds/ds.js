@@ -663,11 +663,24 @@ function volumeGrid(p, rows, groupBy, order) {
       ["Rename...", () => renameVolume(sel[0]), can(...LOGIC) && sel.length === 1],
       ["Expand...", () => expandVolume(sel), can(...LOGIC) && sel.length > 0 && sel.every((v) => v.kind === sel[0].kind && v.kind !== "alias")],
       ["Map to volume group...", () => mapVolumes(sel), can(...LOGIC) && sel.length > 0 && sel.every((v) => v.kind === "fb")],
+      ["Release space...", () => releaseSpace(sel), can(...LOGIC) && sel.length > 0 && sel.every((v) => v.sam === "ese")],
       ["Delete", () => deleteVolumes(sel), can(...LOGIC) && sel.length > 0],
       "-",
       ["Properties", () => volumeProps(sel[0]), sel.length === 1],
     ],
   });
+}
+
+// Thin (ESE) volumes give their extents back; their data is erased.
+function releaseSpace(sel) {
+  dialog("Release Space", `<p>Release the space of ${sel.length} thin volume(s): ${sel.map((v) => esc(v.id)).join(", ")}?</p>
+    <p class="bad">Their data is erased: the volumes are empty afterwards, and their extents go back to the pool.</p>`,
+  [["Release", () => {
+    const byKind = (k) => sel.filter((v) => v.kind === k).map((v) => v.id);
+    const cmds = [...(byKind("ckd").length ? [`initckdvol -action releasespace -quiet ${byKind("ckd").join(" ")}`] : []),
+      ...(byKind("fb").length ? [`initfbvol -action releasespace -quiet ${byKind("fb").join(" ")}`] : [])];
+    runTask("Release Space", cmds, () => refresh().then(() => show(PAGE)));
+  }], ["Cancel", null, true]]);
 }
 
 // HERC-SE extension: a volume made of an existing DASD image (importvol)
@@ -769,6 +782,7 @@ function createVolumes() {
       <label>Quantity:</label><input type="number" name="qty" value="4" min="1" max="256">
       <label class="ckd">Volume type:</label><select class="ckd" name="dt"><option value="3390">3390</option><option value="3390-A">3390-A (EAV)</option><option value="3380">3380</option></select>
       <label>Capacity:</label><span><input type="number" name="cap" value="3339" min="1" style="min-width:120px"> <select name="unit"></select></span>
+      <label>Allocation:</label><select name="sam"><option value="standard">Standard (fully allocated)</option><option value="ese">Thin (extent space-efficient): extents as written</option></select>
       <label>Name prefix:</label><input type="text" name="name" maxlength="11" placeholder="optional; the volume ID is appended">
       <label class="ckd">Volume serial prefix:</label><input class="ckd" type="text" name="volser" maxlength="2" placeholder="optional: 2 characters">
       <span class="hint ckd">With a prefix, each volume gets a VOL1 label: prefix + volume ID (for example SY8000). Without it, initialize the volumes with ICKDSF.</span>
@@ -840,7 +854,7 @@ function volumeCommands(v, kind) {
     if (!S.lcus.some((l) => l.id === lss)) cmds.push(`mklcu -qty 1 -id ${lss} -ss ${lss}00 -lcutype 3990-6`);
     const cap = val(v, "unit") === "mod" ? `mod${val(v, "cap")}` : val(v, "cap");
     const vs = val(v, "volser");
-    cmds.push(`mkckdvol -extpool ${pool} -cap ${cap} -datatype ${val(v, "dt")}${name ? ` -name ${name}_#h` : ""}${vs ? ` -volser ${vs}` : ""} ${range}`);
+    cmds.push(`mkckdvol -extpool ${pool} -cap ${cap} -datatype ${val(v, "dt")}${val(v, "sam") === "ese" ? " -sam ese" : ""}${name ? ` -name ${name}_#h` : ""}${vs ? ` -volser ${vs}` : ""} ${range}`);
     const per = +val(v, "alias");
     if (per > 0) {
       const top = 255;
@@ -848,7 +862,7 @@ function volumeCommands(v, kind) {
     }
   } else {
     const vg = val(v, "vg");
-    cmds.push(`mkfbvol -extpool ${pool} -cap ${val(v, "cap")} -type ${val(v, "unit")}${name ? ` -name ${name}_#h` : ""}${vg ? ` -volgrp ${vg}` : ""} ${range}`);
+    cmds.push(`mkfbvol -extpool ${pool} -cap ${val(v, "cap")} -type ${val(v, "unit")}${val(v, "sam") === "ese" ? " -sam ese" : ""}${name ? ` -name ${name}_#h` : ""}${vg ? ` -volgrp ${vg}` : ""} ${range}`);
   }
   return cmds;
 }

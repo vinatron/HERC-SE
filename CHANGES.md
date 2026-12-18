@@ -64,6 +64,7 @@ their own version under Console Actions → What's New.
 - Tape Libraries > Import... and Export...: a Media Library tape file (AWS or HET, checked block by block; VOLSER from its VOL1 label) becomes a virtual volume, and a virtual volume is copied into the Media Library.
 
 ### Storage system
+- Thin volumes: `-sam ese` volumes take extents as they are written (a pool can be overprovisioned); `initckdvol` / `initfbvol -action releasespace` gives their extents back (their data is erased); Allocation: Thin and Release space... in the DS8884 GUI. Pools alert when their use crosses the threshold (CMUN02262W) and when full (CMUN02263E).
 - Volumes made of existing DASD images (HERC-SE extension): `lsimportfile` and `importvol -extpool P -file NAME [-volser V] [-move] ID`, and Volumes > Import volume... in the DS8884 GUI. CKD (3390, 3380) and FBA images, compressed or not, from the storage server's import directory; type and size from the image's header; stored compressed.
 
 ### HTTPS

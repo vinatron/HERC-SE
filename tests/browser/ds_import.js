@@ -29,4 +29,21 @@ run(async (keep) => {
   await p.waitForTimeout(800);
   const vols = await p.evaluate(() => S.volumes.map((v) => `${v.id}:${v.volser}:${v.cyl}`));
   check("the volume is in the storage system", vols.includes("8010:SYSRES:50"), vols.join(" "));
+  // thin volumes: Create Volumes with thin allocation, then Release space
+  await p.evaluate(() => createVolumes());
+  await p.waitForSelector(".dlg select[name=sam]");
+  await p.selectOption(".dlg select[name=sam]", "ese");
+  await p.fill(".dlg [name=first]", "8020"); await p.fill(".dlg [name=qty]", "1");
+  await p.click('.dlg .ft button:has-text("Create")');
+  await p.waitForSelector(".dlg.task .status", { timeout: 15000 });
+  await p.waitForTimeout(1500);
+  await p.click('.dlg.task .ft button:has-text("Close")');
+  await p.waitForTimeout(800);
+  const thin = await p.evaluate(() => S.volumes.find((v) => v.id === "8020")?.sam);
+  check("a thin volume is created", thin === "ese", thin);
+  await p.evaluate(() => releaseSpace(S.volumes.filter((v) => v.id === "8020")));
+  await p.click('.dlg .ft button:has-text("Release")');
+  await p.waitForSelector(".dlg.task .status", { timeout: 15000 });
+  await p.waitForTimeout(1500);
+  check("its space is released", /successfully released/.test(await p.textContent(".dlg.task pre")), (await p.textContent(".dlg.task pre")).slice(-200));
 });

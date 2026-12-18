@@ -673,6 +673,28 @@ def c_mkfbvol(st, s, a):
                                 a.get("volgrp", ""), a.get("sam", "standard")))
 
 
+@command("initckdvol", LOGIC, "initckdvol -action releasespace [-quiet] volume_ID ...",
+         "Releases the extents of space-efficient (ESE) CKD volumes; their data is erased.")
+def c_initckdvol(st, s, a):
+    ids = _ids(a)
+    if (a.get("action") or "").lower() != "releasespace":
+        raise Usage("CMUN00013E initckdvol: -action is releasespace.")
+    if not a.has("quiet"):
+        return f"Are you sure that you want to release the space of volume {', '.join(ids)}? Its data is erased. [y/n]:"
+    return "\n".join(st.releasespace(ids, "ckd", "initckdvol"))
+
+
+@command("initfbvol", LOGIC, "initfbvol -action releasespace [-quiet] volume_ID ...",
+         "Releases the extents of space-efficient (ESE) FB volumes; their data is erased.")
+def c_initfbvol(st, s, a):
+    ids = _ids(a)
+    if (a.get("action") or "").lower() != "releasespace":
+        raise Usage("CMUN00013E initfbvol: -action is releasespace.")
+    if not a.has("quiet"):
+        return f"Are you sure that you want to release the space of volume {', '.join(ids)}? Its data is erased. [y/n]:"
+    return "\n".join(st.releasespace(ids, "fb", "initfbvol"))
+
+
 @command("lsimportfile", VIEW, "lsimportfile", "HERC-SE extension: the DASD images in the import directory, and what each holds.")
 def c_lsimportfile(st, s, a):
     rows = [[f["file"], f.get("kind", "-").upper() if not f["error"] else "-", f.get("devtype", "-"),
