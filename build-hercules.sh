@@ -31,6 +31,11 @@ grep -q 'CTCE_SOK_LIS ? INADDR_LOOPBACK' ctcadpt.c
 # Interrupted system call".  Wait again instead.
 sed -i 's/^        rc = select (ifd\[1\]+1, &selset, NULL, NULL, &tv);$/        do { FD_ZERO (\&selset); FD_SET (ifd[1], \&selset); rc = select (ifd[1]+1, \&selset, NULL, NULL, \&tv); } while (rc < 0 \&\& errno == EINTR);/' tuntap.c
 grep -q 'while (rc < 0 && errno == EINTR)' tuntap.c
+# A shared FBA device given as host:port:devnum (another device number on
+# the server, as a DS8884 storage system's FB volumes are) was always refused:
+# the device number check expected sscanf to convert nothing.
+sed -i 's/sscanf (rmtnum, "%hx%c", \&dev->rmtnum, \&c) != 0)/sscanf (rmtnum, "%hx%c", \&dev->rmtnum, \&c) != 1)/' shared.c
+! grep -q 'sscanf (rmtnum, "%hx%c", &dev->rmtnum, &c) != 0)' shared.c
 ./autogen.sh
 ./configure --prefix=/opt/hercules
 make -j"$(nproc)"

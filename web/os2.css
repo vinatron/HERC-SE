@@ -352,3 +352,73 @@ table.details td select, table.details td input[type=text] { font: inherit; }
 .ext-banner { background: #fff8d0; border: 1px solid #b09020; padding: 3px 6px; margin-bottom: 6px; font-size: 12px; }
 table.details tr.dim td { color: #777; }
 table.details tr.sel.dim td { color: #ddd; }
+
+/* ---------- tree style workplace (tree.js) ---------- */
+.client.treeplace { padding: 0; display: flex; flex-direction: column; }
+.tw-taskbar { display: flex; gap: 2px; align-items: center; padding: 2px 4px; min-height: 26px; background: var(--face); border-bottom: 1px solid var(--shadow); overflow: hidden; }
+.tw-tb-task { display: flex; align-items: center; gap: 3px; max-width: 200px; padding: 1px 6px; }
+.tw-tb-task span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tw-tb-right { margin-left: auto; display: flex; gap: 14px; padding: 0 6px; flex: none; }
+.tw-tb-right a, .tw-title a, .tw-page a, a.objlink, .tw-task a { color: #0000c0; text-decoration: underline; cursor: pointer; }
+.ti { display: inline-flex; flex: none; }
+.ti svg { width: 16px; height: 16px; }
+.tw-main { flex: 1; display: flex; min-height: 0; }
+.tw-nav { width: 250px; flex: none; display: flex; flex-direction: column; background: var(--field); }
+.tw-navbar { display: flex; gap: 2px; padding: 2px; background: var(--face); border-bottom: 1px solid var(--shadow); }
+.tw-navbtn, .tw-tbtn { min-width: 24px; padding: 0 4px; }
+.tw-tree { flex: 1; overflow: auto; padding: 4px 2px; }
+.tw-node { display: flex; align-items: center; gap: 3px; padding: 1px 3px; white-space: nowrap; cursor: default; }
+.tw-node:hover { background: #e4e4f4; }
+.tw-node.sel { background: var(--select); color: var(--select-text); }
+.tw-node .tog, .tw-name .tog { width: 12px; text-align: center; flex: none; cursor: pointer; font-weight: bold; }
+.tw-children { padding-left: 14px; }
+.stmark { display: inline-block; width: 10px; height: 10px; border: 1px solid #000; margin-right: 4px; vertical-align: middle; flex: none; }
+.tw-status { display: flex; gap: 8px; align-items: center; padding: 4px 6px; border-top: 1px solid var(--shadow); background: var(--face); min-height: 28px; }
+.tw-status.good { background: var(--status-good); }
+.tw-status.bad { background: var(--status-bad); color: #fff; }
+.tw-ind { display: inline-flex; align-items: center; gap: 2px; cursor: pointer; padding: 1px 2px; border: 1px solid transparent; }
+.tw-ind.sel { border-color: #000; }
+.tw-ind svg { width: 20px; height: 20px; }
+.tw-stext { margin-left: auto; font-weight: bold; }
+.tw-collapse { width: 10px; flex: none; background: var(--face); display: flex; align-items: center; justify-content: center; cursor: pointer; font-size: 10px; border-left: 1px solid var(--shadow); border-right: 1px solid var(--light); }
+.tw-collapse:hover { background: #a0a0a0; }
+.tw-work { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.tw-title { padding: 4px 8px; background: var(--face); border-bottom: 1px solid var(--shadow); }
+.tw-tabs { display: flex; gap: 2px; padding: 4px 6px 0; background: var(--face); }
+.tw-tab { padding: 2px 12px; border: 1px solid var(--shadow); border-bottom: none; background: #d8d8d8; cursor: default; }
+.tw-tab.active { background: var(--field); font-weight: bold; }
+.tw-body { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.tw-body.vertical { flex-direction: row; }
+.tw-grid { flex: 1; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.tw-toolbar { display: flex; gap: 4px; align-items: center; padding: 3px 6px; background: var(--face); border-bottom: 1px solid var(--shadow); }
+.tw-tools { display: flex; gap: 3px; align-items: center; }
+.tw-filter { width: 180px; }
+.tw-tablewrap { flex: 1; overflow: auto; background: var(--field); min-height: 60px; user-select: text; }
+.tw-tablewrap.watermarked { background-image: var(--watermark); background-repeat: repeat; }
+table.tw-table { background: transparent; }
+table.tw-table th { cursor: default; }
+table.tw-table td.tw-name { display: flex; align-items: center; gap: 4px; }
+table.tw-table tr.sel td a.objlink { color: #fff; }
+td.tw-selcol, th.tw-selcol { width: 46px; text-align: center; }
+table.tw-table td.tw-desc { white-space: normal; }
+.tw-lock svg { width: 14px; height: 14px; vertical-align: middle; }
+.ctxbtn { cursor: pointer; font-weight: bold; padding: 0 4px; border: 1px solid currentColor; line-height: 1; }
+.msgicon { display: inline-flex; margin-left: 4px; cursor: pointer; vertical-align: middle; }
+.msgicon svg { width: 14px; height: 14px; }
+.tw-footer { padding: 2px 8px; background: var(--face); border-top: 1px solid var(--shadow); font-size: 11px; white-space: pre; }
+.tw-pad { flex: none; height: 230px; display: flex; flex-direction: column; background: var(--field); }
+.tw-body.vertical .tw-pad { height: auto; width: 270px; }
+.tw-pad-title { display: flex; gap: 2px; align-items: center; padding: 2px 4px; background: var(--title); color: #fff; }
+.tw-pad-name { flex: 1; font-weight: bold; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tw-pad-body { flex: 1; overflow: auto; padding: 4px 8px; display: grid; gap: 4px 18px; align-content: start; }
+.tw-group-h { font-weight: bold; cursor: pointer; padding: 2px 0; }
+.tw-task { display: flex; align-items: center; gap: 4px; padding: 1px 0 1px 14px; cursor: pointer; }
+.tw-page { padding: 8px 14px; }
+.tw-page h2 { margin: 4px 0 8px; font-size: 16px; }
+.tw-page h3 { margin: 12px 0 4px; font-size: 13px; }
+.tw-icons { display: flex; flex-wrap: wrap; gap: 8px; }
+.tw-ticon { display: flex; gap: 6px; cursor: pointer; padding: 4px; }
+.tw-ticon.icon { width: 110px; flex-direction: column; align-items: center; text-align: center; }
+.tw-ticon.tile { width: 320px; align-items: flex-start; }
+.tw-ticon .pic svg { width: 40px; height: 40px; }
+.tw-ticon:hover { background: #e4e4f4; }

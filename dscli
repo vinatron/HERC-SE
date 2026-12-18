@@ -1,0 +1,3 @@
+#!/bin/sh
+# The DS command-line interface for the DS8884 storage console (see dscli -help).
+exec env PYTHONPATH="$(cd "$(dirname "$0")" && pwd)${PYTHONPATH:+:$PYTHONPATH}" python3 -m hmcse.storage.dscli_client "$@"

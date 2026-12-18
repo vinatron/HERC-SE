@@ -1,0 +1,40 @@
+# To do: recommended additions
+
+Added 2026-12-10, at the user's request, while the tape library work is at
+step T5 (see docs/tape-progress.md). Nothing here is started. Order is a
+suggestion: the first group protects what already exists.
+
+## 1. Keep what is built safe
+
+| # | Addition | Why |
+|---|---|---|
+| R1 | **Tests in the repository**: move the validation scripts (`val_server`, `val_guest`, `val_dynio`, `val_flash`, `val_pprc`, `val_models`, `val_ess`, `val_ramac`, `val_ramac_se`, `val_cu`, `val_tape_api`, `val_tape_gui`, `val_tape_se`, `val_tape_sewin` ...) from the session's scratch folder into `tests/`, with a runner and a README; the progress files name them as evidence, but they are not in git | Every "validated" step depends on scripts that can be lost |
+| R2 | **CI**: a GitHub Actions workflow that runs the tests that need no Hercules (DSCLI and model rules, tape API, JS syntax, message list stable), and a nightly or manual job with Hercules | Catches regressions in PRs |
+| R3 | **SE restart recovery for tape**: on SE start, give back (upload when changed) the volumes left in `tapecache` by an SE that stopped without shutting down, and tell the library | A crash today leaves the volume mounted at the library until an operator unmounts it |
+| R4 | **HTTPS for the storage and tape consoles** (as the HMC's Web Services API has), so attachment keys and passwords do not cross the network in clear | Security |
+| R5 | **Backup / Restore Critical Data** to include the SE's storage system and tape library definitions (and a way to back up the consoles' own configurations) | They are not in the backup yet |
+
+## 2. Tape library (after T5-T11)
+
+| # | Addition |
+|---|---|
+| R6 | **Import and export between the media library and the tape library**: insert an existing AWS/HET file as a virtual volume, and copy a virtual volume out to an SE's media library |
+| R7 | **Grid**: two tape library consoles as a TS7700 grid (copy of volumes between clusters, copy consistency points, ownership takeover when a cluster fails), like the storage console's remote mirror |
+| R8 | **Older tape models**, as the storage console has: an IBM 3494 with VTS (B10/B20, S/390 era, 3490E emulation) and a 3495 / manual 3480-3490 setup for the S/370 era, chosen with `tape.sh --model` |
+| R9 | **TS7700 RESTful API** (Redbook chapter 17): the volume, drive and category operations for automation |
+| R10 | **Logical WORM, Expire Hold and retention** for virtual volumes; Copy Export of a set of volumes |
+
+## 3. Storage system
+
+| # | Addition |
+|---|---|
+| R11 | **Space-efficient (thin) volumes and extent space release**, and a pool usage alert from the threshold already kept |
+| R12 | **FlashCopy consistency groups** across volumes (`-freeze` for a set, then `unfreezeflash`) and Global Mirror (Global Copy plus FlashCopy) for the remote mirror |
+| R13 | **Volume import**: give an existing DASD image file to the storage system as a volume (today volumes are made empty) |
+
+## 4. Consoles
+
+| # | Addition |
+|---|---|
+| R14 | **HMC overviews**: one HMC window listing the storage systems and tape libraries of all CPCs and their state (today each SE shows its own) |
+| R15 | **Guide**: a chapter for the tape library (planned in T11), and a "first lab" walkthrough using the compose lab with storage and tape together |

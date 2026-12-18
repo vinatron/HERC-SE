@@ -83,6 +83,8 @@ class ShadowFiles:
                 hmc = any(where and str(c.get("port")) == where[0] for c in self.se.hmc_shared.cfg.values())
                 return "shared through the HMC's Shared DASD Server" if hmc else "shared through the shared I/O controller"
             return "no volume file"
+        if re.match(r"^127\.0\.0\.1:\d+:[0-9A-Fa-f]{1,4}$", d["file"]):
+            return "a volume of a storage system (the storage system keeps its files)"
         if any(a.lower().startswith("sf=") for a in d["args"]):
             return "its device statement names its own shadow files"
         if not compressed(d["file"]):

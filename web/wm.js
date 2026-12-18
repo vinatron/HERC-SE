@@ -329,6 +329,7 @@ const showError = (text, title = "Error") => messageBox(title, text, [["OK", nul
 
 // A notebook: tabs down the right-hand side, "Page n of m" and arrows at the bottom right.
 function notebook(pages) {
+  pages = pages.filter(Boolean);     // a page may be left out (null)
   let current = 0;
   const head = h("div", { class: "nb-head" });
   const body = h("div", { class: "nb-body" });
