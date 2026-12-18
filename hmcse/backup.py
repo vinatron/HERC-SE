@@ -52,7 +52,7 @@ VERSION = 1
 KEEP = 10
 MAX_FILE = 16 << 20
 MAX_ARCHIVE = 64 << 20
-ID_RE = re.compile(r"^(se|hmc)-\d{8}-\d{6}$")
+ID_RE = re.compile(r"^(se|hmc|ferrite)-\d{8}-\d{6}$")
 # Data files of an SE that are critical data, relative to its data directory.
 SE_DATA = ["oat/*.json", "oat/*.oat", "osc/*.json", "profile_data/*.json"]
 
@@ -118,7 +118,8 @@ def read(blob: bytes, kind: str) -> tuple[dict, dict, dict]:
         if int(manifest.get("version") or 0) > VERSION:
             raise ValueError("The backup was made by a newer version of HERC-SE")
         if manifest.get("kind") != kind:
-            what = {"se": "a Support Element", "hmc": "a Hardware Management Console"}
+            what = {"se": "a Support Element", "hmc": "a Hardware Management Console",
+                    "ferrite": "a Ferrite CPC"}
             raise ValueError(f"This is a backup of {what.get(manifest.get('kind'), 'another console')}, "
                              f"not of {what[kind]}")
         if not isinstance(config, dict):

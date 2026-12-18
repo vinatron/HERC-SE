@@ -1,0 +1,94 @@
+# The tests in tests/ (see tests/README.md), in three tiers:
+#   fast      every push and pull request: no Hercules (stand-ins for its utilities)
+#   browser   every push and pull request: the web interfaces in Chromium
+#   hercules  nightly and on demand (Actions > Tests > Run workflow): builds the
+#             patched Hercules with build-hercules.sh (cached) and runs guest programs
+name: Tests
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      hercules:
+        description: Also run the Hercules tier
+        type: boolean
+        default: true
+  schedule:
+    - cron: "23 3 * * *"       # nightly (the schedule runs from the default branch)
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fast:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - run: pip install -r requirements.txt -r requirements-dev.txt
+      - name: Fast tier
+        run: python -m pytest -m "not browser and not hercules"
+        env:
+          HERC_TEST_STUBS: "1"
+
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - run: pip install -r requirements.txt -r requirements-dev.txt
+      - name: Playwright and Chromium
+        run: |
+          npm install --no-save --no-package-lock playwright@1
+          npx playwright install --with-deps chromium
+      - name: Browser tier
+        run: python -m pytest -m browser
+        env:
+          HERC_TEST_STUBS: "1"
+
+  hercules:
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.hercules)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt -r requirements-dev.txt
+      - name: Hercules from the cache
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: /opt/hercules
+          key: hercules-${{ runner.os }}-${{ hashFiles('build-hercules.sh') }}
+      - name: Build the patched Hercules (build-hercules.sh)
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/hercules-build"
+          cd "$RUNNER_TEMP/hercules-build"
+          sh "$GITHUB_WORKSPACE/build-hercules.sh"
+      - name: Hercules' runtime libraries
+        if: steps.cache.outputs.cache-hit == 'true'
+        run: sudo apt-get install -y libltdl7 zlib1g libbz2-1.0
+      - run: /opt/hercules/bin/hercules --version | head -3
+      - name: Hercules tier
+        run: python -m pytest -m hercules

@@ -17,6 +17,12 @@
   each image is its own Hercules process.
 - `hmcse/hmc_server.py`: Hardware Management Console. Manages several SEs through each
   SE's API token.
+- `hmcse/selink.py`: the HMC's connection to a Support Element: `SELink` (what all have
+  in common) and `HercSELink` (HERC-SE's own SE).
+- `hmcse/ferrite.py`: `FerriteSELink`, which translates the HMC's requests and the events
+  to and from the API of a Ferrite SE (`/api/v1`). A path it does not translate is refused.
+- `hmcse/ferrite_files.py`: the part of it that works on the CPC's files (media, mounts,
+  profiles, profile data, backups).
 - `hmcse/hercules.py`: controls one Hercules process (EXTERNALGUI mode: commands on
   stdin, log on stdout, status on stderr).
 - `hmcse/common.py`: users, logon sessions, roles, event hub, shared by both servers.
@@ -24,6 +30,9 @@
   used by the HMC-only Integrated 3270 / ASCII Console tasks.
 - `web/`: the browser interface, shared by SE and HMC (`app.js`, `wm.js` window
   manager, `icons.js`, `os2.css`).
+- `tests/`: the pytest suite (`tests/README.md`): fast, browser and hercules tiers;
+  `.github/workflows/tests.yml` runs it. Add or update a test with each change, and
+  run `python3 -m pytest` before pushing.
 
 ## Conventions
 - Icons are original drawings. Do not add IBM artwork; users can put their own images

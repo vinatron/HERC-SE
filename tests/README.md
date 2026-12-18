@@ -1,0 +1,71 @@
+# Tests
+
+```sh
+pip install -r requirements.txt -r requirements-dev.txt
+python3 -m pytest                       # every tier this machine can run
+python3 -m pytest -m "not browser and not hercules"   # the fast tier only
+```
+
+The tests start the consoles they need as processes (tape library, storage
+system, Support Element, HMC), each in the test's own temporary folder and on
+free ports, and stop them at the end. They set the consoles up as at their
+first logon (setup keys, admin passwords), so they need nothing prepared.
+
+## Tiers
+
+| Tier | Marker | Needs | Runs in CI |
+|---|---|---|---|
+| fast | (none) | Python and aiohttp; Node.js for the JavaScript syntax check | every push and pull request |
+| browser | `browser` | Node.js with Playwright: `npm install --no-save playwright` and `npx playwright install chromium` | every push and pull request |
+| hercules | `hercules` | Hercules built by `build-hercules.sh` in `/opt/hercules` (or `HERC_TEST_HERCULES=path/to/hercules`) | nightly, and Actions > Tests > Run workflow |
+
+A test whose tier cannot run here is skipped, and says why.
+
+**Stand-ins for the Hercules utilities.** Without Hercules (or with
+`HERC_TEST_STUBS=1`), the fast and browser tiers use `tests/stubs/`: small
+scripts named hetinit, dasdinit, dasdcopy, hetmap and hercules that make or
+copy files instead of real volumes. The consoles only need the files; what a
+guest reads from a volume is the hercules tier's business. CI runs the fast and
+browser tiers with them.
+
+## What is tested
+
+| File | Tier | What |
+|---|---|---|
+| `test_tape_server.py` | fast | Tape library console: logon and setup key, volumes, categories, constructs, delete rules, two hosts sharing a volume (mount, download, write back, refusals, scratch mounts, release), operator mounts, roles, Service Prep, CSV, LIBRARY REQUEST, the service console (health check, service events, call home, data collection without secrets), the physical library (premigration, migration, recall, drives offline, eject, reclaim, CP0) |
+| `test_storage.py` | fast | Storage console: DSCLI configuration on DS8884 and ESS 2105, model rules, errors and roles, password redaction, I/O port topologies, the console's API and a host's attachment |
+| `test_hmc.py` | fast | HMC with an SE: object definitions, a storage system and a tape library defined and used through the HMC, OPERATOR's task checks; Ferrite links left out of the Shared DASD Server and CTC Connections |
+| `test_web.py` | fast | Every JavaScript file parses; the tape console's pages are served |
+| `test_browser.py` | browser | Tape Management Interface, service console, physical library GUI, and the SE's and HMC's Tape Libraries windows (`tests/browser/*.js`) |
+| `test_ferrite.py` | (needs a Ferrite SE) | The HMC with a Ferrite SE (`examples/ferrite-test/e2e.py`): runs when `FERRITE_SE_URL` (and `FERRITE_SE_TOKEN`) are set, skipped otherwise |
+| `test_hercules.py` | hercules | The tape library end to end with two CPCs (`examples/tape-library-test/e2e.py`), FlashCopy point in time with guest programs, and the storage system's device servers refusing a volume to a host that may not use it |
+
+The browser checks are Node.js scripts in `tests/browser/`: each prints
+`ok` or `FAIL` per check and exits non-zero on a failure or a script error
+in the page; `test_browser.py` starts the consoles and runs them.
+
+## Not covered yet
+
+These were checked by hand while they were built, with scripts that were not
+kept in the repository; they are candidates for the hercules and browser
+tiers: OSA (QDIO, LCS, OSA/SF, shared OSA ports), OSA-ICC (3270, 3215),
+CTC connections, the Shared DASD Server across CPCs, dynamic I/O, Metro
+Mirror / Global Copy, the ESS Specialist and RAMAC consoles, IOCP Mode
+details and the Linux installer guest.
+
+## Writing a test
+
+Use the `consoles` fixture (`tests/conftest.py`) and the helpers in
+`tests/helpers.py`:
+
+```python
+def test_something(consoles):
+    tl = consoles("tape")
+    api = tl.setup_admin()                 # admin's password, with the setup key
+    api.post("/api/volumes/insert", {"first": "V00000", "count": 2})
+    assert api.get("/api/state")["summary"]["volumes"] == 2
+```
+
+`Client` calls raise on an unexpected HTTP status; give `ok=(400,)` (or
+`ok=None`) to check a refusal. Mark a test with `@pytest.mark.hercules` when
+it runs guest programs, and `@pytest.mark.browser` when it drives a page.

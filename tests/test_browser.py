@@ -1,0 +1,55 @@
+"""The web interfaces in Chromium (browser tier): the tape library's
+Management Interface, service console and physical library, and the SE's
+and HMC's Tape Libraries and Storage Systems windows. Each test starts the
+consoles and runs a Node.js check in tests/browser."""
+import pytest
+
+from tests.conftest import run_node
+from tests.helpers import PASSWORD, until
+
+
+def checked(out: str, at_least: int):
+    """The script ran its checks: at least that many passed, none failed."""
+    oks = sum(1 for line in out.splitlines() if line.startswith("ok  "))
+    assert "FAIL" not in out and oks >= at_least, out
+    print(out)
+
+pytestmark = pytest.mark.browser
+
+
+def test_tape_management_interface(consoles):
+    c = consoles("tape")
+    c.setup_admin()
+    checked(run_node("tape_mi.js", env={"URL": c.url, "PASSWORD": PASSWORD}), 19)
+
+
+def test_tape_service_console(consoles):
+    c = consoles("tape")
+    api = c.setup_admin()
+    api.post("/api/volumes/insert", {"first": "V00000", "count": 3})
+    api.post("/api/users", {"name": "ssr1", "password": "Start123x", "role": "service"})
+    api.post("/api/users", {"name": "oper1", "password": "Start123x", "role": "operator"})
+    checked(run_node("tssc.js", env={"URL": c.url, "PASSWORD": PASSWORD, "CACHE": f"{c.dir}/data/cache"}), 12)
+
+
+def test_physical_library(consoles):
+    c = consoles("tape")
+    api = c.setup_admin()
+    api.post("/api/volumes/insert", {"first": "V00000", "count": 4})
+    key = api.get("/api/hosts/" + api.post("/api/hosts", {"name": "CPC1"})["result"] + "/key")["key"]
+    checked(run_node("library.js", env={"URL": c.url, "PASSWORD": PASSWORD, "KEY": key}), 12)
+
+
+def test_se_and_hmc_windows(consoles):
+    se, hmc, tl = consoles("se"), consoles("hmc"), consoles("tape")
+    se.setup_se("0C0003")
+    hmc.setup_hmc()
+    tapi = tl.setup_admin()
+    tapi.post("/api/volumes/insert", {"first": "L00000", "count": 3, "category": "0002"})
+    key = tapi.get("/api/hosts/" + tapi.post("/api/hosts", {"name": "0C0003"})["result"] + "/key")["key"]
+    se.api.put("/api/cpcs/0C0003/tape-libraries/TL01", {"url": tl.url, "key": key})
+    se.api.put("/api/cpcs/0C0003/images/GUEST/profile", {"archmode": "ESA/390", "lparnum": "01", "mainsize": 16, "numcpu": 1,
+                                                         "devices": ["0009 3215", "0580 3490 tl:TL01/VTD000"]})
+    hmc.logon("ACSADMIN").post("/api/se-definitions", {"url": se.url, "token": se.config()["api_token"], "name": "CPC3"})
+    assert until(lambda: [c for c in hmc.api.get("/api/cpcs") if c["se"]["reachable"]], 30)
+    checked(run_node("consoles.js", env={"SE": se.url, "HMC": hmc.url}), 6)

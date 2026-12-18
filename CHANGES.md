@@ -18,6 +18,7 @@ their own version under Console Actions → What's New.
 - Backup Critical Console Data (HMC) and Configure 3270 Emulators (HMC).
 
 ### CPCs and images
+- Ferrite CPCs (HMC): Add Object Definition takes the Support Element of a Ferrite CPC, an S/370 emulator; CPC tasks, Load, messages, display, the integrated consoles, media and mounts, activation profiles, profile data, backups and the I/O configuration analyzer work as for the other CPCs; tasks such a CPC does not have are dimmed, and the Shared DASD Server and CTC Connections leave its CPC out.
 - Reset profiles, Power-on Reset, and Activate / Deactivate of a whole CPC.
 - Processor types in the image profile: CPs, zAAPs, zIIPs, IFLs and ICFs, by partition mode.
 - Automatic Activation and Customize Scheduled Operations.
@@ -50,6 +51,9 @@ their own version under Console Actions → What's New.
 - Service console (`/tssc`, Service Representative role): attached systems, service events opened by errors and health checks, health check, data collection, call home and remote support settings (recorded only; nothing is sent), code levels.
 - Physical library behind the cluster (`/library`, a TS4500-style GUI) and the TS7700T back end: cartridges, I/O station, physical drives; volumes of a tape partition are premigrated to cartridges, migrated out of the cache when the partition is full or on request, and recalled on mount; reclamation.
 - `examples/tape-library-test`: a guest program that writes and reads a library volume, and `e2e.py`, an end-to-end check with two CPCs.
+
+### Tests
+- A test suite in `tests/` (`python3 -m pytest`): a fast tier that needs no Hercules, a browser tier (Playwright) and a tier that runs guest programs on Hercules; GitHub Actions runs the first two on every push and pull request, and all three nightly. With `FERRITE_SE_URL` set it also tests the HMC with a Ferrite SE.
 
 ### Channels, I/O and media
 - Channel paths (CHPIDs), Configure Channel Path On/Off and Channel Problem Determination.
