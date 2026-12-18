@@ -868,7 +868,7 @@ def c_lshosttype(st, s, a):
                   for p, v in PROFILES.items() if p in st.profiles()])
 
 
-@command("lsioport", VIEW, "lsioport [-s | -l] [-topology ficon|scsifcp|fcal] [port_ID ...]", "Lists the I/O ports.")
+@command("lsioport", VIEW, "lsioport [-s | -l] [-topology ficon|scsi-fcp|fc-al] [port_ID ...]", "Lists the I/O ports.")
 def c_lsioport(st, s, a):
     ids = IOPORTS
     if a.pos:
@@ -905,7 +905,7 @@ def c_showioport(st, s, a):
                                ("portgrp", "0"), ("unkSCSIlog", "-"), ("hostconnect", ", ".join(hosts) or "-")])
 
 
-@command("setioport", PHYS, "setioport -topology ficon|scsifcp|fcal port_ID ...", "Sets the topology of I/O ports.")
+@command("setioport", PHYS, "setioport -topology ficon|scsi-fcp|fc-al port_ID ...", "Sets the topology of I/O ports.")
 def c_setioport(st, s, a):
     if not a.pos:
         raise Usage("CMUN00011E setioport: Give the I/O port IDs.")

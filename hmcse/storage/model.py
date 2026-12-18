@@ -1190,7 +1190,7 @@ class Storage:
         if topology:
             topo = TOPOLOGIES.get(topology.lower().replace("-", ""))
             if not topo:
-                raise DSError("CMUN00013E", "setioport: -topology is ficon, scsifcp or fcal.")
+                raise DSError("CMUN00013E", "setioport: -topology is ficon, scsi-fcp or fc-al.")
         for p in ids:
             p = p.upper().split("/")[-1]
             if p not in self.d["ioports"]:

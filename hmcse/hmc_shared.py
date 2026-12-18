@@ -514,7 +514,7 @@ class SharedDasdServer:
         """Give each SE (or one) the devices its CPCs' partitions may use."""
         results = {}
         for lk in ([link] if link else list(self.hmc.links.values())):
-            if not lk.reachable:
+            if not lk.reachable or lk.kind != "hercules":    # a Ferrite SE has no such function
                 continue
             for cpc in lk.cpcs:
                 body = {"name": self.hmc.config.data.get("console_name", "HMC"), "devices": self.for_cpc(cpc["name"]),
@@ -528,7 +528,7 @@ class SharedDasdServer:
 
     async def withdraw(self, link):
         """An SE's definition is removed: give its CPCs no more devices."""
-        for cpc in link.cpcs if link.reachable else []:
+        for cpc in link.cpcs if link.reachable and link.kind == "hercules" else []:
             try:
                 await link.request("PUT", f"/api/cpcs/{cpc['name']}/hmc-shared/{self.cfg['hmc_id']}", json={"devices": []})
             except Exception:
@@ -605,7 +605,8 @@ class SharedDasdServer:
                 "exposed": self.exposed if self.running else [], "devices": devs, "volumes": self.volumes(),
                 "connections": [{"cpc": c, "count": n} for c, n in sorted(conns.items())],
                 "cpcs": [{"name": n, "images": [i["name"] for i in c.get("images", [])],
-                          "reachable": c["se"]["reachable"]} for n, c in sorted(cpcs.items())],
+                          "reachable": c["se"]["reachable"]} for n, c in sorted(cpcs.items())
+                         if c["se"].get("kind", "hercules") == "hercules"],      # not a Ferrite CPC
                 "folder": self.dir, "log": list(self.log)[-100:]}
 
     def routes(self, r):

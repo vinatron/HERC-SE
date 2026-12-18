@@ -560,7 +560,7 @@ class HmcCtc:
         end's partner is active; only what changed, unless force."""
         results = {}
         for lk in ([link] if link else list(self.hmc.links.values())):
-            if not lk.reachable:
+            if not lk.reachable or lk.kind != "hercules":    # a Ferrite SE has no such function
                 continue
             for cpc in lk.cpcs:
                 ends = self.ends_for(cpc["name"])
@@ -586,7 +586,7 @@ class HmcCtc:
             self.sent.pop(c["name"], None)
 
     async def withdraw(self, link):
-        for cpc in link.cpcs if link.reachable else []:
+        for cpc in link.cpcs if link.reachable and link.kind == "hercules" else []:
             try:
                 await link.request("PUT", f"/api/cpcs/{cpc['name']}/ctc/hmc/{self.hmc_id}", json={"ends": []})
             except Exception:
@@ -687,7 +687,8 @@ class HmcCtc:
                               connections=sum(1 for c in self.conns.values() if c["key"] == f"{p['a']}|{p['b']}")))
         return {"pairs": pairs,
                 "cpcs": [{"name": c["name"], "images": [i["name"] for i in c.get("images", [])],
-                          "reachable": c["se"]["reachable"]} for c in cpcs]}
+                          "reachable": c["se"]["reachable"]} for c in cpcs
+                         if c["se"].get("kind", "hercules") == "hercules"]}      # not a Ferrite CPC
 
     def routes(self, r):
         r.add_get("/api/ctc", self.get)

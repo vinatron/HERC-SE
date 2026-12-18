@@ -37,4 +37,4 @@ suggestion: the first group protects what already exists.
 | # | Addition |
 |---|---|
 | R14 | **HMC overviews**: one HMC window listing the storage systems and tape libraries of all CPCs and their state (today each SE shows its own) |
-| R15 | **Guide**: a chapter for the tape library (planned in T11), and a "first lab" walkthrough using the compose lab with storage and tape together |
+| R15 | **Guide**: ~~a chapter for the tape library~~ (done in T11: `docs/guide/tape.md`), and a "first lab" walkthrough using the compose lab with storage and tape together |
