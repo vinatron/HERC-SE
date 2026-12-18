@@ -1,3 +1,5 @@
 web/icons/custom/*
 !web/icons/custom/README.txt
 __pycache__/
+node_modules/
+.pytest_cache/

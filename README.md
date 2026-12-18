@@ -1294,6 +1294,13 @@ cannot tell which end wins when both start a command at once; give the two ends
 different device numbers if the operating system uses the CTC in both directions
 at the same time.
 
+## Tests
+
+`python3 -m pytest` runs the test suite in `tests/` (see `tests/README.md`): a
+fast tier that needs no Hercules, a browser tier (Playwright), and a tier that
+runs guest programs on Hercules. GitHub Actions runs the first two on every push
+and pull request, and all three nightly.
+
 ## Testing with Linux
 
 `make-ubuntu-ins.py` writes a `.ins` file for an s390x kernel and initrd. Use its

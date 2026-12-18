@@ -30,6 +30,9 @@
   used by the HMC-only Integrated 3270 / ASCII Console tasks.
 - `web/`: the browser interface, shared by SE and HMC (`app.js`, `wm.js` window
   manager, `icons.js`, `os2.css`).
+- `tests/`: the pytest suite (`tests/README.md`): fast, browser and hercules tiers;
+  `.github/workflows/tests.yml` runs it. Add or update a test with each change, and
+  run `python3 -m pytest` before pushing.
 
 ## Conventions
 - Icons are original drawings. Do not add IBM artwork; users can put their own images
