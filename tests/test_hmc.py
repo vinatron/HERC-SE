@@ -113,3 +113,38 @@ def test_ferrite_links_left_out_of_shared_dasd_and_ctc():
     asyncio.run(go())
     assert fer.calls == [] and len(herc.calls) == 2
     assert [c["name"] for c in ctc.status()["cpcs"]] == ["HERC1"]
+
+
+def test_io_overview_groups_subsystems_by_console(lab, consoles):
+    """I/O Subsystems: one row per storage system and tape library, with every
+    CPC attached to it; a second CPC attached to the same consoles joins the rows."""
+    hmc, st, tl = lab["hmc"], lab["st"], lab["tl"]
+    C = lab["C"]
+    hmc.api.put(C + "/storage-systems/DS01", {"url": st.url, "key": st.key})
+    hmc.api.put(C + "/tape-libraries/TL01", {"url": tl.url, "key": tl.key})
+    se2 = consoles("se")
+    se2.setup_se("0D0004", "2828", "H06")
+    sapi, tapi = st.api, tl.api
+    assert sapi.post("/api/dscli", {"command": 'mkhostconnect -profile "IBM System z - FICON" -host 0D0004 cpc2',
+                                    "confirmed": True})["rc"] == 0
+    hosts = {h["name"]: h for h in sapi.get("/api/state")["hosts"]}
+    skey = sapi.get(f"/api/hosts/{hosts['cpc2']['id']}/key")["key"]
+    tkey = tapi.get("/api/hosts/" + tapi.post("/api/hosts", {"name": "0D0004"})["result"] + "/key")["key"]
+    se2.api.put("/api/cpcs/0D0004/storage-systems/DS02", {"url": st.url, "key": skey})
+    se2.api.put("/api/cpcs/0D0004/tape-libraries/TLX", {"url": tl.url, "key": tkey})
+    hmc.logon("ACSADMIN").post("/api/se-definitions", {"url": se2.url, "token": se2.config()["api_token"], "name": "CPC4"})
+    assert until(lambda: len([c for c in hmc.api.get("/api/cpcs") if c["se"]["reachable"]]) == 2, 30)
+
+    def overview():
+        r = hmc.api.get("/api/io-overview")
+        ok = r["storage"] and r["tape"] and len(r["storage"][0]["attached"]) == 2 and len(r["tape"][0]["attached"]) == 2 \
+            and all(a["connected"] for x in r["storage"] + r["tape"] for a in x["attached"])
+        return r if ok else None
+    r = until(overview, 30)
+    assert r, hmc.api.get("/api/io-overview")
+    assert len(r["storage"]) == 1 and len(r["tape"]) == 1
+    s, t = r["storage"][0], r["tape"][0]
+    assert sorted((a["cpc"], a["name"]) for a in s["attached"]) == [("0C0003", "DS01"), ("0D0004", "DS02")]
+    assert sorted((a["cpc"], a["name"]) for a in t["attached"]) == [("0C0003", "TL01"), ("0D0004", "TLX")]
+    assert s["image_id"].startswith("IBM.2107") and t["scratch"] == 3
+    hmc.logon("OPERATOR").get("/api/io-overview", ok=(403,))

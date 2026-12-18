@@ -257,6 +257,11 @@ library requests and Automatic Mounts. It sends them to the CPC's SE, with the
 SE's task checks: Tape Libraries for System Programmers, Mount Media for
 operators too.
 
+**I/O Subsystems** (HMC Console Actions, System Programmer) lists the storage
+systems and tape libraries of all CPCs: one row per subsystem (by its
+console's address) with the CPCs attached to it, its volumes or scratch
+volumes and mounts, and whether every CPC communicates with it.
+
 ![Tape Libraries on the HMC](screenshots/126-hmc-tape-libraries.png)
 
 ## Checking it end to end

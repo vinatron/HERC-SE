@@ -52,7 +52,7 @@ def test_se_and_hmc_windows(consoles):
                                                          "devices": ["0009 3215", "0580 3490 tl:TL01/VTD000"]})
     hmc.logon("ACSADMIN").post("/api/se-definitions", {"url": se.url, "token": se.config()["api_token"], "name": "CPC3"})
     assert until(lambda: [c for c in hmc.api.get("/api/cpcs") if c["se"]["reachable"]], 30)
-    checked(run_node("consoles.js", env={"SE": se.url, "HMC": hmc.url}), 7)
+    checked(run_node("consoles.js", env={"SE": se.url, "HMC": hmc.url}), 8)
 
 
 def test_ds_gui_import_volume(consoles):

@@ -106,6 +106,7 @@ class HMC:
         r.add_route("*", "/api/cpcs/{cpc}/activity_profiles{rest:(/.*)?}", self.cpc_forward)
         r.add_get("/api/cpcs/{cpc}/maxrates", self.cpc_forward)
         r.add_route("*", "/api/cpcs/{cpc}/storage-systems{rest:(/.*)?}", self.cpc_forward)
+        r.add_get("/api/io-overview", self.io_overview)
         r.add_route("*", "/api/cpcs/{cpc}/tape-libraries{rest:(/.*)?}", self.cpc_forward)
         r.add_post("/api/cpcs/{cpc}/tape-libraries-mount", self.cpc_forward)
         r.add_route("*", "/api/cpcs/{cpc}/tape-automount", self.cpc_forward)
@@ -462,6 +463,51 @@ class HMC:
         if request.method != "GET" and status < 300:
             self.console.log_event(user, f"{request.method} {rest} on {cpc_name}")
         return web.json_response(data, status=status)
+
+    async def io_overview(self, request):
+        """I/O Subsystems (Hercules extension): the storage systems and tape
+        libraries of every CPC, from their SEs, one row per subsystem (by its
+        console's address) with the CPCs attached to it."""
+        user, roles = self.console.require(request)
+        if not (common.permits(roles, "storage_systems") or common.permits(roles, "tape_libraries")):
+            raise web.HTTPForbidden(text='{"error":"Your user ID is not authorized for this task"}', content_type="application/json")
+        jobs, notes = [], []
+        for link in self.links.values():
+            if not link.reachable:
+                notes.append(f"{link.d['name']}: no communication with its Support Element")
+                continue
+            if link.kind != "hercules":
+                notes.append(f"{link.d['name']}: a Ferrite Support Element has no storage systems or tape libraries")
+                continue
+            for cpc in link.cpcs:
+                for what in ("storage-systems", "tape-libraries"):
+                    jobs.append((cpc["name"], what, link.request("GET", f"/api/cpcs/{cpc['name']}/{what}", user=user)))
+        results = await asyncio.gather(*(j[2] for j in jobs), return_exceptions=True)
+        storage, tape = {}, {}
+        for (cpc, what, _), r in zip(jobs, results):
+            if isinstance(r, Exception) or r[0] != 200 or not isinstance(r[1], list):
+                if not isinstance(r, Exception) and r[0] == 403:
+                    continue
+                notes.append(f"{cpc}: its {what.replace('-', ' ')} could not be read")
+                continue
+            for x in r[1]:
+                if what == "storage-systems":
+                    row = storage.setdefault(x["url"], {"url": x["url"], "image_id": x.get("image_id"), "label": x.get("label"),
+                                                        "system_name": x.get("system_name"), "attached": []})
+                    row["image_id"] = row["image_id"] or x.get("image_id")
+                    row["attached"].append({"cpc": cpc, "name": x["name"], "connected": x["connected"], "error": x.get("error", ""),
+                                            "volumes": len(x.get("volumes") or []), "tunnels": x.get("tunnels", 0)})
+                else:
+                    row = tape.setdefault(x["url"], {"url": x["url"], "library": x.get("library"), "library_id": x.get("library_id"),
+                                                     "attached": [], "scratch": None, "volumes": x.get("volumes")})
+                    row["library"] = row["library"] or x.get("library")
+                    cats = x.get("categories") or {}
+                    if cats:
+                        row["scratch"] = sum(c.get("free", 0) for c in cats.values() if c.get("scratch"))
+                    row["attached"].append({"cpc": cpc, "name": x["name"], "connected": x["connected"], "error": x.get("error", ""),
+                                            "mounted": len(x.get("mounted") or [])})
+        return web.json_response({"storage": sorted(storage.values(), key=lambda r: r["url"]),
+                                  "tape": sorted(tape.values(), key=lambda r: r["url"]), "notes": notes})
 
     async def cpc_backup(self, request):
         """Backup Critical Data and Restore Critical Data of a CPC: the SE

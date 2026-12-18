@@ -57,6 +57,9 @@ their own version under Console Actions → What's New.
 - An SE, a storage console and an HMC end, when they start, the Hercules processes a run of theirs left when it stopped without shutting down (partitions, device servers, the Shared DASD Server): nothing could control them, and they kept their ports and files.
 - The storage console and the HMC stop their Hercules processes first when they shut down, before they wait for open connections, so a service manager's time limit does not leave them running.
 
+### HMC
+- I/O Subsystems (HMC Console Actions): the storage systems and tape libraries of all CPCs, one row each with the CPCs attached to it and their state.
+
 ### Tape library
 - Tape Libraries > Import... and Export...: a Media Library tape file (AWS or HET, checked block by block; VOLSER from its VOL1 label) becomes a virtual volume, and a virtual volume is copied into the Media Library.
 

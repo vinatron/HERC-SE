@@ -4125,6 +4125,45 @@ async function storageSystemsWindow(sel) {
 // virtual tape libraries the CPC is attached to (see hmcse/tape/attach.py).
 // Partitions get a library's virtual drives from IOCP (CNTLUNIT UNIT=3490,
 // CUADD on the library's CHPIDs) or profile lines (0580 3490 tl:TL01/VTD000).
+// HMC console action (Hercules extension): the storage systems and tape
+// libraries of all CPCs, one row per subsystem, with the CPCs attached to it.
+async function ioSubsystems() {
+  const T = "I/O Subsystems";
+  const stBody = h("tbody"), tlBody = h("tbody"), notes = h("div", { class: "hint" });
+  const status = (a) => (a.connected ? "Communicating" : `Not communicating${a.error ? `: ${a.error}` : ""}`);
+  const cpcs = (rows) => rows.map((a) => `${a.name} on ${a.cpc}`).join(", ");
+  const fill = async () => {
+    let r;
+    try { r = await api("GET", "/api/io-overview"); } catch (e) { return showError(e.message, T); }
+    stBody.replaceChildren(...(r.storage.length ? r.storage.map((x) => h("tr", {},
+      h("td", {}, x.image_id || "-"), h("td", {}, x.label || "-"), h("td", {}, x.url), h("td", {}, cpcs(x.attached)),
+      h("td", { class: "num" }, String(Math.max(0, ...x.attached.map((a) => a.volumes)))),
+      h("td", {}, x.attached.every((a) => a.connected) ? "Communicating" : x.attached.filter((a) => !a.connected).map((a) => `${a.cpc}: ${status(a)}`).join("; "))))
+      : [h("tr", {}, h("td", { colspan: 6 }, "No CPC has a storage system."))]));
+    tlBody.replaceChildren(...(r.tape.length ? r.tape.map((x) => h("tr", {},
+      h("td", {}, x.library || "-"), h("td", {}, x.library_id || "-"), h("td", {}, x.url), h("td", {}, cpcs(x.attached)),
+      h("td", { class: "num" }, x.scratch == null ? "-" : String(x.scratch)), h("td", { class: "num" }, String(x.attached.reduce((n, a) => n + a.mounted, 0))),
+      h("td", {}, x.attached.every((a) => a.connected) ? "Communicating" : x.attached.filter((a) => !a.connected).map((a) => `${a.cpc}: ${status(a)}`).join("; "))))
+      : [h("tr", {}, h("td", { colspan: 7 }, "No CPC has a tape library."))]));
+    notes.textContent = r.notes.join(" \u2022 ");
+  };
+  const listener = (ev) => { if (["storage_systems", "tape_libraries", "inventory"].includes(ev.type)) fill(); };
+  S.listeners.add(listener);
+  const win = WM.create({
+    title: T, width: 1000, height: 520, icon: ICONS.storageSys, onClose: () => S.listeners.delete(listener),
+    content: (c) => c.append(h("div", { class: "ext-banner" }, "Hercules extension: this task is not in the operations guides."),
+      h("p", { style: { margin: "6px 0 4px" } }, "Storage systems"),
+      h("div", { class: "listbox sunken", style: { height: "150px" } }, h("table", { class: "details", id: "io-storage" },
+        h("thead", {}, h("tr", {}, ...["Storage image", "Model", "Storage console", "Attached CPCs", "Volumes", "Status"].map((t) => h("th", {}, t)))), stBody)),
+      h("p", { style: { margin: "8px 0 4px" } }, "Tape libraries"),
+      h("div", { class: "listbox sunken", style: { flex: 1 } }, h("table", { class: "details", id: "io-tape" },
+        h("thead", {}, h("tr", {}, ...["Library", "Library ID", "Tape library console", "Attached CPCs", "Scratch volumes", "Mounted", "Status"].map((t) => h("th", {}, t)))), tlBody)),
+      notes,
+      h("div", { class: "buttons right" }, h("button", { onclick: fill }, "Refresh"), h("button", { class: "default", onclick: () => win.close() }, "OK"))),
+  });
+  fill();
+}
+
 async function tapeLibrariesWindow(sel) {
   for (const cpc of uniqueCpcs(sel)) {
     const T = `Tape Libraries - ${cpc.name}`;
@@ -6324,6 +6363,8 @@ function consoleActions() {
   if (!se && can("backup_console")) a.push(["Backup Critical Console Data", ICONS.backup, () => backupWindow(null, false)]);
   if (!se && can("shared_dasd") && !hiddenTask("shared_dasd")) a.push(["Shared DASD Server", ICONS.sharedDasd, sharedDasdServer]);
   if (!se && can("ctc_connections")) a.push(["CTC Connections", ICONS.ctc, ctcConnections]);
+  if (!se && (can("storage_systems") || can("tape_libraries")) && !(hiddenTask("storage_systems") && hiddenTask("tape_libraries")))
+    a.push(["I/O Subsystems", ICONS.storageSys, ioSubsystems]);
   if (!se && !S.session.soo && can("emulators")) a.push(["Configure 3270 Emulators", ICONS.console3270, configureEmulators]);
   a.push(["Logoff", ICONS.logoff, logoff]);
   return sortActions(a);

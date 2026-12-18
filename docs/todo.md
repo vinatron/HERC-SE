@@ -36,5 +36,5 @@ suggestion: the first group protects what already exists.
 
 | # | Addition |
 |---|---|
-| R14 | **HMC overviews**: one HMC window listing the storage systems and tape libraries of all CPCs and their state (today each SE shows its own) |
+| R14 | ~~done 2026-12-18: HMC Console Actions > I/O Subsystems (GET /api/io-overview); tests in `test_hmc.py` and the browser tier~~ **HMC overviews**: one HMC window listing the storage systems and tape libraries of all CPCs and their state (today each SE shows its own) |
 | R15 | **Guide**: ~~a chapter for the tape library~~ (done in T11: `docs/guide/tape.md`), and a "first lab" walkthrough using the compose lab with storage and tape together |
