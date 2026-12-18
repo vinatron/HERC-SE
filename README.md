@@ -84,6 +84,8 @@ or with `AmbientCapabilities=CAP_NET_ADMIN` in a systemd unit.
    stays in its groups.
 
    ![Change Object Definition](screenshots/53-change-object.png)
+   The HMC also takes the Support Element of a **Ferrite** CPC (an S/370 emulator;
+   `ferrite se`, by default `http://127.0.0.1:9950`), see [Ferrite CPCs](#ferrite-cpcs).
 4. Define images on the SE or the HMC: Task List → **Operational
    Customization**, select the CPC, then **New Image Profile**. The notebook has
    pages for Processor (CPs, architecture), Storage, Load (address, load
@@ -545,6 +547,60 @@ report no operating system name, type or level, and Load needs a load address
 (the HMC does not keep the last one used).
 
 ![Customize API Settings](screenshots/94-customize-api-settings.png)
+
+## Ferrite CPCs
+
+An HMC can manage CPCs of Ferrite, an S/370 emulator with a Support Element of its
+own, beside those of HERC-SE. Add Object Definition recognizes a Ferrite SE by its
+address. The HMC translates its tasks to Ferrite's SE API (`/api/v1`).
+
+* **The CPC** runs in basic mode: it has one image, named as the CPC, and Activate
+  and Deactivate of the image are those of the CPC. Deactivate and Power-on Reset
+  end a running system after the HMC's own confirmation.
+* **Available**: Activate, Deactivate, Power-on Reset, Load, Start / Stop (All and
+  one CP), PSW Restart, Interrupt, Reset Normal / Clear, Store Status, Display of
+  registers and storage, Details, System Information, Hardware Messages, MIPS,
+  Channel Problem Determination, System I/O Configuration Analyzer, and the tasks
+  below.
+* **Media Library** shows the files of the CPC's directory, and of the SE's shared
+  library as `shared:...`; upload, download, delete, new disk volumes and new tapes.
+  It needs an SE that was started with the full path of the CPC's directory: one
+  started as `ferrite se .` cannot list its files (0.9.0-beta.3).
+* **Mount Media** mounts tapes (option `ro`) and card decks (`binary`, `noeof`) on the
+  running CPC. The file of a disk is in the CPC's device map (`emio.toml`), which is
+  read at a power-on reset.
+* **Customize Activation Profiles** has the CPC's reset profiles (the IOCDS, and the
+  load profile that Activate loads with) and load profiles. *Save these values* in the
+  Load window changes the load profile in use. A power-on reset alone does not load:
+  use Activate, or Load afterwards.
+* **Export/Import Profile Data** and **Backup / Restore Critical Data** (the
+  configuration, device map, IOCP source files, profiles and settings; not the disk
+  and tape images). A Ferrite SE keeps no such copies, so the HMC does, in `ferrite/`
+  beside its configuration, per object definition. Restore needs a deactivated CPC,
+  and keeps profiles that are not in the backup.
+* **Operating System Messages** and the **Integrated ASCII Console** are the CPC's
+  integrated 3215 console. The **Integrated 3270 Console** is a session with the
+  CPC's TN3270 server, through the SE.
+* **Load** with the load profile's own address loads by that profile, with its
+  script; another address loads from that device. An S/370 has no load parameter.
+* **Not available**, and dimmed for a Ferrite CPC: tasks that an S/370 in basic mode or
+  Ferrite does not have (image profiles, Logical Processor Add, OSA, Load from
+  Removable Media, Single Object Operations, the storage and tape subsystems,
+  activity profiles), and those the Ferrite SE has no function for yet (Configure
+  Channel Path On/Off, DASD Shadow Files, Automatic Activation, Customize Scheduled
+  Operations). Processor and channel activity are not measured. The IOCDSs, address
+  compares, altering storage and dumps are not in the HMC yet.
+* **API token**: a Ferrite SE makes its token at its first start and keeps it in the
+  file `se.token` of the CPC's directory. `ferrite se --new-token` replaces it; give
+  the HMC the new one with Change Object Definition. A Ferrite version without
+  tokens is open to whoever reaches its port: leave the API token blank.
+* A Ferrite SE listens on the loopback address unless its `cpc.toml` says otherwise,
+  and has no TLS. For an SE on another host, use an SSH port forward
+  (`ssh -N -L 19950:127.0.0.1:9950 user@host`).
+
+`examples/ferrite-test/e2e.py` tests the HMC with a Ferrite SE. It activates, loads
+and deactivates the CPC, so give it one made for tests. Set `FERRITE_SE_TOKEN` to the
+SE's API token.
 
 ## User IDs and roles
 
