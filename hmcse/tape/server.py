@@ -685,13 +685,14 @@ def main():
                     help="the library's data directory (the tape volume cache is <data>/cache)")
     ap.add_argument("--host", default="0.0.0.0")
     ap.add_argument("--port", type=int, default=9980)
+    common.add_tls_args(ap)
     ap.add_argument("--restore", metavar="FILE", help="restore a backup of the console's configuration (Cluster "
                     "Settings > Backup) and exit; then start it as usual")
     args = ap.parse_args()
     if args.restore:
         sys.exit(backup.restore_cli(args.restore, "tape", args.config, None))
     tc = TapeConsole(args.config, args.data)
-    common.run(tc.build_app(), args.host, args.port)
+    common.run(tc.build_app(), args.host, args.port, common.tls_from_args(args, args.data, "Tape library console"))
 
 
 if __name__ == "__main__":

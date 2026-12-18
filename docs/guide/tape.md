@@ -259,6 +259,19 @@ deactivation.
 HERCULES_BIN=/opt/hercules/bin/hercules python3 examples/tape-library-test/e2e.py
 ```
 
+## HTTPS
+
+`--tls` serves the console over HTTPS, with a self-signed certificate it makes
+in its data directory (`https-cert.pem`, `https-key.pem`), or with your own:
+`--tls-cert FILE --tls-key FILE`. When it starts it prints the certificate's
+SHA-256 fingerprint. On the SE, give the console's address as `https://host:port`:
+the SE pins the certificate. Leave **Certificate (SHA-256)** blank to take the
+one the console shows (compare it with the one it printed), or give it to have
+any other certificate refused at once. The SE checks the fingerprint on every
+connection; if the console's certificate changes, the SE cannot connect until
+the definition is changed with the new fingerprint. Over HTTPS the attachment
+keys, the logon passwords and the volumes' data are encrypted.
+
 ## Backing up the console
 
 **Cluster Settings > Download Backup** (Administrator), or `GET /api/backup`,

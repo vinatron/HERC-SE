@@ -37,6 +37,8 @@ import time
 import aiohttp
 from aiohttp import web
 
+from .. import tls
+
 STORAGE_CUS = {"2107", "2105", "1750"}          # DS8000, ESS, DS6000 control unit types
 # control unit types that are a storage system's only when it says so (a
 # RAMAC 2 Array's 3990 LCUs and 6310 for its 9336 volumes); other devices on
@@ -127,7 +129,7 @@ class StorageSystems:
             st = self.state[name]
             try:
                 async with self.http.ws_connect(self._ws(c["url"]) + "/api/attach/events", headers=self._headers(c),
-                                                heartbeat=30) as ws:
+                                                heartbeat=30, ssl=tls.client_ssl(c)) as ws:
                     delay = 2
                     async for msg in ws:
                         if msg.type != aiohttp.WSMsgType.TEXT:
@@ -200,7 +202,7 @@ class StorageSystems:
         st["tunnels"] += 1
         try:
             async with self.http.ws_connect(self._ws(c["url"]) + "/api/attach/tunnel", headers=self._headers(c),
-                                            heartbeat=30, max_msg_size=1 << 22) as ws:
+                                            heartbeat=30, max_msg_size=1 << 22, ssl=tls.client_ssl(c)) as ws:
                 async def up():
                     while True:
                         data = await reader.read(65536)
@@ -326,7 +328,7 @@ class StorageSystems:
         for name, c in sorted(self.cfg.items()):
             st = self.state.get(name, {})
             i = st.get("info") or {}
-            out.append({"name": name, "url": c["url"], "chpids": c.get("chpids", []), "port": c.get("port"),
+            out.append({"name": name, "url": c["url"], "fingerprint": c.get("fingerprint", ""), "chpids": c.get("chpids", []), "port": c.get("port"),
                         "connected": bool(st.get("connected")), "error": st.get("error", ""),
                         "since": st.get("since"), "tunnels": st.get("tunnels", 0),
                         "image_id": i.get("image_id"), "system_name": i.get("name"), "host": i.get("host"),
@@ -356,7 +358,8 @@ class StorageSystems:
         old = self.cfg.get(name, {})
         url = str(body.get("url") or old.get("url") or "").strip().rstrip("/")
         if not re.match(r"^https?://[^\s/]+(:\d+)?$", url):
-            return web.json_response({"error": "Give the storage console's address as http://host:port"}, status=400)
+            return web.json_response({"error": "Give the storage console's address as http://host:port "
+                                               "or https://host:port"}, status=400)
         key = str(body.get("key") or "").strip() or old.get("key", "")
         if not key:
             return web.json_response({"error": "Give the host connection's attachment key"}, status=400)
@@ -367,9 +370,18 @@ class StorageSystems:
             if not re.match(r"^[0-9A-F]{1,2}$", ch):
                 return web.json_response({"error": f"{ch} is not a CHPID (two hexadecimal digits)"}, status=400)
             chpids.append(ch.zfill(2))
-        # check the address and key before saving them
+        # check the address and key before saving them; an https:// console's
+        # certificate is pinned: given, kept, or seen now
+        try:
+            fp = await tls.pin(url, str(body.get("fingerprint") or ""), old)
+        except ValueError as e:
+            return web.json_response({"error": str(e)}, status=400)
+        except (OSError, asyncio.TimeoutError) as e:
+            return web.json_response({"error": f"Could not reach the storage console at {url}: {e or type(e).__name__}"},
+                                     status=400)
         try:
             async with self.http.get(url + "/api/attach/info", headers={"Authorization": f"Bearer {key}"},
+                                     ssl=tls.client_ssl({"url": url, "fingerprint": fp}),
                                      timeout=aiohttp.ClientTimeout(total=15)) as r:
                 if r.status == 401:
                     return web.json_response({"error": "The storage system refused the attachment key"}, status=400)
@@ -383,13 +395,15 @@ class StorageSystems:
             if other != name and set(chpids) & set(c.get("chpids", [])):
                 return web.json_response({"error": f"CHPID {sorted(set(chpids) & set(c.get('chpids', [])))[0]} is "
                                                    f"already cabled to storage system {other}"}, status=400)
-        self.cfg[name] = {"url": url, "key": key, "chpids": sorted(set(chpids)), "port": old.get("port")}
+        self.cfg[name] = {"url": url, "key": key, "chpids": sorted(set(chpids)), "port": old.get("port"),
+                          **({"fingerprint": fp} if fp else {})}
         self.se.config.save()
         await self._start_one(name)
         self.se.console.log_event(user, f"{'Changed' if old else 'Defined'} storage system {name} "
                                         f"({info.get('image_id')}, {url})")
         await self.se._emit({"type": "storage_systems"})
-        return web.json_response({"ok": True, "image_id": info.get("image_id"), "volumes": len(info.get("volumes", []))})
+        return web.json_response({"ok": True, "image_id": info.get("image_id"), "volumes": len(info.get("volumes", [])),
+                                  **({"fingerprint": fp} if fp else {})})
 
     async def delete(self, request):
         user = self._check(request, "storage_systems_change")

@@ -643,6 +643,7 @@ def main():
     ap.add_argument("--model", choices=sorted(MODELS), default=None,
                     help="the storage system model, chosen when it is set up (default ds8884); a configured "
                          "storage system keeps its model")
+    common.add_tls_args(ap)
     ap.add_argument("--restore", metavar="FILE", help="restore a backup of the console's configuration (GET /api/backup, "
                     "Settings > Backup) and exit; then start it as usual")
     args = ap.parse_args()
@@ -652,7 +653,7 @@ def main():
         sc = StorageConsole(args.config, args.data, args.model)
     except DSError as e:
         raise SystemExit(f"{e.code} {e.text}")
-    common.run(sc.build_app(), args.host, args.port)
+    common.run(sc.build_app(), args.host, args.port, common.tls_from_args(args, args.data, "Storage console"))
 
 
 if __name__ == "__main__":

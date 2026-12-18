@@ -47,7 +47,13 @@ class Client:
         self.base = base.rstrip("/")
         self.token = token
         self.status = 0
-        self.op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+        handlers = [urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar())]
+        if self.base.startswith("https://"):
+            import ssl
+            ctx = ssl.create_default_context()
+            ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE      # the consoles' self-signed certificates
+            handlers.append(urllib.request.HTTPSHandler(context=ctx))
+        self.op = urllib.request.build_opener(*handlers)
 
     def __call__(self, method, path, body=None, ok=(200,), raw=None, headers=None):
         data = raw if raw is not None else (json.dumps(body).encode() if body is not None else None)
@@ -151,7 +157,7 @@ class Console:
         self.kind, self.dir = kind, os.path.join(folder, f"{kind}-{free_port()}")
         os.makedirs(self.dir)
         self.port = free_port()
-        self.url = f"http://127.0.0.1:{self.port}"
+        self.url = f"{'https' if '--tls' in args else 'http'}://127.0.0.1:{self.port}"
         self.log = os.path.join(self.dir, "console.log")
         cmd = [sys.executable, "-m", self.MODULES[kind], "--port", str(self.port), "--config", os.path.join(self.dir, "c.json")]
         if kind != "hmc":

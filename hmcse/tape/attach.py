@@ -33,6 +33,8 @@ import time
 import aiohttp
 from aiohttp import web
 
+from .. import tls
+
 
 NAME_RE = re.compile(r"^[A-Z0-9][A-Z0-9_-]{0,7}$")
 FILE_RE = re.compile(r"^tl:([A-Za-z0-9][A-Za-z0-9_-]{0,7})/(?:VTD)?([0-9A-Fa-f]{1,3})$")
@@ -164,7 +166,7 @@ class TapeLibraries:
             c, st = self.cfg[name], self.state[name]
             try:
                 url = re.sub(r"^http", "ws", c["url"].rstrip("/")) + "/api/attach/events"
-                async with self.http.ws_connect(url, headers=self._headers(c), heartbeat=30) as ws:
+                async with self.http.ws_connect(url, headers=self._headers(c), heartbeat=30, ssl=tls.client_ssl(c)) as ws:
                     delay = 2
                     async for msg in ws:
                         if msg.type != aiohttp.WSMsgType.TEXT:
@@ -196,7 +198,7 @@ class TapeLibraries:
 
     async def _call(self, name: str, method: str, path: str, **kw):
         c = self.cfg[name]
-        async with self.http.request(method, c["url"].rstrip("/") + path, headers=self._headers(c),
+        async with self.http.request(method, c["url"].rstrip("/") + path, headers=self._headers(c), ssl=tls.client_ssl(c),
                                      timeout=aiohttp.ClientTimeout(total=600), **kw) as r:
             if r.content_type == "application/json":
                 body = await r.json()
@@ -591,7 +593,8 @@ class TapeLibraries:
             mine = [dict(drive=vtd(int(k.split("/")[1])), **{x: m[x] for x in ("volser", "image", "devnum", "since")})
                     for k, m in sorted(self.mounts.items()) if k.split("/")[0] == name]
             drives = sorted({(img, dv, vtd(b[1])) for img, bs in self.bindings.items() for dv, b in bs.items() if b[0] == name})
-            out.append({"automount": self.automount, "name": name, "url": c["url"], "chpids": c.get("chpids", []), "connected": bool(st.get("connected")),
+            out.append({"automount": self.automount, "name": name, "url": c["url"], "fingerprint": c.get("fingerprint", ""),
+                        "chpids": c.get("chpids", []), "connected": bool(st.get("connected")),
                         "error": st.get("error", ""), "since": st.get("since"), "library": i.get("library"),
                         "library_id": i.get("library_id"), "mtm": i.get("mtm"), "host": i.get("host"),
                         "categories": i.get("categories", {}), "volumes": i.get("volumes"), "mounted": mine,
@@ -623,7 +626,8 @@ class TapeLibraries:
         old = self.cfg.get(name, {})
         url = str(body.get("url") or old.get("url") or "").strip().rstrip("/")
         if not re.match(r"^https?://[^\s/]+(:\d+)?$", url):
-            return web.json_response({"error": "Give the tape library console's address as http://host:port"}, status=400)
+            return web.json_response({"error": "Give the tape library console's address as http://host:port "
+                                               "or https://host:port"}, status=400)
         key = str(body.get("key") or "").strip() or old.get("key", "")
         if not key:
             return web.json_response({"error": "Give the host attachment's key"}, status=400)
@@ -635,7 +639,16 @@ class TapeLibraries:
                 return web.json_response({"error": f"{ch} is not a CHPID (two hexadecimal digits)"}, status=400)
             chpids.append(ch.zfill(2))
         try:
+            # an https:// console's certificate is pinned: given, kept, or seen now
+            fp = await tls.pin(url, str(body.get("fingerprint") or ""), old)
+        except ValueError as e:
+            return web.json_response({"error": str(e)}, status=400)
+        except (OSError, asyncio.TimeoutError) as e:
+            return web.json_response({"error": f"Could not reach the tape library console at {url}: {e or type(e).__name__}"},
+                                     status=400)
+        try:
             async with self.http.get(url + "/api/attach/info", headers={"Authorization": f"Bearer {key}"},
+                                     ssl=tls.client_ssl({"url": url, "fingerprint": fp}),
                                      timeout=aiohttp.ClientTimeout(total=15)) as r:
                 if r.status == 401:
                     return web.json_response({"error": "The tape library refused the attachment key"}, status=400)
@@ -649,12 +662,13 @@ class TapeLibraries:
             if other != name and set(chpids) & set(c.get("chpids", [])):
                 return web.json_response({"error": f"CHPID {sorted(set(chpids) & set(c.get('chpids', [])))[0]} is "
                                                    f"already cabled to tape library {other}"}, status=400)
-        self.cfg[name] = {"url": url, "key": key, "chpids": sorted(set(chpids))}
+        self.cfg[name] = {"url": url, "key": key, "chpids": sorted(set(chpids)), **({"fingerprint": fp} if fp else {})}
         self.se.config.save()
         self._start_one(name)
         self.se.console.log_event(user, f"{'Changed' if old else 'Defined'} tape library {name} ({info.get('library')}, {url})")
         await self.se._emit({"type": "tape_libraries"})
-        return web.json_response({"ok": True, "library": info.get("library"), "library_id": info.get("library_id")})
+        return web.json_response({"ok": True, "library": info.get("library"), "library_id": info.get("library_id"),
+                                  **({"fingerprint": fp} if fp else {})})
 
     async def delete(self, request):
         user = self._check(request, "tape_libraries_change")

@@ -4076,22 +4076,25 @@ async function storageSystemsWindow(sel) {
       const url = h("input", { type: "text", value: x ? x.url : "http://", style: { width: "100%" } });
       const key = h("input", { type: "password", placeholder: x ? "(unchanged)" : "", style: { width: "100%" } });
       const chpids = h("input", { type: "text", value: x ? x.chpids.join(" ") : "", placeholder: "for example 40 41 (blank: any)" });
+      // an https:// console's certificate: blank takes the one it shows (compare it with the one the console printed)
+      const fp = h("input", { type: "text", value: "", placeholder: x && x.fingerprint ? `kept: ${x.fingerprint.slice(0, 23)}...` : "https:// only; blank: the console's own", style: { width: "100%", fontFamily: "monospace" } });
       const err = h("div", { class: "error" });
       const w = WM.create({
-        title: x ? `Change Storage System ${x.name}` : "Add Storage System", width: 580, height: 340, icon: ICONS.storageSys,
+        title: x ? `Change Storage System ${x.name}` : "Add Storage System", width: 580, height: 370, icon: ICONS.storageSys,
         content: (c) => c.append(
           h("p", {}, "The storage console's address, and the attachment key of a host connection for this CPC (the storage system's Hosts page, mkhostconnect, or its console's host or channel attachment panel). The CHPIDs are the channels cabled to it: in IOCP Mode, DASD devices reached over them on its control units (2107 for a DS8884, 2105 for an ESS 2105, 3990 and 6310 for a RAMAC 2) are its volumes (CUADD + UNITADD)."),
           h("div", { class: "form" }, ...field("Name", name, "used in device files: ds8k:NAME/LLVV"), ...field("Storage console", url),
-            ...field("Attachment key", key), ...field("CHPIDs", chpids)),
+            ...field("Attachment key", key), ...field("CHPIDs", chpids), ...field("Certificate (SHA-256)", fp)),
           err, h("div", { style: { flex: 1 } }),
           h("div", { class: "buttons right" }, h("button", { class: "default", onclick: go }, x ? "Change" : "Add"), h("button", { onclick: () => w.close() }, "Cancel"))),
       });
       async function go() {
         err.textContent = "Contacting the storage system...";
         try {
-          const r = await api("PUT", `${path}/${encodeURIComponent(name.value.trim().toUpperCase())}`, { url: url.value, key: key.value, chpids: chpids.value });
+          const r = await api("PUT", `${path}/${encodeURIComponent(name.value.trim().toUpperCase())}`, { url: url.value, key: key.value, chpids: chpids.value, fingerprint: fp.value });
           w.close();
-          messageBox(T, `Storage system ${name.value.trim().toUpperCase()} (${r.image_id}) gives this CPC ${r.volumes} volume${r.volumes === 1 ? "" : "s"}. Partitions get them when they are activated.`);
+          messageBox(T, `Storage system ${name.value.trim().toUpperCase()} (${r.image_id}) gives this CPC ${r.volumes} volume${r.volumes === 1 ? "" : "s"}. Partitions get them when they are activated.`
+            + (r.fingerprint ? `\n\nIts certificate is pinned: SHA-256 ${r.fingerprint}. Compare it with the one the storage console printed when it started.` : ""));
           chosen = { name: name.value.trim().toUpperCase() };
           fill();
         } catch (e) { err.textContent = e.message; }
@@ -4203,22 +4206,25 @@ async function tapeLibrariesWindow(sel) {
       const url = h("input", { type: "text", value: x ? x.url : "http://", style: { width: "100%" } });
       const key = h("input", { type: "password", placeholder: x ? "(unchanged)" : "", style: { width: "100%" } });
       const chpids = h("input", { type: "text", value: x ? x.chpids.join(" ") : "", placeholder: "for example 50 51 (blank: any)" });
+      // an https:// console's certificate: blank takes the one it shows (compare it with the one the console printed)
+      const fp = h("input", { type: "text", value: "", placeholder: x && x.fingerprint ? `kept: ${x.fingerprint.slice(0, 23)}...` : "https:// only; blank: the console's own", style: { width: "100%", fontFamily: "monospace" } });
       const err = h("div", { class: "error" });
       const w = WM.create({
-        title: x ? `Change Tape Library ${x.name}` : "Add Tape Library", width: 580, height: 340, icon: ICONS.tapeLib,
+        title: x ? `Change Tape Library ${x.name}` : "Add Tape Library", width: 580, height: 370, icon: ICONS.tapeLib,
         content: (c) => c.append(
           h("p", {}, "The tape library console's address, and the attachment key of a host attachment for this CPC (the library's Settings > Host Attachments). The CHPIDs are the channels cabled to it: in IOCP Mode, tape devices on a 3490 control unit reached over them are its virtual drives (CUADD x 16 + UNITADD: VTD000-VTD0FF)."),
           h("div", { class: "form" }, ...field("Name", name, "used in device files: tl:NAME/VTDnnn"), ...field("Tape library console", url),
-            ...field("Attachment key", key), ...field("CHPIDs", chpids)),
+            ...field("Attachment key", key), ...field("CHPIDs", chpids), ...field("Certificate (SHA-256)", fp)),
           err, h("div", { style: { flex: 1 } }),
           h("div", { class: "buttons right" }, h("button", { class: "default", onclick: go }, x ? "Change" : "Add"), h("button", { onclick: () => w.close() }, "Cancel"))),
       });
       async function go() {
         err.textContent = "Contacting the tape library...";
         try {
-          const r = await api("PUT", `${path}/${encodeURIComponent(name.value.trim().toUpperCase())}`, { url: url.value, key: key.value, chpids: chpids.value });
+          const r = await api("PUT", `${path}/${encodeURIComponent(name.value.trim().toUpperCase())}`, { url: url.value, key: key.value, chpids: chpids.value, fingerprint: fp.value });
           w.close();
-          messageBox(T, `Tape library ${name.value.trim().toUpperCase()} (${r.library}, library ID ${r.library_id}) is attached.`);
+          messageBox(T, `Tape library ${name.value.trim().toUpperCase()} (${r.library}, library ID ${r.library_id}) is attached.`
+            + (r.fingerprint ? `\n\nIts certificate is pinned: SHA-256 ${r.fingerprint}. Compare it with the one the tape library console printed when it started.` : ""));
           chosen = { name: name.value.trim().toUpperCase() };
           fill();
         } catch (e) { err.textContent = e.message; }

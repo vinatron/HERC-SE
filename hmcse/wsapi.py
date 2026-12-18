@@ -44,7 +44,7 @@ import uuid
 
 from aiohttp import web
 
-from . import __version__
+from . import __version__, tls
 from .common import check_password, permits, user_roles
 
 API_MAJOR, API_MINOR = 2, 37
@@ -142,22 +142,13 @@ class WebServicesAPI:
     def _ssl(self) -> ssl.SSLContext:
         cert, key = self.cert, self.key
         if not cert:
-            base = os.path.dirname(os.path.abspath(self.hmc.config.path))
-            cert, key = os.path.join(base, "ws-api-cert.pem"), os.path.join(base, "ws-api-key.pem")
-            if not (os.path.exists(cert) and os.path.exists(key)):
-                # A self-signed certificate, as an HMC has until one is
-                # assigned in Certificate Management.
-                name = socket.gethostname()
-                r = subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "3650",
-                                    "-subj", f"/CN={name}", "-addext", f"subjectAltName=DNS:{name},DNS:localhost,IP:127.0.0.1",
-                                    "-keyout", key, "-out", cert], capture_output=True, text=True)
-                if r.returncode:
-                    raise RuntimeError("openssl could not make the API's certificate: " + (r.stderr.strip().splitlines() or ["?"])[-1])
-                os.chmod(key, 0o600)
-        ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
-        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
-        ctx.load_cert_chain(cert, key)
-        return ctx
+            # A self-signed certificate, as an HMC has until one is assigned
+            # in Certificate Management.
+            try:
+                cert, key = tls.self_signed(os.path.dirname(os.path.abspath(self.hmc.config.path)), "ws-api")
+            except RuntimeError as e:
+                raise RuntimeError(str(e).replace("the certificate", "the API's certificate"))
+        return tls.server_context(cert, key)
 
     async def start(self):
         if self.runner or not self.cfg["enabled"]:
