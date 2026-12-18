@@ -20,7 +20,7 @@ pytestmark = pytest.mark.browser
 def test_tape_management_interface(consoles):
     c = consoles("tape")
     c.setup_admin()
-    checked(run_node("tape_mi.js", env={"URL": c.url, "PASSWORD": PASSWORD}), 19)
+    checked(run_node("tape_mi.js", env={"URL": c.url, "PASSWORD": PASSWORD}), 20)
 
 
 def test_tape_service_console(consoles):

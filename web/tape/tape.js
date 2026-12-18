@@ -764,7 +764,10 @@ PAGES.clusterset = () => {
       <span class="k">Log out after inactivity</span><span>${y.logout_minutes} minutes</span>
       <span class="k">Tape volume cache size</span><span>${bytes(S.summary.cache_size)} (shown in Cluster Summary; the directory can hold what its file system holds)</span>
       <span class="k">Login message</span><span style="white-space:pre-wrap">${esc(y.login_message || "-")}</span></div>
-    <div class="bar" style="margin-top:12px"><button class="btn pri" id="m">Modify</button></div>`);
+    <div class="bar" style="margin-top:12px"><button class="btn pri" id="m">Modify</button>
+      <button class="btn" id="bk" title="The console's configuration: users, hosts and their attachment keys, categories, constructs, the volume definitions and the physical library (not the volumes' contents). Restore it with tape.sh --restore FILE while the console is stopped.">Download Backup</button></div>
+    <p class="sub" style="margin-top:8px">A backup holds password hashes and attachment keys: keep it as safely as the console itself.</p>`);
+  $("#bk").onclick = () => (can("settings") ? (location.href = "/api/backup") : denied());
   $("#m").onclick = () => (can("settings") ? dialog("Cluster Settings", field("Log out after inactivity (minutes)", `<input type="number" name="t" min="5" max="1440" value="${y.logout_minutes}">`)
     + field("Tape volume cache size (GiB)", `<input type="number" name="c" min="1" value="${Math.round(S.summary.cache_size / (1 << 30))}">`)
     + field("Login message", `<textarea name="m" rows="4">${esc(y.login_message)}</textarea>`) + `<div class="err"></div>`,

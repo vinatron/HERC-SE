@@ -20,6 +20,14 @@ Here a backup is one gzip-compressed tar archive:
   data/...        an SE's OSA/SF and OSA-ICC configurations and its saved
                   profile data
 
+The configuration includes an SE's storage system and tape library
+definitions (addresses, attachment keys, CHPIDs); the tape volumes its
+partitions hold now are left out, and kept by a restore. The tape library
+and storage consoles back up their configuration the same way (kind "tape"
+and "storage", downloaded by their administrator, restored with --restore):
+users, hosts and their attachment keys, categories, constructs, pools and
+the volume definitions, not the volumes' contents.
+
 Media Library volumes, OSA traces and the generated hercules.cnf files are
 not critical data and are left out.  Each backup is kept on the console's
 own disk (the newest KEEP), and can be downloaded: the download is the
@@ -55,6 +63,12 @@ MAX_ARCHIVE = 64 << 20
 ID_RE = re.compile(r"^(se|hmc|ferrite)-\d{8}-\d{6}$")
 # Data files of an SE that are critical data, relative to its data directory.
 SE_DATA = ["oat/*.json", "oat/*.oat", "osc/*.json", "profile_data/*.json"]
+# Configuration keys that are the console's state now, not critical data: not
+# backed up, and kept as they are by a restore (an SE's tape mounts: the
+# volumes its partitions hold, which it must still give back).
+RUNTIME_KEYS = ("tape_mounts",)
+KINDS = {"se": "a Support Element", "hmc": "a Hardware Management Console", "ferrite": "a Ferrite CPC",
+         "tape": "a tape library console", "storage": "a storage console"}
 
 
 def _error(status, text):
@@ -75,6 +89,7 @@ def make(kind: str, config: dict, data_dir: str | None, meta: dict) -> tuple[byt
                             and os.path.getsize(full) <= MAX_FILE:
                         with open(full, "rb") as f:
                             files[f"{folder}/{name}"] = f.read()
+    config = {k: v for k, v in config.items() if k not in RUNTIME_KEYS}
     manifest = dict(meta, format=FORMAT, version=VERSION, kind=kind, created=time.time(),
                     program=f"HERC-SE {__version__}", files=sorted(files))
     buf = io.BytesIO()
@@ -118,10 +133,8 @@ def read(blob: bytes, kind: str) -> tuple[dict, dict, dict]:
         if int(manifest.get("version") or 0) > VERSION:
             raise ValueError("The backup was made by a newer version of HERC-SE")
         if manifest.get("kind") != kind:
-            what = {"se": "a Support Element", "hmc": "a Hardware Management Console",
-                    "ferrite": "a Ferrite CPC"}
-            raise ValueError(f"This is a backup of {what.get(manifest.get('kind'), 'another console')}, "
-                             f"not of {what[kind]}")
+            raise ValueError(f"This is a backup of {KINDS.get(manifest.get('kind'), 'another console')}, "
+                             f"not of {KINDS[kind]}")
         if not isinstance(config, dict):
             raise ValueError("The backup's configuration is not readable")
         if kind == "se":
@@ -163,6 +176,12 @@ def restore_offline(path: str, kind: str, config_path: str, data_dir: str | None
     """--restore: put a backup in place before the console starts."""
     with open(path, "rb") as f:
         manifest, config, files = read(f.read(), kind)
+    try:
+        with open(config_path) as f:
+            old = json.load(f)
+    except (OSError, ValueError):
+        old = {}
+    config.update({k: old[k] for k in RUNTIME_KEYS if k in old})
     os.makedirs(os.path.dirname(os.path.abspath(config_path)), exist_ok=True)
     tmp = config_path + ".tmp"
     with open(tmp, "w") as f:
@@ -321,13 +340,17 @@ class SEBackup:
         if any(i.running for i in self.se.images.values()) or self.se.reset.busy:
             return _error(409, "Deactivate the CPC before restoring its critical data")
         token = self.se.config.data.get("api_token")
+        keep = {k: self.se.config.data[k] for k in RUNTIME_KEYS if k in self.se.config.data}
         self.se.config.data.clear()
         self.se.config.data.update(config)
+        self.se.config.data.update(keep)
         if token:
             self.se.config.data["api_token"] = token
         self.se.config.save()
         put_files(self.se.data_dir, files)
         self.se.reload_images()
+        await self.se.storage.reload()      # the restored storage systems and tape libraries
+        self.se.tape.reload()
         when = time.strftime("%Y-%m-%d %H:%M", time.localtime(manifest.get("created", 0)))
         text = f"Restored the critical data of CPC {name} from the backup of {when}"
         self.se.console.log_event(user, text)

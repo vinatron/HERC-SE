@@ -137,6 +137,16 @@ class TapeLibraries:
         if self.http:
             await self.http.close()
 
+    def reload(self):
+        """After the definitions were replaced (Restore Critical Data): the
+        connections follow them."""
+        for name in list(self.tasks):
+            if name not in self.cfg:
+                self.tasks.pop(name).cancel()
+                self.state.pop(name, None)
+        for name in list(self.cfg):
+            self._start_one(name)
+
     def _start_one(self, name: str):
         self.state.setdefault(name, {"connected": False, "info": None, "error": "", "since": None})
         old = self.tasks.pop(name, None)

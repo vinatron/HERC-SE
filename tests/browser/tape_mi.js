@@ -7,7 +7,7 @@ const { URL, PASSWORD } = process.env;
 
 run(async (keep) => {
   const b = keep(await browser());
-  const ctx = await b.newContext({ viewport: { width: 1440, height: 900 } });
+  const ctx = await b.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
   const p = watch(await ctx.newPage(), "MI");
   await p.goto(URL + "/");
   await p.waitForSelector(".card [name=user]");
@@ -69,6 +69,10 @@ run(async (keep) => {
   check("event bell opens Events", (await p.textContent(".page h3")).trim() === "Events");
   await p.click('#top .crumb a[data-p="grid"]'); await p.waitForTimeout(300);
   check("Grid Summary", /Online/.test(await p.$eval("#gr0", (x) => x.innerText)));
+
+  await go("settings", "clusterset");
+  const [dl] = await Promise.all([p.waitForEvent("download"), p.click("#bk")]);
+  check("Download Backup", /\.tar\.gz$/.test(dl.suggestedFilename()), dl.suggestedFilename());
 
   // a read-only user may look, not change
   await go("access", "users");

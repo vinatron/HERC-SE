@@ -1186,7 +1186,10 @@ PAGES.prefs = (p) => {
     <label>Login message:</label><textarea name="msg" rows="4" ${can(...ADMIN) ? "" : "disabled"}>${esc(s.login_message)}</textarea>
     <span class="hint">Shown on the logon page.</span>
     <label>Log out after:</label><span><input type="number" name="min" min="5" max="1440" value="${s.logout_minutes}" style="min-width:90px" ${can(...ADMIN) ? "" : "disabled"}> minutes without activity</span>
-    <span></span><span><button class="btn sv" ${can(...ADMIN) ? "" : "disabled"}>Save</button> <span class="res"></span></span></div>`;
+    <span></span><span><button class="btn sv" ${can(...ADMIN) ? "" : "disabled"}>Save</button> <span class="res"></span></span>
+    <label>Backup:</label><span><button class="btn bk" ${can(...ADMIN) ? "" : "disabled"}>Download Backup</button></span>
+    <span></span><span class="hint">The console's configuration: users, pools, volume definitions, hosts and their attachment keys (not the volumes' contents). Restore it with storage.sh --restore FILE while the console is stopped. It holds password hashes and keys: keep it safe.</span></div>`;
+  $(".bk", p).onclick = () => { location.href = "/api/backup"; };
   $(".sv", p).onclick = async () => {
     try {
       await api("/api/settings", { method: "PUT", body: { login_message: $("[name=msg]", p).value, logout_minutes: +$("[name=min]", p).value } });

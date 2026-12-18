@@ -34,12 +34,13 @@ import asyncio
 import json
 import os
 import secrets
+import sys
 import tempfile
 import time
 
 from aiohttp import web
 
-from .. import common
+from .. import backup, common
 from ..common import BrowserWebSocket, ConfigFile, Hub
 from .model import CONSTRUCTS, DRIVES, MTM, ROLE_CAN, ROLES, Library, TLError, drive_name
 from .service import Service
@@ -296,6 +297,18 @@ class TapeConsole:
 
     async def cluster_state(self, request):
         return await self._op(request, "settings", lambda s, b: self.lib.set_cluster_state(str(b.get("state", "")), s["user"]))
+
+    async def backup(self, request):
+        """The console's configuration as a backup (users, hosts and their
+        keys, categories, constructs, volume definitions, the physical
+        library; not the volumes' contents): restored with
+        tape.sh --restore FILE while the console is stopped."""
+        s = self.require(request, "settings")
+        blob, _ = backup.make("tape", self.config.data, None, {"by": s["user"], "console_name": self.d["name"]})
+        self.lib.event("info", f"Configuration backed up by {s['user']}", s["user"])
+        self.lib.save()
+        return web.Response(body=blob, content_type="application/gzip", headers={
+            "Content-Disposition": f'attachment; filename="{self.d["name"]}-{time.strftime("%Y%m%d-%H%M%S")}.tar.gz"'})
 
     async def cluster_csv(self, request):
         """Cluster Summary: the cluster's information as a CSV file."""
@@ -639,6 +652,7 @@ class TapeConsole:
         r.add_post("/api/drives/assign", self.drive_assign)
         r.add_put("/api/cluster/state", self.cluster_state)
         r.add_get("/api/cluster/csv", self.cluster_csv)
+        r.add_get("/api/backup", self.backup)
         r.add_post("/api/drives/{drive}/mount", self.drive_mount)
         r.add_post("/api/drives/{drive}/demount", self.drive_demount)
         r.add_post("/api/users", self.user_add)
@@ -671,7 +685,11 @@ def main():
                     help="the library's data directory (the tape volume cache is <data>/cache)")
     ap.add_argument("--host", default="0.0.0.0")
     ap.add_argument("--port", type=int, default=9980)
+    ap.add_argument("--restore", metavar="FILE", help="restore a backup of the console's configuration (Cluster "
+                    "Settings > Backup) and exit; then start it as usual")
     args = ap.parse_args()
+    if args.restore:
+        sys.exit(backup.restore_cli(args.restore, "tape", args.config, None))
     tc = TapeConsole(args.config, args.data)
     common.run(tc.build_app(), args.host, args.port)
 

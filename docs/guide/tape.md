@@ -259,6 +259,24 @@ deactivation.
 HERCULES_BIN=/opt/hercules/bin/hercules python3 examples/tape-library-test/e2e.py
 ```
 
+## Backing up the console
+
+**Cluster Settings > Download Backup** (Administrator), or `GET /api/backup`,
+gives a `.tar.gz` of the console's configuration: users, hosts and their
+attachment keys, categories, constructs, the volume definitions and the
+physical library (not the volumes' contents, which are in the cache and
+cartridge directories). To restore it, stop the console and run
+
+```sh
+./tape.sh --restore BACKUP.tar.gz --config ~/.hmcse/tape_config.json
+```
+
+then start it as usual. Keep the backup as safely as the console: it holds
+password hashes and attachment keys. A CPC's tape library definitions are in
+the SE's own Backup Critical Data; the volumes its partitions hold at the time
+are not (they are state, not configuration), and a restore keeps the SE's
+current ones.
+
 ## Messages
 
 The tape library console's messages are **TLnnnnE**; the SE's automatic mounts

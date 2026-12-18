@@ -34,7 +34,7 @@ import time
 import aiohttp
 from aiohttp import web
 
-from .. import common
+from .. import backup, common
 from ..hercules import end_orphans
 from ..common import BrowserWebSocket, ConfigFile, Hub
 from . import dscli
@@ -322,6 +322,18 @@ class StorageConsole:
         self.storage.save()
         return web.json_response({"ok": not rc, "rc": rc, "results": out})
 
+    async def backup(self, request):
+        """The console's configuration as a backup (users, hosts and their
+        keys, pools, volume definitions; not the volumes' contents):
+        restored with storage.sh --restore FILE while the console is stopped."""
+        s = self.require(request, {"admin"})
+        blob, _ = backup.make("storage", self.storage.config.data, None, {
+            "by": s["user"], "console_name": self.storage.image_id})
+        self.storage.event("info", f"Configuration backed up by {s['user']}", s["user"])
+        name = f"{self.storage.m['label'].split()[0]}-{time.strftime('%Y%m%d-%H%M%S')}.tar.gz"
+        return web.Response(body=blob, content_type="application/gzip",
+                            headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
     async def settings(self, request):
         s = self.require(request, {"admin"})
         body = await request.json()
@@ -604,6 +616,7 @@ class StorageConsole:
         r.add_post("/api/dscli", self.run_dscli)
         r.add_get("/api/events", self.events_ws)
         r.add_put("/api/settings", self.settings)
+        r.add_get("/api/backup", self.backup)
         r.add_get("/api/hosts/{id}/key", self.host_key)
         r.add_get("/api/attach/info", self.attach_get)
         r.add_get("/api/attach/events", self.attach_events)
@@ -630,7 +643,11 @@ def main():
     ap.add_argument("--model", choices=sorted(MODELS), default=None,
                     help="the storage system model, chosen when it is set up (default ds8884); a configured "
                          "storage system keeps its model")
+    ap.add_argument("--restore", metavar="FILE", help="restore a backup of the console's configuration (GET /api/backup, "
+                    "Settings > Backup) and exit; then start it as usual")
     args = ap.parse_args()
+    if args.restore:
+        sys.exit(backup.restore_cli(args.restore, "storage", args.config, None))
     try:
         sc = StorageConsole(args.config, args.data, args.model)
     except DSError as e:

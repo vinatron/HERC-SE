@@ -1018,6 +1018,23 @@ mkhostconnect -profile "IBM System z - FICON" -host CPC1 cpc1
 LCU 80's volumes are in pool P0 (even), LCU 81's in P1 (odd). Each base volume
 of LCU 80 gets two aliases, numbered down from 80FF.
 
+## Backing up the console
+
+The console's configuration can be backed up: users, pools, volume
+definitions, hosts and their attachment keys (not the volumes' contents,
+which are in the pool directories). **GUI Preferences > Download Backup**
+(Administrator), or `GET /api/backup`, gives a `.tar.gz`. To restore it, stop
+the console and run
+
+```sh
+./storage.sh --restore BACKUP.tar.gz --config ~/.hmcse/storage_config.json
+```
+
+then start it as usual. A backup of another kind of console is refused. The
+backup holds password hashes and attachment keys: keep it as safely as the
+console. A CPC's storage system definitions are in the SE's own Backup
+Critical Data.
+
 ## Messages and limits
 
 ### Where messages appear

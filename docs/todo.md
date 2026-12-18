@@ -12,7 +12,7 @@ suggestion: the first group protects what already exists.
 | R2 | ~~done 2026-12-18: `.github/workflows/tests.yml` (fast and browser tiers on every push and PR, hercules tier nightly and on demand)~~ **CI**: a GitHub Actions workflow that runs the tests that need no Hercules (DSCLI and model rules, tape API, JS syntax, message list stable), and a nightly or manual job with Hercules | Catches regressions in PRs |
 | R3 | ~~done 2026-12-18: given back at restart (also unfinished mounts), stale copies deleted; orphaned Hercules processes of SEs, storage consoles and HMCs ended at start; `tests/test_tape_recovery.py`~~ **SE restart recovery for tape**: on SE start, give back (upload when changed) the volumes left in `tapecache` by an SE that stopped without shutting down, and tell the library | A crash today leaves the volume mounted at the library until an operator unmounts it |
 | R4 | **HTTPS for the storage and tape consoles** (as the HMC's Web Services API has), so attachment keys and passwords do not cross the network in clear | Security |
-| R5 | **Backup / Restore Critical Data** to include the SE's storage system and tape library definitions (and a way to back up the consoles' own configurations) | They are not in the backup yet |
+| R5 | ~~done 2026-12-18: definitions were already in the SE's backup; now without the tape mounts, applied at once after a restore, and the tape and storage consoles have their own backups and --restore; `tests/test_backup.py`~~ **Backup / Restore Critical Data** to include the SE's storage system and tape library definitions (and a way to back up the consoles' own configurations) | They are not in the backup yet |
 
 ## 2. Tape library (after T5-T11)
 

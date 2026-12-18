@@ -93,6 +93,16 @@ class StorageSystems:
         self.tasks[name] = asyncio.create_task(self._run(name))
         return st
 
+    async def reload(self):
+        """After the definitions were replaced (Restore Critical Data): the
+        connections follow them."""
+        for name in list(self.tasks):
+            if name not in self.cfg:
+                await self._stop_one(name)
+        for name in list(self.cfg):
+            await self._start_one(name)
+        await self.se._emit({"type": "storage_systems"})
+
     async def _stop_one(self, name: str):
         t = self.tasks.pop(name, None)
         if t:

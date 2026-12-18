@@ -57,6 +57,10 @@ their own version under Console Actions → What's New.
 - An SE, a storage console and an HMC end, when they start, the Hercules processes a run of theirs left when it stopped without shutting down (partitions, device servers, the Shared DASD Server): nothing could control them, and they kept their ports and files.
 - The storage console and the HMC stop their Hercules processes first when they shut down, before they wait for open connections, so a service manager's time limit does not leave them running.
 
+### Backups
+- Backup Critical Data of an SE holds its storage system and tape library definitions; the tape volumes its partitions hold are left out (they are state), and a restore keeps the SE's current ones. After a restore the SE connects to the restored storage systems and tape libraries at once.
+- The tape library console (Cluster Settings > Download Backup) and the storage console (GUI Preferences > Download Backup) back up their own configuration; `tape.sh --restore FILE` and `storage.sh --restore FILE` restore it.
+
 ### Tests
 - A test suite in `tests/` (`python3 -m pytest`): a fast tier that needs no Hercules, a browser tier (Playwright) and a tier that runs guest programs on Hercules; GitHub Actions runs the first two on every push and pull request, and all three nightly. With `FERRITE_SE_URL` set it also tests the HMC with a Ferrite SE.
 
