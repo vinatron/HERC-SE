@@ -193,6 +193,56 @@ class Library:
         self.notify("volume", vols[0])
         return vols
 
+    def import_volume(self, path: str, volser: str = "", category: str = INSERT, constructs=None,
+                      user: str = "", source: str = "") -> str:
+        """A virtual volume made of a tape file (AWS or HET), moved from path
+        into the cache: its VOLSER is the one given or its VOL1 label's."""
+        from .tapefile import describe
+        try:
+            t = describe(path)
+        except (ValueError, OSError) as e:
+            raise TLError("TL0120E", f"{source or 'The file'} is not a tape: {e}.")
+        volser = (volser or t["volser"] or "").upper()
+        if not volser:
+            raise TLError("TL0121E", f"{source or 'The tape'} has no VOL1 label: give its VOLSER.")
+        if not VOLSER_RE.match(volser):
+            raise TLError("TL0101E", f"{volser} is not a VOLSER (six letters or digits).")
+        if t["volser"] and t["volser"].upper() != volser:
+            raise TLError("TL0122E", f"The tape's VOL1 label says {t['volser']}, not {volser}.")
+        if volser in self.d["volumes"]:
+            raise TLError("TL0106E", f"Volume {volser} already exists.")
+        category = (category or INSERT).upper()
+        self._category(category, "insert")
+        os.replace(path, self.vol_file(volser))
+        self.d["volumes"][volser] = {"category": category, "media": "ECCST", "created": time.time(), "mounts": 0,
+                                     "last_mounted": None, "written": time.time(), "host": None, "drive": None,
+                                     "imported": source or True, **{k: (constructs or {}).get(k, "") for k in CONSTRUCTS}}
+        self.event("info", f"Imported virtual volume {volser} ({t['blocks']} blocks"
+                   + (f", from {source}" if source else "") + f") in category {category}", user)
+        self.save()
+        self.notify("volume", volser)
+        return volser
+
+    def export_file(self, volser: str, hid: str | None = None) -> str:
+        """The file to copy a virtual volume out from: its cache copy, or its
+        tape copy when it was migrated. Not while another host has it
+        mounted (what that host writes is not back yet)."""
+        volser = (volser or "").upper()
+        r = self.d["volumes"].get(volser)
+        if not r:
+            raise TLError("TL0107E", f"There is no volume {volser}.")
+        if r.get("host") and r["host"] != hid:
+            raise TLError("TL0505E", f"Volume {volser} is mounted on {self.d['hosts'].get(r['host'], {}).get('name', '?')} "
+                                     f"drive {drive_name(r['drive'])}: what it writes is not in the library yet.")
+        if r.get("migrated"):
+            c = (r.get("tape") or {}).get("cartridge", "")
+            path = os.path.join(self.back.cart_dir(c), f"{volser}.het")
+        else:
+            path = self.vol_file(volser)
+        if not os.path.isfile(path):
+            raise TLError("TL0512E", f"Volume {volser} has no file in the tape volume cache.")
+        return path
+
     def vol_row(self, volser: str) -> dict:
         v = self.d["volumes"][volser]
         try:

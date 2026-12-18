@@ -482,6 +482,34 @@ class TapeConsole:
         self.lib.notify("volume", volser)
         return web.json_response({"ok": True, "bytes": size})
 
+    async def attach_import(self, request):
+        """A host gives the library a tape file (from its Media Library) as a
+        new virtual volume: ?volser= (else its VOL1 label) &category="""
+        hid, h = self._host(request)
+        q = request.query
+        fd, tmp = tempfile.mkstemp(dir=self.lib.cache_dir, prefix=".import.", suffix=".in")
+        try:
+            with os.fdopen(fd, "wb") as f:
+                async for chunk in request.content.iter_chunked(1 << 20):
+                    f.write(chunk)
+            v = self.lib.import_volume(tmp, q.get("volser", ""), q.get("category", "") or "FF00", user=h["name"],
+                                       source=q.get("source", "")[:100])
+        except TLError as e:
+            return _err(e, 400)
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        return web.json_response({"ok": True, "volume": self.lib.vol_row(v)})
+
+    async def attach_export(self, request):
+        """A copy of a virtual volume, for a host's Media Library."""
+        hid, _ = self._host(request)
+        try:
+            path = self.lib.export_file(request.match_info["volser"], hid)
+        except TLError as e:
+            return _err(e, 409 if e.code == "TL0505E" else 400)
+        return web.FileResponse(path, headers={"Content-Type": "application/octet-stream"})
+
     async def attach_demount(self, request):
         hid, _ = self._host(request)
         b = await request.json()
@@ -668,6 +696,8 @@ class TapeConsole:
         r.add_get("/api/attach/volume/{volser}", self.attach_volume_get)
         r.add_put("/api/attach/volume/{volser}", self.attach_volume_put)
         r.add_post("/api/attach/demount", self.attach_demount)
+        r.add_put("/api/attach/import", self.attach_import)
+        r.add_get("/api/attach/export/{volser}", self.attach_export)
         r.add_post("/api/attach/release", self.attach_release)
         app.on_startup.append(self.startup)
 

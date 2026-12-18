@@ -729,6 +729,66 @@ class TapeLibraries:
             return web.json_response({"error": str(e)}, status=409)
         return web.json_response({"lines": lines})
 
+    async def import_api(self, request):
+        """Tape Libraries > Import: a tape file of the CPC's Media Library
+        becomes a virtual volume of the library (copied; its VOLSER the one
+        given or its VOL1 label's)."""
+        user = self._check(request, "tape_libraries_change")
+        name = request.match_info["name"].upper()
+        if name not in self.cfg or not self.state.get(name, {}).get("connected"):
+            return web.json_response({"error": f"Tape library {name} is not reachable"}, status=409)
+        body = await request.json()
+        file = str(body.get("file", ""))
+        path = self.se.media.path(file)
+        if not os.path.isfile(path):
+            return web.json_response({"error": f"There is no file {file} in the Media Library"}, status=404)
+        q = {"volser": str(body.get("volser", "")).strip().upper(), "category": str(body.get("category", "")).strip().upper(),
+             "source": f"{self.se.cpc.get('name')} Media Library {file}"}
+        try:
+            with open(path, "rb") as f:
+                r = await self._call(name, "PUT", "/api/attach/import", params=q, data=f)
+        except RuntimeError as e:
+            return web.json_response({"error": str(e)}, status=400)
+        v = r["volume"]
+        self.se.console.log_event(user, f"Tape library {name}: Media Library file {file} imported as volume {v['volser']} "
+                                        f"(category {v['category']})")
+        await self.se._emit({"type": "tape_libraries"})
+        return web.json_response({"ok": True, "volser": v["volser"], "category": v["category"]})
+
+    async def export_api(self, request):
+        """Tape Libraries > Export: a copy of a virtual volume in the CPC's
+        Media Library (a new file; the volume stays in the library)."""
+        user = self._check(request, "tape_libraries_change")
+        name = request.match_info["name"].upper()
+        if name not in self.cfg or not self.state.get(name, {}).get("connected"):
+            return web.json_response({"error": f"Tape library {name} is not reachable"}, status=409)
+        body = await request.json()
+        volser = str(body.get("volser", "")).strip().upper()
+        file = str(body.get("file") or f"{volser}.het")
+        path = self.se.media.path(file)
+        if os.path.exists(path):
+            return web.json_response({"error": f"The Media Library has a file {file} already"}, status=409)
+        tmp = path + ".part"
+        try:
+            c = self.cfg[name]
+            async with self.http.get(c["url"].rstrip("/") + f"/api/attach/export/{volser}", headers=self._headers(c),
+                                     ssl=tls.client_ssl(c), timeout=aiohttp.ClientTimeout(total=3600)) as r:
+                if r.status >= 400:
+                    body = await r.json(content_type=None)
+                    return web.json_response({"error": body.get("error", f"HTTP {r.status}")}, status=r.status)
+                with open(tmp, "wb") as f:
+                    async for chunk in r.content.iter_chunked(1 << 20):
+                        f.write(chunk)
+            os.replace(tmp, path)
+        except (aiohttp.ClientError, OSError) as e:
+            return web.json_response({"error": f"Volume {volser} could not be copied: {e}"}, status=502)
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        self.se.console.log_event(user, f"Tape library {name}: volume {volser} copied to the Media Library as {file}")
+        await self.se._emit({"type": "media"})
+        return web.json_response({"ok": True, "file": file, "size": os.path.getsize(path)})
+
     async def automount_get(self, request):
         self._check(request, "tape_libraries")
         return web.json_response(self.automount)
@@ -753,5 +813,7 @@ class TapeLibraries:
         r.add_post("/api/cpcs/{cpc}/tape-libraries-mount", self.mount_api)
         r.add_get("/api/cpcs/{cpc}/tape-libraries/{name}/volumes", self.volumes_api)
         r.add_post("/api/cpcs/{cpc}/tape-libraries/{name}/request", self.request_api)
+        r.add_post("/api/cpcs/{cpc}/tape-libraries/{name}/import", self.import_api)
+        r.add_post("/api/cpcs/{cpc}/tape-libraries/{name}/export", self.export_api)
         r.add_get("/api/cpcs/{cpc}/tape-automount", self.automount_get)
         r.add_put("/api/cpcs/{cpc}/tape-automount", self.automount_put)

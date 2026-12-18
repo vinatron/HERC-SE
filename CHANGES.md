@@ -57,6 +57,9 @@ their own version under Console Actions → What's New.
 - An SE, a storage console and an HMC end, when they start, the Hercules processes a run of theirs left when it stopped without shutting down (partitions, device servers, the Shared DASD Server): nothing could control them, and they kept their ports and files.
 - The storage console and the HMC stop their Hercules processes first when they shut down, before they wait for open connections, so a service manager's time limit does not leave them running.
 
+### Tape library
+- Tape Libraries > Import... and Export...: a Media Library tape file (AWS or HET, checked block by block; VOLSER from its VOL1 label) becomes a virtual volume, and a virtual volume is copied into the Media Library.
+
 ### Storage system
 - Volumes made of existing DASD images (HERC-SE extension): `lsimportfile` and `importvol -extpool P -file NAME [-volser V] [-move] ID`, and Volumes > Import volume... in the DS8884 GUI. CKD (3390, 3380) and FBA images, compressed or not, from the storage server's import directory; type and size from the image's header; stored compressed.
 

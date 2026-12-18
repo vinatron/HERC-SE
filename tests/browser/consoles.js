@@ -32,6 +32,14 @@ run(async (keep) => {
     const text = await p.evaluate(() => document.body.innerText);
     check(`${name}: Tape Libraries lists TL01 communicating`, /TL01[\s\S]*Communicating/.test(text));
     check(`${name}: the partition's drive`, /GUEST\s+0580\s+VTD000/.test(text));
+    if (url === SE) {
+      await p.click('button:has-text("Export...")');
+      await p.waitForSelector('.window:last-of-type input[maxlength="6"]');
+      await p.fill('.window:last-of-type input[maxlength="6"]', "L00001");
+      await p.click('.window:last-of-type button:has-text("Export")');
+      await p.waitForTimeout(1500);
+      check("SE: Export copies a volume to the Media Library", /L00001 is in the Media Library as L00001\.het/.test(await p.evaluate(() => document.body.innerText)));
+    }
     await p.close();
   }
   const op = await logon(b, HMC, "OPERATOR");

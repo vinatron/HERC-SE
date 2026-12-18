@@ -18,7 +18,7 @@ suggestion: the first group protects what already exists.
 
 | # | Addition |
 |---|---|
-| R6 | **Import and export between the media library and the tape library**: insert an existing AWS/HET file as a virtual volume, and copy a virtual volume out to an SE's media library |
+| R6 | ~~done 2026-12-18: Tape Libraries > Import... / Export...; `tests/test_tape_media.py` (guests read the exported and re-imported tapes)~~ **Import and export between the media library and the tape library**: insert an existing AWS/HET file as a virtual volume, and copy a virtual volume out to an SE's media library |
 | R7 | **Grid**: two tape library consoles as a TS7700 grid (copy of volumes between clusters, copy consistency points, ownership takeover when a cluster fails), like the storage console's remote mirror |
 | R8 | **Older tape models**, as the storage console has: an IBM 3494 with VTS (B10/B20, S/390 era, 3490E emulation) and a 3495 / manual 3480-3490 setup for the S/370 era, chosen with `tape.sh --model` |
 | R9 | **TS7700 RESTful API** (Redbook chapter 17): the volume, drive and category operations for automation |

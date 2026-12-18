@@ -150,6 +150,22 @@ unload leaves an interrupt pending on the device: until the guest takes it,
 Hercules refuses a new mount on that drive (HHC02231E), and the SE says so and
 gives the volume back. A System Reset clears it.
 
+## Tapes from and to the Media Library
+
+The Tape Libraries window moves tapes between the CPC's Media Library and the
+library (System Programmer):
+
+* **Import...** copies a Media Library tape file (AWS or HET) into the library
+  as a new virtual volume. Its VOLSER is its VOL1 label's, or the one given (a
+  given one must match the label, when there is one). The file is checked to
+  be a whole tape: its block headers must chain from the first byte to the
+  last. It goes to the category given: FF00 (insert) unless another is chosen.
+* **Export...** copies a virtual volume into the Media Library as a new file
+  (VOLSER.het unless named); the volume stays in the library. A volume that
+  another CPC has mounted is refused until it is given back (what that CPC
+  writes is not in the library yet); a migrated volume is copied from its
+  cartridge.
+
 ## LIBRARY REQUEST
 
 `LI REQ,library,keyword[,keyword...]` (or `LIBRARY REQUEST`) on a partition's
