@@ -19,7 +19,8 @@ first logon (setup keys, admin passwords), so they need nothing prepared.
 | browser | `browser` | Node.js with Playwright: `npm install --no-save playwright` and `npx playwright install chromium` | every push and pull request |
 | hercules | `hercules` | Hercules built by `build-hercules.sh` in `/opt/hercules` (or `HERC_TEST_HERCULES=path/to/hercules`) | nightly, and Actions > Tests > Run workflow |
 
-A test whose tier cannot run here is skipped, and says why.
+A test whose tier cannot run here is skipped, and says why. A test fails
+when a console leaves processes running after it stopped.
 
 **Stand-ins for the Hercules utilities.** Without Hercules (or with
 `HERC_TEST_STUBS=1`), the fast and browser tiers use `tests/stubs/`: small
@@ -38,6 +39,7 @@ browser tiers with them.
 | `test_web.py` | fast | Every JavaScript file parses; the tape console's pages are served |
 | `test_browser.py` | browser | Tape Management Interface, service console, physical library GUI, and the SE's and HMC's Tape Libraries windows (`tests/browser/*.js`) |
 | `test_ferrite.py` | (needs a Ferrite SE) | The HMC with a Ferrite SE (`examples/ferrite-test/e2e.py`): runs when `FERRITE_SE_URL` (and `FERRITE_SE_TOKEN`) are set, skipped otherwise |
+| `test_tape_recovery.py` | fast, hercules | A killed SE gives back its tape volumes when it starts again (written data uploaded; unfinished mounts; stale copies), and ends the Hercules processes the last run left |
 | `test_hercules.py` | hercules | The tape library end to end with two CPCs (`examples/tape-library-test/e2e.py`), FlashCopy point in time with guest programs, and the storage system's device servers refusing a volume to a host that may not use it |
 
 The browser checks are Node.js scripts in `tests/browser/`: each prints

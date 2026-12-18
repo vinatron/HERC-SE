@@ -95,9 +95,33 @@ class TapeLibraries:
 
     async def start(self):
         self.http = aiohttp.ClientSession()
+        self._recover()
         for name in list(self.cfg):
             self._start_one(name)
         self.watcher = asyncio.create_task(self._watch())
+
+    def _recover(self):
+        """At start: what the last run held is given back. Its records are
+        marked; the watcher gives each back once its library is reachable
+        (uploaded when it was written). A partition running now was started
+        after that run ended, so it does not have the volume loaded. Copies
+        of volumes that no record names (an interrupted download) go."""
+        for m in self.mounts.values():
+            m["recover"] = True
+        if self.mounts:
+            self.se.config.save()
+            self.se.console.log_event("SE", f"Tape libraries: {len(self.mounts)} volume(s) were mounted when the Support "
+                                            "Element stopped; they are given back to their libraries")
+        kept = {m.get("path") for m in self.mounts.values()}
+        root = os.path.join(self.se.data_dir, "tapecache")
+        for lib in (os.listdir(root) if os.path.isdir(root) else []):
+            for f in os.listdir(os.path.join(root, lib)):
+                path = os.path.join(root, lib, f)
+                if path not in kept and os.path.isfile(path):
+                    try:
+                        os.remove(path)
+                    except OSError:
+                        pass
 
     async def stop(self):
         """After the images are deactivated: give back every volume held."""
@@ -263,10 +287,22 @@ class TapeLibraries:
             key = f"{name}/{drive}"
             if key in self.mounts:
                 raise RuntimeError(f"{vtd(drive)} of {name} has {self.mounts[key]['volser']} mounted; unload it first")
-            r = await self._call(name, "POST", "/api/attach/mount",
-                                 json={"drive": drive, **({"volser": volser.upper()} if volser else {"scratch": scratch or "0002"})})
-            v = r["volume"]["volser"]
-            await self._load(img, devnum, name, drive, v, user, scratch=bool(not volser))
+            # recorded before the library mounts it: a Support Element that stops
+            # now gives it back when it starts again (_recover)
+            self.mounts[key] = {"pending": True, "volser": volser.upper() or None, "image": img.name, "devnum": devnum,
+                                "since": time.time()}
+            self.se.config.save()
+            try:
+                r = await self._call(name, "POST", "/api/attach/mount",
+                                     json={"drive": drive, **({"volser": volser.upper()} if volser else {"scratch": scratch or "0002"})})
+                v = r["volume"]["volser"]
+                self.mounts[key]["volser"] = v
+                await self._load(img, devnum, name, drive, v, user, scratch=bool(not volser))
+            except BaseException:
+                if self.mounts.get(key, {}).get("pending"):
+                    self.mounts.pop(key, None)
+                    self.se.config.save()
+                raise
             return {"volser": v, "drive": vtd(drive), "library": name}
 
     async def _load(self, img, devnum, name, drive, volser, user, scratch=False):
@@ -330,8 +366,16 @@ class TapeLibraries:
             return
         if not self.state.get(name, {}).get("connected"):
             return          # try again when the library is back
+        if m.get("pending") and not m.get("volser"):
+            # a scratch mount the library may have made: the volume its drive has for this CPC
+            there = {x["drive"]: x["volume"] for x in (self.state[name].get("info") or {}).get("mounted", [])}
+            m["volser"] = there.get(drive)
+            if not m["volser"]:
+                self.mounts.pop(key, None)
+                self.se.config.save()
+                return
         try:
-            written = os.path.isfile(m["path"]) and _sha(m["path"]) != m["sha"]
+            written = bool(m.get("path")) and os.path.isfile(m["path"]) and _sha(m["path"]) != m.get("sha")
             if written:
                 with open(m["path"], "rb") as f:
                     await self._call(name, "PUT", f"/api/attach/volume/{m['volser']}", data=f.read())
@@ -342,7 +386,7 @@ class TapeLibraries:
         self.mounts.pop(key, None)
         self.se.config.save()
         try:
-            os.remove(m["path"])
+            os.remove(m.get("path") or "")
         except OSError:
             pass
         self.se.console.log_event("SE", f"Tape library {name}: volume {m['volser']} demounted from {vtd(drive)} ({why}"
@@ -462,7 +506,11 @@ class TapeLibraries:
         """Give back the volumes whose drive was unloaded or whose partition ended."""
         for key, m in list(self.mounts.items()):
             img = self.se.images.get(m.get("image") or "")
-            if final or not img or not img.running or img.state == "deactivating":
+            if m.get("recover"):
+                await self._give_back(key, "mounted when the Support Element stopped")
+            elif m.get("pending"):
+                continue                        # a mount in progress
+            elif final or not img or not img.running or img.state == "deactivating":
                 await self._give_back(key, "partition deactivated" if not final else "Support Element stopping")
             elif m.get("closed"):
                 await self._give_back(key, "unloaded")
@@ -490,8 +538,8 @@ class TapeLibraries:
         there = {m["drive"]: m["volume"] for m in view.get("mounted", [])}
         async with self.lock:
             for key, m in list(self.mounts.items()):
-                if key.split("/")[0] != name:
-                    continue
+                if key.split("/")[0] != name or m.get("recover") or m.get("pending"):
+                    continue            # given back by the watcher, or a mount in progress
                 drive = int(key.split("/")[1])
                 if there.get(drive) != m["volser"]:
                     # unmounted at the library: unload the drive and drop the copy
@@ -505,7 +553,7 @@ class TapeLibraries:
                     self.mounts.pop(key, None)
                     self.se.config.save()
                     try:
-                        os.remove(m["path"])
+                        os.remove(m.get("path") or "")
                     except OSError:
                         pass
                     self.se.console.log_event("SE", f"Tape library {name}: volume {m['volser']} was unmounted at the "

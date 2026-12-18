@@ -32,6 +32,15 @@ into its own cache (`<se data>/tapecache`) when it is mounted and gives it back
 when the drive is unloaded, the partition is deactivated or the SE stops; the
 library keeps the copy that was written last.
 
+**A Support Element that stops without shutting down** (a crash, a kill)
+gives back, when it starts again, every volume its partitions held: uploaded
+when it was written, demounted at the library either way, also a volume
+whose download was not finished. Copies in its cache that no mount names
+are deleted. The Hercules processes of its partitions outlive such a stop
+(nothing can control them any more): the SE ends them when it starts, and
+says so in View Console Events. The storage console does the same with its
+device servers, and the HMC with its Shared DASD Server.
+
 ## Starting the tape library console
 
 ```sh

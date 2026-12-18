@@ -21,6 +21,7 @@ from .hmc_shared import SharedDasdServer
 from .ctc import HmcCtc
 from .ferrite import FerriteSELink
 from .selink import HercSELink, SELink
+from .hercules import end_orphans
 from .wsapi import WebServicesAPI
 
 HOST_RE = re.compile(r"^(?=.{1,253}$)[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$")
@@ -128,11 +129,15 @@ class HMC:
         r.add_get("/api/ws-api-settings", self.get_ws_api)
         r.add_put("/api/ws-api-settings", self.put_ws_api)
         app.on_startup.append(self.startup)
+        app.on_shutdown.append(self.shutdown)
         app.on_cleanup.append(self.cleanup)
         return app
 
     async def startup(self, app):
         self.http = aiohttp.ClientSession()
+        for pid, _ in end_orphans(self.shared.dir):
+            self.console.log_event("HMC", f"The Shared DASD Server's Hercules process (pid {pid}) was still running from an "
+                                          "HMC that stopped without shutting down; it was ended")
         for d in self.config.data["se_definitions"]:
             self.start_link(d)
         if self.shared.cfg["autostart"] and self.shared.cfg["devices"]:
@@ -141,6 +146,11 @@ class HMC:
             except RuntimeError as e:
                 await self.console.console_message("HMC0012E", f"The Shared DASD Server did not start: {e}")
         await self.wsapi.start()
+
+    async def shutdown(self, app):
+        """First, before the server waits for open connections to end: the
+        Shared DASD Server's Hercules must not outlive the HMC."""
+        await self.shared.stop()
 
     async def cleanup(self, app):
         await self.wsapi.stop()

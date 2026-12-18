@@ -20,8 +20,9 @@ run(async (keep) => {
   await p.goto(URL + "/library"); await p.waitForSelector("#shell:not(.hidden)");
   check("back end off at first", /back end is off/.test(await p.textContent("#body")));
   await nav("settings");
-  await p.check("[name=en]"); await p.fill("[name=cap]", "2"); await p.fill("[name=part]", "1"); await p.click("#save"); await p.waitForTimeout(400);
-  check("settings saved", (await p.textContent("#serr")) === "Saved.");
+  await p.check("[name=en]"); await p.fill("[name=cap]", "2"); await p.fill("[name=part]", "1"); await p.click("#save");
+  await p.waitForFunction(() => document.querySelector("#serr")?.textContent, null, { timeout: 15000 }).catch(() => {});
+  check("settings saved", (await p.textContent("#serr")) === "Saved.", await p.textContent("#serr"));
   await nav("io");
   await p.click("#ins"); await p.fill("#veil [name=f]", "JE0001"); await p.fill("#veil [name=n]", "3"); await btn("Insert");
   check("cartridges in the I/O station", /JE0001 Inserted, not inventoried/.test(await p.$eval("#it tbody tr", (x) => x.innerText.replace(/\s+/g, " "))));
@@ -68,9 +69,13 @@ run(async (keep) => {
   await p.click(`#ct tr[data-v="${filling}"]`); await p.click("#ej"); await btn("Eject");
   check("eject of a cartridge with data refused", /TL1006E/.test(await dlgErr()));
   if (await dlgErr()) await btn("Cancel");
+  // the back end's own work (premigration of rewritten volumes) must be done first:
+  // it would otherwise refill the reclaimed cartridge at once
+  for (let i = 0; i < 60 && (await (await R.get(URL + "/api/library/state")).json()).queue; i++) await p.waitForTimeout(500);
   await p.click(`#ct tr[data-v="${filling}"]`); await p.click("#rc"); await btn("Reclaim");
-  const after = await p.$$eval("#ct tbody tr", (r) => Object.fromEntries(r.map((x) => [x.dataset.v, x.cells[3].innerText])));
-  check("reclaimed cartridge is scratch", after[filling] === "scratch", JSON.stringify(after));
+  const lib = await (await R.get(URL + "/api/library/state")).json();
+  const c = lib.cartridges.find((x) => x.volser === filling);
+  check("reclaimed cartridge is scratch", c.state === "scratch" && c.volumes === 0, JSON.stringify(c));
   await p.click(`#ct tr[data-v="${filling}"]`); await p.click("#ej"); await btn("Eject");
   await nav("io"); await p.click("#rem"); await btn("Remove");
   await nav("cartridges");

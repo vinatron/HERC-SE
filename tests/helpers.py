@@ -114,6 +114,23 @@ def setup_key(log: str, secs: float = 20) -> str:
     raise RuntimeError(f"no setup key in {log}")
 
 
+def processes_under(folder: str) -> list:
+    """[(pid, command line)] of the processes whose command line names a path
+    in folder."""
+    out = []
+    for p in os.listdir("/proc") if os.path.isdir("/proc") else []:
+        if not p.isdigit() or int(p) == os.getpid():
+            continue
+        try:
+            cmd = open(f"/proc/{p}/cmdline", "rb").read().replace(b"\0", b" ").decode(errors="replace").strip()
+            state = open(f"/proc/{p}/stat").read().split(") ")[-1][:1]
+        except OSError:
+            continue
+        if folder in cmd and state != "Z":
+            out.append((int(p), cmd))
+    return out
+
+
 def until(fn, secs: float = 20, step: float = 0.25):
     """fn() until it is true (or the time is up): its last value."""
     end = time.time() + secs
@@ -139,21 +156,50 @@ class Console:
         cmd = [sys.executable, "-m", self.MODULES[kind], "--port", str(self.port), "--config", os.path.join(self.dir, "c.json")]
         if kind != "hmc":
             cmd += ["--data", os.path.join(self.dir, "data")]
-        self.proc = subprocess.Popen(cmd + list(args), cwd=ROOT, env=env(), start_new_session=True,
-                                     stdout=open(self.log, "w"), stderr=subprocess.STDOUT)
+        self.cmd = cmd + list(args)
+        self._start()
+
+    def _start(self):
+        self.proc = subprocess.Popen(self.cmd, cwd=ROOT, env=env(), start_new_session=True,
+                                     stdout=open(self.log, "a"), stderr=subprocess.STDOUT)
         wait_port(self.port, self.proc)
         self.api = Client(self.url)
 
-    def stop(self):
+    def kill(self):
+        """End the console at once, as a crash would (SIGKILL to its process
+        group: an SE's Hercules processes end with it)."""
+        try:
+            os.killpg(self.proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        self.proc.wait(15)
+        time.sleep(0.5)
+
+    def restart(self):
+        """Start it again on the same configuration and data."""
+        self._start()
+
+    def stop(self) -> list:
+        """Stop the console as a service manager would (SIGTERM, then SIGKILL
+        after 70 seconds). Returns the processes it left running under its
+        folder (its Hercules processes should not outlive it); they are ended."""
         if self.proc.poll() is None:
             try:
                 os.killpg(self.proc.pid, signal.SIGTERM)
-                self.proc.wait(15)
+                self.proc.wait(70)
             except (ProcessLookupError, subprocess.TimeoutExpired):
                 try:
                     os.killpg(self.proc.pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
+        time.sleep(0.5)
+        left = processes_under(self.dir)
+        for pid, _ in left:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+        return left
 
     def config(self) -> dict:
         return json.load(open(os.path.join(self.dir, "c.json")))

@@ -58,8 +58,11 @@ def consoles(tmp_path):
         return c
 
     yield start
+    left = []
     for c in reversed(started):
-        c.stop()
+        left += [f"{c.kind}: {cmd}" for _, cmd in c.stop()]
+    if left:
+        pytest.fail("processes left running after the consoles stopped:\n" + "\n".join(left))
 
 
 def run_node(script: str, *args, env=None, timeout=300) -> str:

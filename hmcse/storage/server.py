@@ -35,6 +35,7 @@ import aiohttp
 from aiohttp import web
 
 from .. import common
+from ..hercules import end_orphans
 from ..common import BrowserWebSocket, ConfigFile, Hub
 from . import dscli
 from .devices import SHRD_READ, SHRD_START, SHRD_WRITE, DeviceServers
@@ -569,11 +570,20 @@ class StorageConsole:
         return web.FileResponse(os.path.join(WEB, gui, "index.html"))
 
     async def startup(self, app):
+        for pid, cfg in end_orphans(os.path.join(self.storage.data_dir, "servers")):
+            self.storage.event("warning", f"The device server {os.path.basename(os.path.dirname(cfg))} (pid {pid}) was still "
+                                          "running from a storage console that stopped without shutting down; it was ended")
         await self.devices.start()
         await self.storage.pprc.start()
         if not self.d.get("admin_changed"):
             print(f"\n  {self.storage.m['label']} storage console: log on as admin (password admin) and enter setup key "
                   f"{common.SETUP_KEY}\n", flush=True)
+
+    async def shutdown(self, app):
+        """First, before the server waits for open connections to end: the
+        device servers must not outlive the console."""
+        await self.storage.pprc.stop()
+        await self.devices.stop()
 
     async def cleanup(self, app):
         await self.storage.pprc.stop()
@@ -605,6 +615,7 @@ class StorageConsole:
         r.add_put("/api/pprc/{vid}", self.pprc_put)
         r.add_delete("/api/pprc/{vid}", self.pprc_delete)
         app.on_startup.append(self.startup)
+        app.on_shutdown.append(self.shutdown)
         app.on_cleanup.append(self.cleanup)
         return app
 

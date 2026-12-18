@@ -24,7 +24,7 @@ from . import __version__
 from .common import ACTION_TASK, Console, ConfigFile
 from .console import TelnetConsole, console_devices
 from .osc import is_hercules_logo
-from .hercules import HERCULES_BIN, HerculesImage, build_config
+from .hercules import HERCULES_BIN, HerculesImage, build_config, end_orphans
 from .media import MediaLibrary, chpid_type, device_class, option, parse_devlist, profile_devices, OPTION_RE
 from .osa import OsaFacilities
 from .reset import ResetProfiles
@@ -1274,6 +1274,10 @@ class SupportElement:
 
     async def startup(self, app):
         """The SE starting is the CPC's power being restored."""
+        for pid, cfg in end_orphans(os.path.join(self.data_dir, "images")):
+            image = os.path.basename(os.path.dirname(cfg))
+            self.console.log_event("SE", f"The Hercules process of {image} (pid {pid}) was still running from a Support "
+                                         "Element that stopped without shutting down; it was ended")
         if self.console.configured:
             await self.reset.power_restored()
         await self.hmc_shared.start()
