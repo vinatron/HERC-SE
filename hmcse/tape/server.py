@@ -43,6 +43,7 @@ from aiohttp import web
 from .. import backup, common
 from ..common import BrowserWebSocket, ConfigFile, Hub
 from .model import CONSTRUCTS, MODELS, ROLE_CAN, ROLES, Library, TLError, drive_name
+from .grid import Grid
 from .restapi import RestAPI
 from .service import Service
 
@@ -64,6 +65,8 @@ class TapeConsole:
         self.lib.listeners.append(self._changed)
         self.service = Service(self.lib)
         self.rest = RestAPI(self)
+        self.grid = Grid(self.lib)
+        self.lib.grid = self.grid                   # LIBRARY REQUEST STATUS,GRID
 
     @property
     def d(self) -> dict:
@@ -186,6 +189,7 @@ class TapeConsole:
             "volumes": [lib.vol_row(v) for v in sorted(d["volumes"])],
             "drives": lib.drive_rows(),
             "requests": lib.request_rows(),
+            "grid": self.grid.view() if lib.has("grid") else None,
             "categories": [{"id": c, **x, "volumes": lib.summary()["by_category"].get(c, 0)} for c, x in sorted(d["categories"].items())],
             "constructs": {k: [{"name": n, **x} for n, x in sorted(d["constructs"][k].items())] for k in CONSTRUCTS},
             "construct_names": CONSTRUCTS,
@@ -255,7 +259,8 @@ class TapeConsole:
     async def con_put(self, request):
         kind, name = request.match_info["kind"], request.match_info["name"]
         return await self._op(request, "constructs", lambda s, b: self.lib.set_construct(
-            kind, name, str(b.get("desc", "")), str(b.get("partition", "") or ""), bool(b.get("worm"))))
+            kind, name, str(b.get("desc", "")), str(b.get("partition", "") or ""), bool(b.get("worm")),
+            str(b.get("copy", "") or "")))
 
     async def con_delete(self, request):
         kind, name = request.match_info["kind"], request.match_info["name"]
@@ -293,8 +298,108 @@ class TapeConsole:
         """A mount at the library's console, for a host (TS7700: none; HERC-SE:
         for operating systems that cannot ask for one)."""
         drive = request.match_info["drive"]
-        return await self._op(request, "drives", lambda s, b: self.lib.mount(
-            str(b["host"]), drive, str(b.get("volser", "") or ""), str(b.get("scratch", "") or ""), s["user"]))
+        s = self.require(request, "drives")
+        b = await request.json()
+        try:
+            await self.grid.prepare_mount(str(b.get("volser", "") or ""), str(b.get("scratch", "") or ""))
+            out = self.lib.mount(str(b["host"]), drive, str(b.get("volser", "") or ""), str(b.get("scratch", "") or ""), s["user"])
+        except TLError as e:
+            return _err(e)
+        except (KeyError, TypeError, ValueError) as e:
+            return web.json_response({"error": f"TL0010E Incomplete request: {e}"}, status=400)
+        return web.json_response({"ok": True, "result": out})
+
+    # ------------------------------------------------------------------ grid
+
+    def _grid_peer(self, request):
+        import hmac
+        auth = request.headers.get("Authorization", "")
+        if not self.lib.has("grid") or not hmac.compare_digest(auth[7:].strip() if auth.startswith("Bearer ") else "",
+                                                               self.grid.g["key"]):
+            raise web.HTTPUnauthorized(text=json.dumps({"error": "The grid key is not correct"}), content_type="application/json")
+
+    async def grid_hello(self, request):
+        self._grid_peer(request)
+        return web.json_response({"cluster_id": self.grid.me, "name": self.d["name"], "library_id": self.d["library_id"],
+                                  "composite_id": self.d["composite_id"], "state": self.d.get("cluster_state", "online")})
+
+    async def grid_join(self, request):
+        self._grid_peer(request)
+        try:
+            return web.json_response(await self.grid.accept(await request.json(), f"{request.scheme}://{request.host}"))
+        except TLError as e:
+            return _err(e, 409)
+
+    async def grid_peers(self, request):
+        self._grid_peer(request)
+        self.grid.set_peers((await request.json()).get("clusters") or [])
+        return web.json_response({"ok": True})
+
+    async def grid_defs(self, request):
+        self._grid_peer(request)
+        self.grid.apply_defs(await request.json(), request.headers.get("X-Grid-From"))
+        self.lib.notify("construct", "")
+        return web.json_response({"ok": True})
+
+    async def grid_volume_put(self, request):
+        self._grid_peer(request)
+        v = request.match_info["volser"].upper()
+        meta = json.loads(request.headers.get("X-Grid-Meta") or "{}")
+        tmp = None
+        if request.headers.get("X-Grid-Data") == "1":
+            fd, tmp = tempfile.mkstemp(dir=self.lib.cache_dir, prefix=".grid.", suffix=".in")
+            with os.fdopen(fd, "wb") as f:
+                async for chunk in request.content.iter_chunked(1 << 20):
+                    f.write(chunk)
+        try:
+            self.grid.apply(v, meta, tmp, request.headers.get("X-Grid-From"))
+        finally:
+            if tmp and os.path.exists(tmp):
+                os.remove(tmp)
+        self.lib.notify("volume", v)
+        return web.json_response({"ok": True})
+
+    async def grid_volume_get(self, request):
+        self._grid_peer(request)
+        v = request.match_info["volser"].upper()
+        r = self.d["volumes"].get(v)
+        if not r or not os.path.exists(self.lib.vol_file(v)):
+            return web.json_response({"error": f"No copy of {v} here"}, status=404)
+        self.grid.mark_versions()
+        return web.FileResponse(self.lib.vol_file(v), headers={"X-Grid-Have": str(r.get("have", 0)),
+                                                                "Content-Type": "application/octet-stream"})
+
+    async def grid_takeover(self, request):
+        self._grid_peer(request)
+        b = await request.json()
+        try:
+            m = self.grid.give(str(b.get("volser", "")).upper(), int(b.get("cluster")))
+        except TLError as e:
+            return _err(e, 409)
+        self.lib.event("info", f"Grid: ownership of {b.get('volser')} given to cluster {b.get('cluster')}")
+        self.lib.notify("volume", str(b.get("volser", "")).upper())
+        return web.json_response(m)
+
+    async def grid_mi_join(self, request):
+        s = self.require(request, "settings")
+        b = await request.json()
+        try:
+            self.lib.need("grid")
+            await self.grid.join(str(b.get("url", "")), str(b.get("key", "")), str(b.get("my_url", "")),
+                                 str(b.get("fingerprint", "") or ""))
+        except TLError as e:
+            return _err(e, 409)
+        self.lib.event("info", f"Grid joined by {s['user']}", s["user"])
+        self.lib.notify("cluster", "grid")
+        return web.json_response({"ok": True, "grid": self.grid.view()})
+
+    async def grid_mi_key(self, request):
+        self.require(request, "settings")
+        return web.json_response({"key": self.grid.g["key"], "cluster_id": self.grid.me})
+
+    async def grid_mi_takeover(self, request):
+        return await self._op(request, "settings", lambda s, b: self.grid.set_takeover(str(b.get("cluster")), bool(b.get("on")),
+                                                                                      s["user"]) or self.grid.view())
 
     async def request_cancel(self, request):
         """A manual subsystem: the operator cancels a host's mount request."""
@@ -478,6 +583,7 @@ class TapeConsole:
         try:
             if not self.lib.m["automated"]:     # a manual subsystem: the operator mounts it
                 return web.json_response({"ok": True, **self.lib.mount_request(hid, b.get("drive"), str(b.get("volser", "") or ""))})
+            await self.grid.prepare_mount(str(b.get("volser", "") or ""), str(b.get("scratch", "") or ""))
             row = self.lib.mount(hid, b.get("drive"), str(b.get("volser", "") or ""), str(b.get("scratch", "") or ""))
         except TLError as e:
             return _err(e, 409 if e.code in ("TL0502E", "TL0505E") else 400)
@@ -522,6 +628,7 @@ class TapeConsole:
         self.lib.event("info", f"Volume {volser} written by {h['name']} ({size} bytes)")
         self.lib.save()
         self.lib.notify("volume", volser)
+        await self.grid.run_copies(volser)          # a RUN copy mode: on the other clusters before the demount
         return web.json_response({"ok": True, "bytes": size})
 
     async def attach_import(self, request):
@@ -673,6 +780,7 @@ class TapeConsole:
 
     async def startup(self, app):
         self.clock = asyncio.get_event_loop().create_task(self._clock())
+        await self.grid.start()
         if not self.d.get("admin_changed"):
             print(f"\n  {self.lib.m['label']} tape library console: log on as admin (password admin) and enter setup key "
                   f"{common.SETUP_KEY}\n", flush=True)
@@ -729,6 +837,17 @@ class TapeConsole:
         if self.lib.has("rest"):
             self.rest.add_routes(r)
         r.add_delete("/api/requests/{id}", self.request_cancel)
+        if self.lib.has("grid"):
+            r.add_get("/api/grid/hello", self.grid_hello)
+            r.add_post("/api/grid/join", self.grid_join)
+            r.add_post("/api/grid/peers", self.grid_peers)
+            r.add_post("/api/grid/defs", self.grid_defs)
+            r.add_put("/api/grid/volume/{volser}", self.grid_volume_put)
+            r.add_get("/api/grid/volume/{volser}", self.grid_volume_get)
+            r.add_post("/api/grid/takeover", self.grid_takeover)
+            r.add_post("/api/grid/mi/join", self.grid_mi_join)
+            r.add_get("/api/grid/mi/key", self.grid_mi_key)
+            r.add_put("/api/grid/mi/takeover", self.grid_mi_takeover)
         r.add_post("/api/drives/{drive}/mount", self.drive_mount)
         r.add_post("/api/drives/{drive}/demount", self.drive_demount)
         r.add_post("/api/users", self.user_add)
@@ -752,6 +871,7 @@ class TapeConsole:
         async def cleanup(app):
             if getattr(self, "clock", None):
                 self.clock.cancel()
+            await self.grid.stop()
         app.on_cleanup.append(cleanup)
         return app
 

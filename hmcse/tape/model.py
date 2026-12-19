@@ -35,7 +35,7 @@ MTM = "3957-VEC"                # TS7760 cluster
 DRIVES = 256                    # 16 virtual control units x 16 virtual 3490E drives
 # What only a TS7700 has: LIBRARY REQUEST, the RESTful API, logical WORM,
 # expire time and hold, Copy Export
-TS7700_ONLY = {"lireq", "rest", "worm", "expire", "copyexport"}
+TS7700_ONLY = {"lireq", "rest", "worm", "expire", "copyexport", "grid"}
 MODELS = {
     "ts7760": {"label": "TS7760", "product": "IBM TS7760", "mtm": MTM, "prefix": "TS7760", "drives": 256,
                "device": "3490", "media": "ECCST", "automated": True,
@@ -48,7 +48,7 @@ MODELS = {
 }
 FEATURE_NAMES = {"lireq": "LIBRARY REQUEST", "rest": "RESTful API", "worm": "logical WORM", "expire": "expire time or hold",
                  "copyexport": "Copy Export", "categories": "user categories", "constructs": "constructs",
-                 "physical": "back-end physical library"}
+                 "physical": "back-end physical library", "grid": "grid"}
 VOLSER_RE = re.compile(r"^[A-Z0-9]{6}$")
 NAME_RE = re.compile(r"^[A-Za-z0-9_.@#$-]{1,8}$")      # construct names (host: 1-8 characters)
 HOST_RE = re.compile(r"^[\x21-\x7e][\x20-\x7e]{0,15}$")
@@ -178,6 +178,10 @@ class Library:
     @property
     def drives(self) -> int:
         return self.m["drives"]
+
+    @property
+    def cluster_id(self) -> int:
+        return int(self.d.get("grid", {}).get("cluster_id", 0))
 
     def has(self, feature: str) -> bool:
         return feature in self.m["features"]
@@ -542,7 +546,8 @@ class Library:
 
     # --------------------------------------------------------- constructs
 
-    def set_construct(self, kind: str, name: str, desc: str = "", partition: str = "", worm: bool = False) -> list:
+    def set_construct(self, kind: str, name: str, desc: str = "", partition: str = "", worm: bool = False,
+                      copy: str = "") -> list:
         """partition: of a storage class, the tape partition of its volumes
         (CP0: cache only; CP1-CP7: premigrated to the physical library)."""
         if kind not in CONSTRUCTS:
@@ -558,8 +563,11 @@ class Library:
             raise TLError("TL0303E", "A storage class's tape partition is CP0 (cache only) to CP7.")
         if worm and kind != "dc":
             raise TLError("TL0304E", "Logical WORM is an attribute of a data class.")
+        copy = (copy or "").upper()
+        if copy and (kind != "mc" or copy not in ("RUN", "DEFERRED", "NOCOPY")):
+            raise TLError("TL0305E", "A management class's copy mode is RUN, DEFERRED or NOCOPY.")
         self.d["constructs"][kind][name] = {"desc": (desc or "")[:70], **({"partition": partition} if partition else {}),
-                                            **({"worm": True} if worm else {})}
+                                            **({"worm": True} if worm else {}), **({"copy": copy} if copy else {})}
         self.save()
         self.notify("construct", name)
         return [name]
@@ -747,8 +755,9 @@ class Library:
             c = self.d["categories"].get(cat)
             if not c or not c.get("scratch"):
                 raise TLError("TL0503E", f"Category {cat} is not a scratch category.")
+            me = self.cluster_id        # in a grid: a volume this cluster owns
             free = sorted((r.get("last_mounted") or 0, r["created"], v) for v, r in self.d["volumes"].items()
-                          if r["category"] == cat and not r.get("host") and not self.held(r))
+                          if r["category"] == cat and not r.get("host") and not self.held(r) and r.get("owner", me) == me)
             if not free:
                 raise TLError("TL0504E", f"There is no scratch volume in category {cat}: insert volumes or return "
                                          "volumes to scratch.")
@@ -764,6 +773,8 @@ class Library:
                                      f"drive {drive_name(r['drive'])}.")
         if r["category"] == DAMAGED:
             raise TLError("TL0506E", f"Volume {volser} is in the damaged category (FF20).")
+        if r.get("owner", self.cluster_id) != self.cluster_id:
+            raise TLError("TL0601E", f"Volume {volser} is owned by cluster {r['owner']} of the grid.")
         if fresh:
             # a scratch mount gets an empty, newly labelled volume (as the TS7700
             # does not recall a scratch volume's old data), in the private category
@@ -997,9 +1008,19 @@ def _request(lib: "Library", keywords: list, host: str | None = None) -> list:
     k = kw[0]
     if k == "STATUS":
         mounted = len(d["drives"])
+        g = getattr(lib, "grid", None)
+        gv = g.view() if g is not None and g.active else None
+        grid_lines = [] if not gv or len(kw) < 2 or kw[1] != "GRID" else [
+            f"CLUSTER {c['cluster_id']}: {c['name']:<16} {c.get('library_id') or '':<6} "
+            + ("THIS CLUSTER" if c.get("self") else ("ONLINE" if c["reachable"] else "UNREACHABLE")
+               + (f"  COPY QUEUE: {c['queue']}" if c.get("queue") is not None else "")
+               + ("  OWNERSHIP TAKEOVER MODE" if c.get("takeover") else ""))
+            + f"  OWNS {c['owned']} VOLUMES" for c in gv["clusters"]]
         return head + [
             f"CLUSTER STATE: {'ONLINE' if d.get('cluster_state', 'online') == 'online' else 'SERVICE PREP'}"
-            + ("        GRID: ONE CLUSTER" if len(kw) > 1 and kw[1] == "GRID" else ""),
+            + (("        GRID: ONE CLUSTER" if not gv else f"        GRID: {len(gv['clusters'])} CLUSTERS")
+               if len(kw) > 1 and kw[1] == "GRID" else ""),
+            *grid_lines,
             f"VIRTUAL DRIVES: {lib.drives:>4}  IN USE: {mounted:>4}  HOSTS ATTACHED: {s['hosts']:>3}",
             f"VIRTUAL VOLUMES: {s['volumes']:>7}  SCRATCH: {s['scratch']:>7}  MOUNTED: {s['mounted']:>4}",
             f"CACHE USED: {s['cache_used'] / (1 << 30):10.2f} GIB OF {s['cache_size'] / (1 << 30):10.2f} GIB",

@@ -234,6 +234,51 @@ library (System Programmer):
   construct), volumes it has already, or that are not whole tapes, are
   skipped. A file that is not such an archive is refused (TL0140E).
 
+## Grid
+
+Two or more tape library consoles (TS7760 model) can form a **grid**, as
+TS7700 clusters do: each holds a copy of the grid's volumes, and a host
+attached to any of them can mount any volume.
+
+**Joining.** A cluster joins with no virtual volumes. On the cluster that is
+in the grid already, **Grid Summary > Actions > Grid Key** shows its key. On
+the joining cluster, **Grid Summary > Actions > Join Grid...** takes that
+cluster's address and key, and the joining cluster's own address as the
+others reach it (for https://, the other cluster's certificate is pinned: the
+fingerprint given, or the one it shows). The joining cluster gets the next
+cluster number (0-7), the grid's composite library ID, categories and
+constructs, and copies of the volumes. Every cluster learns of the others.
+
+**Copies.** Every second each cluster sends the others what changed:
+categories and constructs (the newest wins), each volume's metadata
+(category, constructs, WORM, owner), and its data according to its
+management class's **copy mode** (Constructs > Management Classes):
+
+| Copy mode | The volume's data on the other clusters |
+|---|---|
+| DEFERRED (default) | Copied from a queue, a moment after the host gave the volume back |
+| RUN | Copied before the host's demount completes (if a cluster cannot be reached then, the copy is deferred) |
+| NOCOPY | Not copied: the other clusters keep the metadata only |
+
+**Ownership.** Each volume has an owning cluster, the only one that mounts
+it. A cluster asked to mount a volume it does not own takes ownership from
+the owner first (refused while the volume is mounted there, TL0505E) and, if
+its copy is older or it has none (NOCOPY), gets the latest copy from a
+cluster that has it. A scratch mount takes a free scratch volume this
+cluster owns, or takes over a free one of another cluster.
+
+**A cluster is gone.** Grid Summary shows the clusters and whether they can
+be reached. A volume owned by a cluster that cannot be reached is not
+mounted (TL0602E) until the operator puts this cluster in **Ownership
+Takeover Mode** for that cluster (Grid Summary > Actions). Then this cluster
+takes ownership of such volumes when they are mounted, with the latest copy
+the reachable clusters have (TL0604E if none has it). Enable it only when
+the other cluster is really down, or both could write the same volume.
+
+`LI REQ,STATUS,GRID` lists the clusters, and the RESTful API's `clusters`
+endpoint returns all of them. The Virtual Volumes page has the columns
+**Owner Cluster** and **Copy** (Customize Columns).
+
 ## RESTful API
 
 The console serves the TS7700 RESTful API (IBM TS7700 Release 6.0 Guide,
@@ -426,9 +471,10 @@ give **SE0090I**, **SE0091W** and **SE0092I**.
 | TL0101E-TL0112E | Virtual volumes (VOLSERs, ranges, insert, delete) |
 | TL0120E-TL0140E | Imported tapes (TL0120E-TL0122E), logical WORM (TL0130E write refused), expire hold (TL0131E), Copy Export (TL0140E) |
 | TL0201E-TL0208E | Categories (TL0207E-TL0208E expire time and hold) |
-| TL0301E-TL0304E | Constructs, the storage class's tape partition, logical WORM (data classes only) |
+| TL0301E-TL0305E | Constructs, the storage class's tape partition, logical WORM (data classes only), copy mode (management classes only) |
 | TL0401E-TL0404E | Host attachments |
 | TL0501E-TL0513E | Virtual drives and mounts (TL0502E drive in use, TL0504E no scratch volume, TL0505E volume mounted elsewhere, TL0512E volume file missing, TL0513E no such mount request) |
+| TL0601E-TL0609E | Grid: ownership (TL0601E owned by another cluster, TL0602E its owner cannot be reached), copies (TL0603E a cluster's answer, TL0604E no latest copy), joining (TL0605E-TL0609E) |
 | TL0701E-TL0702E | Library requests |
 | TL0801E-TL0802E | Cluster state (TL0801E: Service Prep, no new mounts) |
 | TL0901E-TL0913E | Service console (service events, call home) |

@@ -312,21 +312,60 @@ const PAGES = {};
 /* Grid Summary: the composite library and its clusters. A HERC-SE library
    is a one-cluster grid. */
 PAGES.grid = () => {
-  const y = S.system, m = S.summary, svc = y.state === "service";
-  $("#work").innerHTML = page("Grid Summary", `Composite library ${esc(y.composite_id)} &middot; 1 cluster`,
+  const y = S.system, m = S.summary, svc = y.state === "service", G = S.grid;
+  const peers = G ? G.clusters.filter((c) => !c.self) : [];
+  const n = 1 + peers.length;
+  const card = (c) => `<div class="c" ${c.self ? 'id="c0"' : ""}>${clusterArt(150)}<div><span class="health ${c.self ? (svc ? "warn" : "") : (c.reachable ? "" : "bad")}"></span><b>${esc(c.name)}</b></div>
+    <div style="font-size:12px;color:#525252">Cluster ${c.cluster_id} &middot; ${esc(c.library_id || "")} &middot; ${c.self ? (svc ? "Service Prep" : "Online") : (c.reachable ? "Online" : "Unreachable")}</div></div>`;
+  $("#work").innerHTML = page("Grid Summary", `Composite library ${esc(y.composite_id)} &middot; ${n} cluster${n > 1 ? "s" : ""}`,
     `<div class="bar"><button class="btn" id="acts">Actions &#x25BE;</button>${lastRefresh()}</div>
-    <div class="floor"><div class="comp"><b>Composite library</b> ${esc(y.composite_id)}<br>Grid network: none (one cluster)<br>Copy queue: 0 GiB</div>
-      <div class="clus"><div class="c" id="c0">${clusterArt(150)}<div><span class="health ${svc ? "warn" : ""}"></span><b>${esc(y.name)}</b></div>
-        <div style="font-size:12px;color:#525252">Cluster 0 &middot; ${esc(y.library_id)} &middot; ${svc ? "Service Prep" : "Online"}</div></div></div></div>
-    <table class="grid" style="margin-top:14px"><thead><tr><th>Cluster</th><th>Name</th><th>Distributed library</th><th>Machine type-model</th><th>State</th>
-      <th>Health</th><th>Cache used</th><th>Drives in use</th><th>Virtual volumes</th></tr></thead><tbody>
-      <tr id="gr0" style="cursor:pointer"><td>0</td><td>${esc(y.name)}</td><td class="mono">${esc(y.library_id)}</td><td>${esc(y.mtm)}</td>
-        <td class="${svc ? "warn" : "ok"}">${svc ? "Service Prep" : "Online"}</td><td><span class="health ${svc ? "warn" : ""}"></span>${svc ? "Degraded" : "Normal"}</td>
-        <td>${bytes(m.cache_used)} of ${bytes(m.cache_size)}</td><td>${m.drives_in_use} of ${y.drives}</td><td>${m.volumes}</td></tr></tbody></table>`);
+    <div class="floor"><div class="comp"><b>Composite library</b> ${esc(y.composite_id)}<br>Grid network: ${n > 1 ? `${n} clusters` : "none (one cluster)"}<br>
+      Copy queue: ${peers.reduce((t, c) => t + (c.queue || 0), 0)} volume(s)</div>
+      <div class="clus">${(G ? G.clusters : [{ self: true, cluster_id: 0, name: y.name, library_id: y.library_id }]).map(card).join("")}</div></div>
+    <table class="grid" style="margin-top:14px"><thead><tr><th>Cluster</th><th>Name</th><th>Distributed library</th><th>State</th>
+      <th>Volumes owned</th><th>Copy queue</th><th>Ownership Takeover Mode</th></tr></thead><tbody>
+      <tr id="gr0" style="cursor:pointer"><td>${G ? G.cluster_id : 0} (this cluster)</td><td>${esc(y.name)}</td><td class="mono">${esc(y.library_id)}</td>
+        <td class="${svc ? "warn" : "ok"}">${svc ? "Service Prep" : "Online"}</td><td>${G ? G.clusters[0].owned : m.volumes}</td><td>-</td><td>-</td></tr>
+      ${peers.map((c) => `<tr><td>${c.cluster_id}</td><td>${esc(c.name)}</td><td class="mono">${esc(c.library_id || "")}</td>
+        <td class="${c.reachable ? "ok" : "bad"}" title="${esc(c.error || "")}">${c.reachable ? "Online" : "Unreachable"}</td><td>${c.owned}</td>
+        <td>${c.queue === null ? "-" : `${c.queue} volume(s)`}</td><td class="${c.takeover ? "warn" : ""}">${c.takeover ? "Enabled" : "Disabled"}</td></tr>`).join("")}</tbody></table>
+    ${n > 1 ? "" : `<p class="sub" style="margin-top:10px">HERC-SE: another tape library console joins this cluster's grid with Actions > Join Grid there, given this cluster's address and grid key (Actions > Grid Key).</p>`}`);
   $("#c0").onclick = $("#gr0").onclick = () => show("cluster");
   refreshWire();
-  $("#acts").onclick = (e) => popMenu(e, [["Cluster Summary", () => show("cluster")], ["Library Request (LI REQ,STATUS,GRID)", () => { $("#lireq").classList.remove("hidden"); issueRequest("STATUS,GRID"); }]]);
+  $("#acts").onclick = (e) => popMenu(e, [["Cluster Summary", () => show("cluster")],
+    ...(feat("lireq") ? [["Library Request (LI REQ,STATUS,GRID)", () => { $("#lireq").classList.remove("hidden"); issueRequest("STATUS,GRID"); }]] : []),
+    ["Join Grid...", joinGrid, !can("settings") || n > 1],
+    ["Grid Key...", gridKey, !can("settings")],
+    ...peers.map((c) => [`Ownership Takeover Mode: cluster ${c.cluster_id} ${c.takeover ? "(disable)" : "(enable)"}...`, () => takeoverMode(c), !can("settings")])]);
 };
+
+async function joinGrid() {
+  await dialog("Join Grid", `<p>This cluster joins the grid of another tape library console. It must have no virtual volumes; it takes the grid's
+    composite library ID, categories and constructs, and the volumes of the grid are copied to it.</p>
+    ${field("Address of a cluster of the grid", `<input type="text" name="u" placeholder="https://tapelib1:9980">`)}
+    ${field("That cluster's grid key (its Grid Summary > Actions > Grid Key)", `<input type="text" name="k">`)}
+    ${field("This cluster's address, as the other clusters reach it", `<input type="text" name="m" value="${esc(location.origin)}">`)}
+    ${field("That cluster's certificate (SHA-256), for https:// (blank: the one it shows)", `<input type="text" name="f">`)}<div class="err"></div>`,
+  [["Cancel"], ["Join", (b) => act(b, "/api/grid/mi/join", { body: { url: $("[name=u]", b).value.trim(), key: $("[name=k]", b).value.trim(),
+    my_url: $("[name=m]", b).value.trim(), fingerprint: $("[name=f]", b).value.trim() } })]]);
+}
+
+async function gridKey() {
+  try {
+    const r = await api("/api/grid/mi/key");
+    await dialog("Grid Key", `<p>Cluster ${r.cluster_id}. Another cluster joins this cluster's grid with this key (Join Grid). Keep it as safely as a password:
+      with it, a console can read and change this cluster's volumes.</p><p class="mono" style="word-break:break-all">${esc(r.key)}</p>`);
+  } catch (e) { dialog("Grid Key", `<p>${esc(e.message)}</p>`); }
+}
+
+async function takeoverMode(c) {
+  const on = !c.takeover;
+  await dialog(`Ownership Takeover Mode - cluster ${c.cluster_id}`, on
+    ? `<p>Enable it only when cluster ${c.cluster_id} (${esc(c.name)}) is down: this cluster then takes ownership of its volumes when a host mounts them,
+      with the latest copy the grid still has. If that cluster is in fact running, both could write the same volume.</p><div class="err"></div>`
+    : `<p>Disable Ownership Takeover Mode for cluster ${c.cluster_id} (${esc(c.name)}).</p><div class="err"></div>`,
+  [["Cancel"], [on ? "Enable" : "Disable", (b) => act(b, "/api/grid/mi/takeover", { method: "PUT", body: { cluster: String(c.cluster_id), on } })]]);
+}
 
 /* Cluster Summary: an original drawing of the cluster's frame whose parts
    show their details, the Actions menu (identification, cluster state,
@@ -614,6 +653,8 @@ const VOL_COLS = [
   { k: "sc", t: "Storage Class", off: true, v: (v) => esc(v.sc || "-") },
   { k: "dc", t: "Data Class", off: true, v: (v) => esc(v.dc || "-") },
   { k: "worm", t: "WORM", off: true, v: (v) => (v.worm ? "Yes" : "-") },
+  { k: "owner", t: "Owner Cluster", off: true, v: (v) => (S.grid && S.grid.active ? String(v.owner ?? S.grid.cluster_id) : "-") },
+  { k: "have", t: "Copy", off: true, v: (v) => (!S.grid || !S.grid.active ? "-" : (v.have || 0) >= (v.ver || 0) ? "Consistent" : "Behind (no copy here yet)") },
   { k: "held_until", t: "Expire Hold Until", off: true, s: (v) => v.held_until || 0, v: (v) => (v.held_until ? when(v.held_until) : "-") },
   { k: "created", t: "Created", v: (v) => when(v.created) },
 ];
@@ -779,14 +820,15 @@ for (const k of ["sg", "mc", "sc", "dc"]) {
     const used = (name) => S.volumes.filter((v) => v[k] === name).length;
     $("#work").innerHTML = page(`${n}s`, `The ${n.toLowerCase()} names hosts use (1-8 characters). In HERC-SE they are labels of the volumes.`,
       `<div class="bar"><button class="btn pri" id="add">Add ${n}</button></div>
-      <table class="grid" id="cn" style="max-width:820px"><thead><tr><th>Name</th><th>Description</th>${k === "sc" ? "<th>Tape partition</th>" : ""}${k === "dc" ? "<th>Logical WORM</th>" : ""}<th>Volumes</th><th></th></tr></thead><tbody>
-      ${list.map((c) => `<tr><td class="mono">${esc(c.name)}</td><td>${esc(c.desc || "")}</td>${k === "sc" ? `<td>${esc(c.partition || "CP1")}</td>` : ""}${k === "dc" ? `<td>${c.worm ? "Yes" : "No"}</td>` : ""}<td>${used(c.name)}</td><td><a data-m="${esc(c.name)}">Modify</a> &nbsp; <a data-d="${esc(c.name)}">Delete</a></td></tr>`).join("")
+      <table class="grid" id="cn" style="max-width:820px"><thead><tr><th>Name</th><th>Description</th>${k === "sc" ? "<th>Tape partition</th>" : ""}${k === "dc" ? "<th>Logical WORM</th>" : ""}${k === "mc" && feat("grid") ? "<th>Copy mode (grid)</th>" : ""}<th>Volumes</th><th></th></tr></thead><tbody>
+      ${list.map((c) => `<tr><td class="mono">${esc(c.name)}</td><td>${esc(c.desc || "")}</td>${k === "sc" ? `<td>${esc(c.partition || "CP1")}</td>` : ""}${k === "dc" ? `<td>${c.worm ? "Yes" : "No"}</td>` : ""}${k === "mc" && feat("grid") ? `<td>${esc(c.copy || "DEFERRED")}</td>` : ""}<td>${used(c.name)}</td><td><a data-m="${esc(c.name)}">Modify</a> &nbsp; <a data-d="${esc(c.name)}">Delete</a></td></tr>`).join("")
       || `<tr><td colspan="5">None defined.</td></tr>`}</tbody></table>`);
     const edit = (c) => (can("constructs") ? dialog(c ? `Modify ${n} ${c.name}` : `Add ${n}`,
       field("Name", `<input type="text" name="n" maxlength="8" value="${esc(c ? c.name : "")}" ${c ? "disabled" : ""}>`) + field("Description", `<input type="text" name="d" maxlength="70" value="${esc(c ? c.desc : "")}">`)
       + (k === "sc" ? field("Tape partition", `<select name="p">${["CP0", "CP1", "CP2", "CP3", "CP4", "CP5", "CP6", "CP7"].map((x) => `<option value="${x}" ${(c?.partition || "CP1") === x ? "selected" : ""}>${x}${x === "CP0" ? " (cache only)" : " (premigrated to tape)"}</option>`).join("")}</select>`) : "")
+      + (k === "mc" && feat("grid") ? field("Copy mode in a grid", `<select name="cp">${["DEFERRED", "RUN", "NOCOPY"].map((x) => `<option ${(c?.copy || "DEFERRED") === x ? "selected" : ""}>${x}</option>`).join("")}</select>`) : "")
       + (k === "dc" && feat("worm") ? `<label><input type="checkbox" name="w" ${c && c.worm ? "checked" : ""}> Logical WORM: a volume scratch-mounted with this data class is written once; its data cannot be overwritten, only appended to</label>` : "") + `<div class="err"></div>`,
-      [["Cancel"], [c ? "Modify" : "Add", (b) => act(b, `/api/constructs/${k}/${encodeURIComponent(c ? c.name : $("[name=n]", b).value.trim())}`, { method: "PUT", body: { desc: $("[name=d]", b).value, ...(k === "sc" ? { partition: $("[name=p]", b).value } : {}), ...(k === "dc" && feat("worm") ? { worm: $("[name=w]", b).checked } : {}) } })]]) : denied());
+      [["Cancel"], [c ? "Modify" : "Add", (b) => act(b, `/api/constructs/${k}/${encodeURIComponent(c ? c.name : $("[name=n]", b).value.trim())}`, { method: "PUT", body: { desc: $("[name=d]", b).value, ...(k === "sc" ? { partition: $("[name=p]", b).value } : {}), ...(k === "dc" && feat("worm") ? { worm: $("[name=w]", b).checked } : {}), ...(k === "mc" && feat("grid") ? { copy: $("[name=cp]", b).value } : {}) } })]]) : denied());
     $("#add").onclick = () => edit(null);
     $$("#cn a[data-m]").forEach((a) => { a.onclick = () => edit(list.find((c) => c.name === a.dataset.m)); });
     $$("#cn a[data-d]").forEach((a) => {

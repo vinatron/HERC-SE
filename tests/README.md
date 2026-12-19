@@ -44,6 +44,7 @@ browser tiers with them.
 | `test_tls.py` | fast, hercules | HTTPS consoles (--tls): the SE pins their certificates, refuses a wrong or changed one, takes a new one when given; a guest's DASD I/O through an HTTPS storage console |
 | `test_import.py` | fast | DASD images as volumes: headers, lsimportfile, importvol and its refusals |
 | `test_tape_media.py` | fast, hercules | Tapes between the Media Library and the tape library: import (VOL1 label, refusals) and export; guests read the exported copy and the re-imported volume |
+| `test_tape_grid.py` | fast | Two tape consoles as a grid: joining, DEFERRED / RUN / NOCOPY copies, ownership between clusters, Ownership Takeover Mode once a cluster is killed, LI REQ and REST |
 | `test_tape_models.py` | fast | The 3494 VTS B20 and manual 3480 models: drives, media, what they refuse, the model kept; mount requests and the operator's mount; the SE's drive type and count checks |
 | `test_tape_restapi.py` | fast | The TS7700 RESTful API: tokens (bad password, must change, renew, expiry, locked user), endpoints, filters (nested too), sort, pagination, CSV, /api/docs, GET only |
 | `test_tape_retention.py` | fast | Logical WORM (overwrite refused, append accepted), expire time and expire hold of scratch categories, Copy Export / Import between two tape consoles |

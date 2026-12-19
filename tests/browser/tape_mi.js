@@ -69,6 +69,11 @@ run(async (keep) => {
   check("event bell opens Events", (await p.textContent(".page h3")).trim() === "Events");
   await p.click('#top .crumb a[data-p="grid"]'); await p.waitForTimeout(300);
   check("Grid Summary", /Online/.test(await p.$eval("#gr0", (x) => x.innerText)));
+  await menu("Grid Key");
+  check("grid key shown", /[A-Za-z0-9_-]{30,}/.test(await p.textContent("#veil .bd")));
+  await btn("Close");
+  await menu("Join Grid"); await p.fill("#veil [name=u]", "http://127.0.0.1:1"); await p.fill("#veil [name=k]", "x"); await btn("Join");
+  check("Join Grid refused while this cluster has volumes", /TL0605E/.test(await err()), await err()); await btn("Cancel");
 
   await go("settings", "clusterset");
   const [dl] = await Promise.all([p.waitForEvent("download"), p.click("#bk")]);

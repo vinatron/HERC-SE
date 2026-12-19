@@ -186,11 +186,24 @@ class RestAPI:
         return [{"id": 0, "name": d["name"], "description": d.get("desc", ""), "product": PRODUCT, "mtm": MTM.replace("-", ""),
                  "sn": d["serial"], "distributedLibrarySeqNum": d["library_id"], "compositeLibrarySeqNum": d["composite_id"],
                  "state": "online" if d.get("cluster_state", "online") == "online" else "servicePrep", "fenced": "no",
+                 **({"id": self.server.grid.me} if getattr(self.server, "grid", None) else {}),
                  "clusterFamily": "TAPE" if lib.back.on else "DISK", "microcodeLevel": "8.60.0.0",
-                 "licensedVirtualDrives": DRIVES, "gridEnabled": False, "physicalTapeEnabled": bool(lib.back.on),
+                 "licensedVirtualDrives": DRIVES, "gridEnabled": bool(self._peers()), "physicalTapeEnabled": bool(lib.back.on),
                  "cloudEnabled": False, "objectEnabled": False,
                  "installedCapacity": round(s["cache_size"] / 1e12, 2), "usedCapacity": round(s["cache_used"] / 1e12, 2),
-                 "premigrationQueue": s["premigration_queue"]}]
+                 "premigrationQueue": s["premigration_queue"]}] + self._peers()
+
+    def _peers(self):
+        """The other clusters of the grid (what this cluster knows of them)."""
+        g = getattr(self.server, "grid", None)
+        if g is None or not g.active:
+            return []
+        return [{"id": c["cluster_id"], "name": c["name"], "description": "", "product": PRODUCT, "mtm": MTM.replace("-", ""),
+                 "sn": None, "distributedLibrarySeqNum": c.get("library_id"), "compositeLibrarySeqNum": self.lib.d["composite_id"],
+                 "state": "online" if c["reachable"] else "unreachable", "fenced": "no", "clusterFamily": None,
+                 "microcodeLevel": None, "licensedVirtualDrives": DRIVES, "gridEnabled": True, "physicalTapeEnabled": None,
+                 "cloudEnabled": False, "objectEnabled": False, "installedCapacity": None, "usedCapacity": None,
+                 "premigrationQueue": None} for c in g.view()["clusters"] if not c.get("self")]
 
     def _categories(self):
         lib, d = self.lib, self.lib.d
