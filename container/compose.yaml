@@ -24,6 +24,14 @@ name: herc-se
 # era) or ramac2 (RAMAC 2 Array, S/370 era). Chosen when its volume is first
 # set up: to change it, remove the storage volume (docker compose down -v).
 x-storage-model: &storage_model ds8884
+# The tape library's model: ts7760 (default), vts (3494 VTS B20, S/390 era) or
+# 3480 (a manual 3480 subsystem, S/370 era). Chosen when its volume is first
+# set up, as the storage model is.
+x-tape-model: &tape_model ts7760
+# "1": the storage and tape library consoles serve HTTPS (self-signed
+# certificates, pinned by the SEs when the setup service defines them). An
+# existing setup keeps its http:// definitions: docker compose down -v first.
+x-tls: &tls "0"
 
 x-console: &console
   build:
@@ -79,6 +87,7 @@ services:
     command: ["storage"]
     environment:
       STORAGE_MODEL: *storage_model
+      TLS: *tls
     ports: ["9970:9970"]   # Storage Management GUI, DSCLI (dscli -hmc1 localhost), attachments
     volumes:
       - storage:/data
@@ -90,6 +99,9 @@ services:
   tape:
     <<: *console
     command: ["tape"]
+    environment:
+      TAPE_MODEL: *tape_model
+      TLS: *tls
     ports: ["9980:9980"]   # Management Interface, /tssc, /library, attachments
     volumes:
       - tape:/data
@@ -117,6 +129,8 @@ services:
       STORAGE_MODEL: *storage_model
       TAPE: tape                # the tape library console's host name; blank: no tape library
       TAPE_PASSWORD: passw0rd   # the tape library console's admin password (8+ characters)
+      TAPE_MODEL: *tape_model
+      TLS: *tls
     volumes:
       - se1:/setup/se1:ro
       - se2:/setup/se2:ro

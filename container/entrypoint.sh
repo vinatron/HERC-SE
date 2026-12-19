@@ -19,6 +19,7 @@ if [ "$(id -u)" = 0 ]; then
   exec setpriv --reuid=hercules --regid=hercules --init-groups "$0" "$@"
 fi
 role="${1:-se}"
+case "${TLS:-0}" in 1|yes|true) tls=--tls ;; *) tls= ;; esac
 case "$role" in
   se)
     shift || true
@@ -35,8 +36,9 @@ case "$role" in
     fi
     # STORAGE_MODEL (ds8884, ess2105, ramac2) is used when the storage system
     # is first set up; a configured one keeps its model
+    # TLS=1: HTTPS with a self-signed certificate (made in the data directory)
     python3 -m hmcse.storage.server --port "${PORT:-9970}" --config /data/storage_config.json \
-         --data /data/storage_data ${STORAGE_MODEL:+--model "$STORAGE_MODEL"} "$@" 2>&1 | tee -a /data/console.log ;;
+         --data /data/storage_data ${STORAGE_MODEL:+--model "$STORAGE_MODEL"} $tls "$@" 2>&1 | tee -a /data/console.log ;;
   tape)
     shift || true
     if [ ! -d /app/hmcse/tape ]; then
@@ -45,8 +47,10 @@ case "$role" in
     fi
     # the TS7760-style tape library: Management Interface (/), service console
     # (/tssc), physical library (/library) and the SEs' attachments
+    # TAPE_MODEL (ts7760, vts, 3480) is used when the library is first set up;
+    # TLS=1: HTTPS with a self-signed certificate
     python3 -m hmcse.tape.server --port "${PORT:-9980}" --config /data/tape_config.json \
-         --data /data/tape_data "$@" 2>&1 | tee -a /data/console.log ;;
+         --data /data/tape_data ${TAPE_MODEL:+--model "$TAPE_MODEL"} $tls "$@" 2>&1 | tee -a /data/console.log ;;
   *)
     exec "$@" ;;
 esac
