@@ -46,7 +46,7 @@ from .model import GROUP_NAMES, IOPORTS, MAINFRAME, MODELS, PROFILES, VOLGRP_TYP
 
 CS_COMMANDS = {"mkflash", "rmflash", "resyncflash", "reverseflash", "mkpprcpath", "rmpprcpath", "mkpprc",
                "pausepprc", "resumepprc", "rmpprc", "failoverpprc", "unfreezeflash", "mksession", "chsession",
-               "rmsession", "mkgmir", "pausegmir", "resumegmir", "rmgmir"}
+               "rmsession", "mkgmir", "pausegmir", "resumegmir", "rmgmir", "freezepprc", "unfreezepprc", "failbackpprc"}
 
 WEB = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "web")
 SESSION_IDLE = 30 * 60
@@ -392,7 +392,11 @@ class StorageConsole:
         st = self.storage
         h = self.d["hosts"][hid]
         out = []
-        for vid in st.host_volumes(hid):
+        # a remote mirror peer sees every volume (mkpprc checks its target here);
+        # its tunnel reaches only the volumes that are its targets (host_volumes)
+        listed = (sorted(k for k, v in self.d["volumes"].items() if v["kind"] in ("ckd", "fb"))
+                  if PROFILES.get(h["profile"]) == "PPRC" else st.host_volumes(hid))
+        for vid in listed:
             v = self.d["volumes"][vid]
             rec = {"id": vid, "kind": v["kind"], "name": v.get("name", ""), "volser": v.get("volser", ""),
                    "online": self.devices.port_of(vid) is not None}
@@ -465,6 +469,7 @@ class StorageConsole:
         """The primary's initial copy of a volume: it becomes a target."""
         h, vid, v = self._peer(request)
         data = await request.read()
+        await self.storage.pprc.became_target(vid)
         server = self.devices.servers.get(vid[:2])
         if server:
             await server.detach(vid)
@@ -695,7 +700,10 @@ def main():
         sc = StorageConsole(args.config, args.data, args.model)
     except DSError as e:
         raise SystemExit(f"{e.code} {e.text}")
-    common.run(sc.build_app(), args.host, args.port, common.tls_from_args(args, args.data, "Storage console"))
+    ctx = common.tls_from_args(args, args.data, "Storage console")
+    # its own address, for remote mirror and copy between two of its LSSs
+    sc.storage.self_url = f"{'https' if ctx else 'http'}://127.0.0.1:{args.port}"
+    common.run(sc.build_app(), args.host, args.port, ctx)
 
 
 if __name__ == "__main__":

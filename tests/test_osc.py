@@ -76,3 +76,58 @@ def test_osa_icc_session_by_lu_name(consoles):
     assert len(data) > 64, "no 3270 data after the session was connected"
     assert tn3270e(port, "NOSUCH")[0] == "REJECT"
     api.post(C + "/images/GUEST/actions/deactivate", {})
+
+
+def test_osa_icc_3215_session(consoles, tmp_path):
+    """An OSC channel in 3215 mode: a telnet client is asked for a session
+    name (OSAC1002I), refused for an unknown one (OSAC2003E), connected for a
+    configured one (OSAC1001I), and gets what the guest writes on the 3215."""
+    import re
+    import subprocess
+    import sys
+    from tests.helpers import ROOT
+    se = consoles("se")
+    se.setup_se("0C0003")
+    C, api = "/api/cpcs/0C0003", se.api
+    api.put(C + "/images/GUEST/profile", {"archmode": "ESA/390", "lparnum": "01", "mainsize": 16, "numcpu": 1,
+                                          "devices": ["0009 3215", "0D00.2 3215"], "osc3215": ["0D"]})
+    api.post(C + "/images/GUEST/actions/activate", {})
+    assert until(lambda: next(i for i in api.get("/api/cpcs")[0]["images"] if i["name"] == "GUEST")["state"] == "active", 60)
+    port = free_port()
+    server = {"name": "OSC3215", "host_ip": "127.0.0.1", "port": port, "gateway": "0.0.0.0", "subnet": "255.255.255.0",
+              "frame": "DIX", "mtu": 576, "reconnect": 180, "noop": 180}
+    sessions = [{"index": 1, "css": 0, "iid": 1, "device": "0D00", "name": "TPFCON", "attn": 3}]
+    assert api.put(C + "/images/GUEST/osa/0D/config", {"server": server, "sessions": sessions, "validate": True})["ok"]
+    assert not api.post(C + "/images/GUEST/actions/osa_activate", {"chpid": "0D"})["errors"]
+    time.sleep(1)
+
+    def session(name, then=None, secs=4):
+        s = socket.create_connection(("127.0.0.1", port), 5)
+        s.settimeout(1)
+        data, sent, end = b"", False, time.time() + secs
+        try:
+            while time.time() < end:
+                try:
+                    c = s.recv(4096)
+                    if not c:
+                        break
+                    data += c
+                except socket.timeout:
+                    pass
+                if b"Send Session Name" in data and not sent:
+                    s.sendall(name.encode() + b"\r\n")
+                    sent = True
+                    if then:
+                        then()
+            return data.decode("latin-1")
+        finally:
+            s.close()
+    assert "OSAC2003E Session name not defined" in session("NOSUCH")
+    prog = tmp_path / "prog"
+    subprocess.run([sys.executable, f"{ROOT}/examples/ctc-test/mkctcprog.py", str(prog), "write", "0D00", "X" * 40], check=True)
+    out = session("TPFCON", lambda: api.post(C + "/images/GUEST/actions/load",
+                                             {"address": str(prog / "write.ins"), "clear": True, "timeout": 60}), secs=12)
+    assert "OSAC1001I connected to OSA-ICC OSC3215" in out and "session name TPFCON" in out, out
+    after = out.split("session index 1", 1)[1]
+    assert len(re.sub(r"\s", "", after)) >= 40, repr(after)       # the guest's 80-byte line reached the client
+    api.post(C + "/images/GUEST/actions/deactivate", {})

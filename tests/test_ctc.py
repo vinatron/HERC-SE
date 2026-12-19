@@ -49,3 +49,52 @@ def test_ctc_between_partitions(consoles, tmp_path):
     assert psw("B", tb) == "600D"       # B received what A sent
     for n in ("A", "B"):
         api.post(f"{C}/images/{n}/actions/deactivate", {})
+
+
+def test_ctc_between_cpcs_through_the_hmc(consoles, tmp_path):
+    """The HMC's CTC Connections: partition A of one CPC and B of another,
+    joined through the SEs' links to the HMC; a block sent by A's guest is
+    received by B's."""
+    hmc, se1, se2 = consoles("hmc"), consoles("se"), consoles("se")
+    hmc.setup_hmc()
+    for se, serial in ((se1, "0C0003"), (se2, "0C0004")):
+        se.setup_se(serial)
+        hmc.logon("ACSADMIN").post("/api/se-definitions", {"url": se.url, "token": se.config()["api_token"], "name": serial})
+    sp = hmc.logon("SYSPROG")
+    assert until(lambda: len([c for c in sp.get("/api/cpcs") if c["se"]["reachable"]]) == 2, 30)
+    prog = tmp_path / "prog"
+    for mode in ("write", "read"):
+        subprocess.run([sys.executable, f"{ROOT}/examples/ctc-test/mkctcprog.py", str(prog), mode, "0E40"], check=True)
+    base = {"archmode": "ESA/390", "mainsize": 16, "numcpu": 1, "devices": ["0009 3215"], "lparnum": "01"}
+    se1.api.put("/api/cpcs/0C0003/images/A/profile", base)
+    se2.api.put("/api/cpcs/0C0004/images/B/profile", base)
+    sp.put("/api/ctc", {"pairs": [{"a": "0C0003.A.0E40", "b": "0C0004.B.0E40", "ficon": False, "description": "test"}]})
+    ends = []
+    for se, serial, n in ((se1, "0C0003", "A"), (se2, "0C0004", "B")):
+        C = f"/api/cpcs/{serial}"
+        assert until(lambda: [r for r in se.api.get(f"{C}/images/{n}/profile").get("ctc_remote", [])], 20), "no end pushed"
+        se.api.post(f"{C}/images/{n}/actions/activate", {})
+        assert until(lambda: next(i for i in se.api.get("/api/cpcs")[0]["images"] if i["name"] == n)["state"] == "active", 60)
+        ends.append((se, C, n))
+    assert until(lambda: len(sp.get("/api/ctc")["pairs"][0]["active"]) == 2, 30)
+    time.sleep(4)
+
+    def load(se, C, n, ins):
+        se.api.post(f"{C}/images/{n}/actions/load", {"address": str(ins), "clear": True, "timeout": 60})
+        return time.time()
+
+    def psw(se, C, n, t):
+        def f():
+            ms = se.api.get(f"{C}/images/{n}/messages")
+            for m in ms if isinstance(ms, list) else ms.get("messages", []):
+                g = m.get("time", 0) >= t and re.search(r"disabled wait state \S+ \S{4}(\w{4})", m["text"])
+                if g:
+                    return g.group(1)
+        return until(f, 40)
+    (sa, ca, na), (sb, cb, nb) = ends
+    ta = load(sa, ca, na, prog / "write.ins")
+    tb = load(sb, cb, nb, prog / "read.ins")
+    assert psw(sa, ca, na, ta) == "600D"
+    assert psw(sb, cb, nb, tb) == "600D"            # across CPCs, through the HMC
+    for se, C, n in ends:
+        se.api.post(f"{C}/images/{n}/actions/deactivate", {})

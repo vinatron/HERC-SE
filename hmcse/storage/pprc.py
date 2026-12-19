@@ -28,7 +28,17 @@ in the background.  If the secondary cannot be reached, the pair is
 suspended and the hosts carry on; resumepprc copies the volume again.
 
 On the secondary, a volume that is a target is not available to its hosts
-until failoverpprc (issued there) makes it so.
+until failoverpprc (issued there) makes it so.  failbackpprc, issued where
+the failover was made, makes that volume the primary of a pair to the other
+storage system and copies it there; the other storage system's old pair is
+suspended (its volume is now the target).  The two together, issued again
+at the first site, give the pairs their first direction back.
+
+Consistency groups: freezepprc suspends the Metro Mirror pairs of an LSS
+pair and holds their primaries' host I/O (extended long busy) until
+unfreezepprc or the 60-second timeout, so that what the secondaries hold is
+of one instant.  A path made with -consistgrp freezes its pairs that way
+when one of them is suspended by an error.
 """
 
 import asyncio
@@ -39,19 +49,22 @@ import time
 
 import aiohttp
 
+from .. import tls
 from .model import DSError, volid
 
 HDR = struct.Struct(">BBHHH")
 CONNECT, DISCONNECT, START, END, WRITE = 0xE0, 0xE1, 0xE2, 0xE3, 0xE9
 VERSION_FLAG = (0 << 4) | 3                 # shared device protocol v0.3
 PPRC_PROFILE = "HERC-SE Remote Mirror"
+FREEZE_SECONDS = 60                         # the extended long busy timeout of a frozen consistency group
 
 
 class MirrorSession:
     """A Hercules shared device client session to one secondary volume."""
 
-    def __init__(self, http, url: str, key: str, vid: str):
+    def __init__(self, http, url: str, key: str, vid: str, fingerprint: str = ""):
         self.http, self.url, self.key, self.vid = http, url, key, vid
+        self.ssl = tls.client_ssl({"url": url, "fingerprint": fingerprint})
         self.ws = None
         self.id = 0
         self.buf = bytearray()
@@ -60,7 +73,7 @@ class MirrorSession:
     async def open(self):
         self.ws = await self.http.ws_connect(re.sub(r"^http", "ws", self.url) + "/api/attach/tunnel",
                                              headers={"Authorization": f"Bearer {self.key}", "X-CPC": "PPRC"},
-                                             heartbeat=30, max_msg_size=1 << 22)
+                                             heartbeat=30, max_msg_size=1 << 22, ssl=self.ssl)
         code, data = await self._request(CONNECT, VERSION_FLAG, b"")
         self.id = struct.unpack(">H", data[:2])[0]
 
@@ -117,7 +130,7 @@ class Mirror:
         self.task = None
 
     async def start_live(self, path: dict):
-        self.session = MirrorSession(self.mgr.http, path["url"], path["key"], self.tgt)
+        self.session = MirrorSession(self.mgr.http, path["url"], path["key"], self.tgt, path.get("fingerprint", ""))
         await self.session.open()
         for flag, payload in self.queue:
             await self.session.write(flag, payload)
@@ -202,8 +215,14 @@ class RemoteMirror:
 
     # -------------------------------------------------------------- paths
 
-    async def _remote(self, url: str, key: str, method: str, path: str, **kw):
-        async with self.http.request(method, url.rstrip("/") + path, headers={"Authorization": f"Bearer {key}"},
+    async def _remote(self, url: str, key: str, method: str, path: str, fingerprint: str | None = None, **kw):
+        """A request to a secondary storage console; an https:// one must show
+        the certificate its path pinned."""
+        url = url.rstrip("/")
+        if fingerprint is None:
+            fingerprint = next((p.get("fingerprint", "") for p in self.paths.values() if p["url"] == url), "")
+        async with self.http.request(method, url + path, headers={"Authorization": f"Bearer {key}"},
+                                     ssl=tls.client_ssl({"url": url, "fingerprint": fingerprint}),
                                      timeout=aiohttp.ClientTimeout(total=3600), **kw) as r:
             try:
                 data = await r.json(content_type=None)
@@ -213,8 +232,18 @@ class RemoteMirror:
                 raise DSError("CMUN03201E", f"The remote storage console answered: {data.get('error', r.status)}")
             return data
 
+    def _local_key(self) -> str:
+        """The key of this storage system's own remote mirror host connection
+        (made when first needed): a path between two of its LSSs uses it."""
+        st = self.storage
+        for h in st.d["hosts"].values():
+            if h.get("profile") == PPRC_PROFILE and h.get("name") == "pprc_local":
+                return h["key"]
+        st.mkhostconnect("pprc_local", profile=PPRC_PROFILE, host=st.image_id)
+        return next(h["key"] for h in st.d["hosts"].values() if h.get("name") == "pprc_local")
+
     async def mkpprcpath(self, remotedev: str, wwnn: str, srclss: str, tgtlss: str, ports: list,
-                         url: str, key: str) -> list:
+                         url: str, key: str, fingerprint: str = "", consistgrp: bool = False) -> list:
         self.storage.need_copy("mkpprcpath")
         srclss, tgtlss = srclss.upper(), tgtlss.upper()
         for l in (srclss, tgtlss):
@@ -222,11 +251,23 @@ class RemoteMirror:
                 raise DSError("CMUN00012E", f"mkpprcpath: {l} is not an LSS ID.")
         if srclss not in self.d["lcus"] and srclss not in self.d["lss_fb"]:
             raise DSError("CMUN03202E", f"mkpprcpath: LSS {srclss} does not exist.")
+        if remotedev.upper() == self.storage.image_id and not url and not key:
+            # between two LSSs of this storage system: through its own console
+            url, key = getattr(self.storage, "self_url", ""), self._local_key()
+            if not url:
+                raise DSError("CMUN03221E", "mkpprcpath: this storage console does not know its own address.")
         if not url or not key:
             raise DSError("CMUN00011E", "mkpprcpath: give -remoteurl (the remote storage console's address) and "
                                         "-remotekey (the attachment key of its HERC-SE Remote Mirror host connection).")
+        old = next((p for p in self.paths.values() if p["url"] == url.rstrip("/")), None)
         try:
-            info = await self._remote(url, key, "GET", "/api/attach/info")
+            fp = await tls.pin(url.rstrip("/"), fingerprint, old)
+        except ValueError as e:
+            raise DSError("CMUN03222E", f"mkpprcpath: {e}.")
+        except (OSError, asyncio.TimeoutError) as e:
+            raise DSError("CMUN03203E", f"mkpprcpath: The remote storage console {url} cannot be reached: {e}")
+        try:
+            info = await self._remote(url, key, "GET", "/api/attach/info", fingerprint=fp)
         except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as e:
             raise DSError("CMUN03203E", f"mkpprcpath: The remote storage console {url} cannot be reached: {e}")
         if info.get("image_id", "").upper() != remotedev.upper():
@@ -238,7 +279,7 @@ class RemoteMirror:
         k = f"{srclss}:{tgtlss}:{remotedev.upper()}"
         self.paths[k] = {"srclss": srclss, "tgtlss": tgtlss, "remotedev": remotedev.upper(),
                          "wwnn": info.get("wwnn", wwnn), "ports": ports or ["I0100:I0100"], "url": url.rstrip("/"),
-                         "key": key, "created": time.time()}
+                         "key": key, "fingerprint": fp, "consistgrp": bool(consistgrp), "created": time.time()}
         self.storage.save()
         return [f"CMUC00149I mkpprcpath: Remote Mirror and Copy path {srclss}:{tgtlss} successfully established."]
 
@@ -341,7 +382,7 @@ class RemoteMirror:
     def mirrored(self, vid: str) -> bool:
         return any(m.src == vid for m in self.mirrors.values())
 
-    async def suspend(self, key: str, reason: str):
+    async def suspend(self, key: str, reason: str, group: bool = True):
         m = self.mirrors.pop(key, None)
         if m:
             await m.stop()
@@ -349,6 +390,91 @@ class RemoteMirror:
             self.pairs[key].update(state="Suspended", reason=reason)
             self.storage.event("warning", f"Remote Mirror and Copy pair {key} suspended: {reason}")
             self.storage.save()
+            # an error on a path with -consistgrp: its other pairs are frozen too
+            p = self._path_of(key)
+            if group and p and p.get("consistgrp") and not reason.startswith(("Host Source", "Freeze", "the other")):
+                await self.freeze(p["srclss"], p["tgtlss"], p["remotedev"], f"pair {key}: {reason}")
+
+    def _path_of(self, key: str):
+        src, tgt = key.split(":")
+        rec = self.pairs.get(key) or {}
+        return self.paths.get(f"{src[:2]}:{tgt[:2]}:{rec.get('remotedev', '')}")
+
+    def _group(self, srclss: str, tgtlss: str, remotedev: str) -> list:
+        return sorted(k for k, r in self.pairs.items()
+                      if k[:2] == srclss and k.split(":")[1][:2] == tgtlss and r["remotedev"] == remotedev.upper())
+
+    async def freeze(self, srclss: str, tgtlss: str, remotedev: str, why: str = "freezepprc") -> list:
+        """Suspend the pairs of an LSS pair and hold their primaries' host I/O."""
+        keys = self._group(srclss, tgtlss, remotedev)
+        for k in keys:
+            if k in self.mirrors or self.pairs[k]["state"] != "Suspended":
+                await self.suspend(k, "Freeze", group=False)
+        self.devices.hold([k.split(":")[0] for k in keys], "pprc", FREEZE_SECONDS)
+        self.storage.event("warning", f"Remote Mirror and Copy consistency group {srclss}:{tgtlss} frozen ({why}): "
+                                      f"{len(keys)} pair(s) suspended, their hosts' I/O held until unfreezepprc or "
+                                      f"{FREEZE_SECONDS} seconds")
+        return keys
+
+    async def freezepprc(self, remotedev: str, lss_pairs: list) -> list:
+        self.storage.need_copy("freezepprc")
+        msgs = []
+        for src, tgt in lss_pairs:
+            if f"{src}:{tgt}:{remotedev.upper()}" not in self.paths:
+                raise DSError("CMUN03223E", f"freezepprc: There is no path {src}:{tgt} to {remotedev}.")
+        for src, tgt in lss_pairs:
+            await self.freeze(src, tgt, remotedev)
+            msgs.append(f"CMUC00161W freezepprc: Remote Mirror and Copy consistency group {src}:{tgt} successfully created.")
+        return msgs
+
+    def unfreezepprc(self, remotedev: str, lss_pairs: list) -> list:
+        msgs = []
+        for src, tgt in lss_pairs:
+            if f"{src}:{tgt}:{remotedev.upper()}" not in self.paths:
+                raise DSError("CMUN03223E", f"unfreezepprc: There is no path {src}:{tgt} to {remotedev}.")
+            self.devices.release([k.split(":")[0] for k in self._group(src, tgt, remotedev)], "pprc")
+            msgs.append(f"CMUC00198I unfreezepprc: Remote Mirror and Copy pair {src}:{tgt} successfully thawed.")
+        return msgs
+
+    async def failbackpprc(self, remotedev: str, ptype: str, pairs: list) -> list:
+        """Where a failover was made: each volume (given first) becomes the
+        primary of a pair to the other storage system's volume, which gets
+        a copy of it; resumepprc-like, the whole volume is copied."""
+        self.storage.need_copy("failbackpprc")
+        ptype = (ptype or "mmir").lower()
+        if ptype not in ("mmir", "gcp"):
+            raise DSError("CMUN00013E", "failbackpprc: -type is mmir (Metro Mirror) or gcp (Global Copy).")
+        for v, w in pairs:
+            if v not in self.d["volumes"]:
+                raise DSError("CMUN03210E", f"failbackpprc: Volume {v} does not exist.")
+            sec = self.secondaries.get(v)
+            if sec and sec.get("protected", True):
+                raise DSError("CMUN03224E", f"failbackpprc: Volume {v} is a Remote Mirror and Copy target: "
+                                            "failoverpprc it first.")
+            other = [k for k in self.pairs if k.split(":")[0] == v and k != f"{v}:{w}"]
+            if other:
+                raise DSError("CMUN03211E", f"failbackpprc: Volume {v} is already the source of {other[0]}.")
+            self._path(v, w, remotedev)
+        msgs = []
+        for v, w in pairs:
+            key = f"{v}:{w}"
+            m = self.mirrors.pop(key, None)
+            if m:
+                await m.stop()
+            self.secondaries.pop(v, None)
+            rec = self.pairs.setdefault(key, {"created": time.time(), "outofsync": 0})
+            rec.update(remotedev=remotedev.upper(), type=ptype, state="Copy Pending", reason="-")
+            self.storage.save()
+            await self._establish(key)
+            self.storage.event("info", f"Remote Mirror and Copy pair {key} failed back: {v} is the primary")
+            msgs.append(f"CMUC00197I failbackpprc: Remote Mirror and Copy pair {key} successfully failed back.")
+        return msgs
+
+    async def became_target(self, vid: str):
+        """The other storage system failed back onto vid: a pair of which vid
+        is the primary is suspended (vid is now the other's target)."""
+        for k in [k for k in self.pairs if k.split(":")[0] == vid]:
+            await self.suspend(k, "the other storage system failed back: this volume is now its target", group=False)
 
     def _pairs_exist(self, pairs: list, cmd: str):
         for s, t in pairs:

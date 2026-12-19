@@ -1343,12 +1343,14 @@ class Storage:
 
     def host_volumes(self, hid: str) -> list:
         """The volumes a host connection may reach (base CKD and FB volumes).
-        A remote mirror peer reaches every volume; other hosts do not reach
-        a volume while it is a remote mirror target."""
+        A remote mirror peer reaches the volumes that are remote mirror
+        targets (not one made usable by failoverpprc: the primary's writes
+        to it are refused, and its pair is suspended); other hosts do not
+        reach a volume while it is a target."""
         h = self.d["hosts"].get(hid)
-        if h and PROFILES.get(h["profile"]) == "PPRC":
-            return sorted(k for k, v in self.d["volumes"].items() if v["kind"] in ("ckd", "fb"))
         prot = self.pprc.protected if self.pprc else (lambda v: False)
+        if h and PROFILES.get(h["profile"]) == "PPRC":
+            return sorted(k for k, v in self.d["volumes"].items() if v["kind"] in ("ckd", "fb") and prot(k))
         return [v for v in self._host_volumes(hid) if not prot(v)]
 
     def _host_volumes(self, hid: str) -> list:
