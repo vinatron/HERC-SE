@@ -28,6 +28,7 @@ import os
 import re
 import socket
 import sys
+import ssl
 import time
 import urllib.error
 import urllib.request
@@ -56,6 +57,10 @@ STORAGE_PASSWORD = os.environ.get("STORAGE_PASSWORD", "") or "passw0rd"
 STORAGE_MODEL = os.environ.get("STORAGE_MODEL", "").strip().lower() or "ds8884"
 TAPE = os.environ.get("TAPE", "").strip()
 TAPE_PASSWORD = os.environ.get("TAPE_PASSWORD", "") or "passw0rd"
+TAPE_MODEL = os.environ.get("TAPE_MODEL", "").strip().lower() or "ts7760"
+# TLS=1: the storage and tape library consoles serve HTTPS (self-signed
+# certificates); the SEs pin them when the setup defines DS01 and TL01
+SCHEME = "https" if os.environ.get("TLS", "").strip() in ("1", "yes", "true") else "http"
 # what the setup makes on each storage system model: RAID type, two LCUs
 # (pool pair), four lab volumes and two work volumes, the CPCs' host profile
 LABS = {
@@ -74,7 +79,12 @@ def say(*a):
 class Client:
     def __init__(self, base):
         self.base = base
-        self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(CookieJar()))
+        handlers = [urllib.request.HTTPCookieProcessor(CookieJar())]
+        if base.startswith("https://"):
+            ctx = ssl.create_default_context()
+            ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE     # the consoles' self-signed certificates
+            handlers.append(urllib.request.HTTPSHandler(context=ctx))
+        self.opener = urllib.request.build_opener(*handlers)
 
     def call(self, method, path, body=None, headers=None):
         data = json.dumps(body).encode() if body is not None else None
@@ -184,8 +194,11 @@ for n_se, (host, spec) in enumerate(SES):
                            # the SE leaves them out with a warning at activation)
                            + ([f"0B80 3390 ds8k:DS01/{LAB['lcu']}00", f"0B81 3390 ds8k:DS01/{LAB['lcu']}01"]
                               if STORAGE else [])
-                           # two virtual drives of the tape library (the CPC's own pair)
+                           # two virtual drives of the tape library (the CPC's own pair; a
+                           # manual 3480 subsystem has 8 3480 drives: pairs 0-1, 2-3, ...)
                            + ([f"0580 3490 tl:TL01/VTD{n_se:02X}0", f"0581 3490 tl:TL01/VTD{n_se:02X}1"]
+                              if TAPE and TAPE_MODEL != "3480" else
+                              [f"0580 3480 tl:TL01/VTD{2 * n_se:03X}", f"0581 3480 tl:TL01/VTD{2 * n_se + 1:03X}"]
                               if TAPE else []),
                 "osc3215": ["0D"], "console_ascii": "0009",
                 "load": {"address": GUEST if os.path.exists(GUEST) else "", "loadparm": "", "parm": "", "clear": True}}
@@ -237,7 +250,7 @@ if st == 200:
 
 def storage():
     """The storage console (STORAGE_MODEL) and its attachment to each CPC."""
-    ds = Client(f"http://{STORAGE}:9970")
+    ds = Client(f"{SCHEME}://{STORAGE}:9970")
     for _ in range(120):
         try:
             st, info = ds.call("GET", "/api/info")
@@ -299,13 +312,13 @@ def storage():
             continue
         if any(x["name"] == "DS01" for x in se.call("GET", f"/api/cpcs/{cpc}/storage-systems")[1]):
             continue
-        st, r = se.call("PUT", f"/api/cpcs/{cpc}/storage-systems/DS01", {"url": f"http://{STORAGE}:9970", "key": key})
+        st, r = se.call("PUT", f"/api/cpcs/{cpc}/storage-systems/DS01", {"url": f"{SCHEME}://{STORAGE}:9970", "key": key})
         say(f"{host}: storage system DS01", f"defined ({r.get('volumes')} volumes)" if st == 200 else f"not defined: {r}")
 
 
 def tape():
     """The tape library console, its physical library and its attachment to each CPC."""
-    tl = Client(f"http://{TAPE}:9980")
+    tl = Client(f"{SCHEME}://{TAPE}:9980")
     for _ in range(120):
         try:
             info = tl.call("GET", "/api/info")[1]
@@ -335,7 +348,7 @@ def tape():
         st, r = tl.call("POST", "/api/volumes/insert", {"first": "L00000", "count": 20, "category": "0002"})
         say(f"{TAPE}: scratch volumes L00000-L00019", "inserted" if st == 200 else f"not inserted: {r.get('error')}")
     lib = tl.call("GET", "/api/library/state")[1]
-    if not lib["cartridges"]:
+    if "physical" in (info.get("features") or ["physical"]) and not lib.get("cartridges"):
         tl.call("PUT", "/api/library/settings", {"enabled": True})
         tl.call("POST", "/api/library/io/insert", {"first": "JE0001", "count": 8, "media": "JE"})
         st, r = tl.call("POST", "/api/library/io/close", {})
@@ -354,7 +367,7 @@ def tape():
             continue
         if any(x["name"] == "TL01" for x in se.call("GET", f"/api/cpcs/{cpc}/tape-libraries")[1]):
             continue
-        st, r = se.call("PUT", f"/api/cpcs/{cpc}/tape-libraries/TL01", {"url": f"http://{TAPE}:9980", "key": key})
+        st, r = se.call("PUT", f"/api/cpcs/{cpc}/tape-libraries/TL01", {"url": f"{SCHEME}://{TAPE}:9980", "key": key})
         say(f"{host}: tape library TL01", "defined" if st == 200 else f"not defined: {r}")
 
 
