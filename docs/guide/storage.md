@@ -592,6 +592,26 @@ keep their data. A volume in a relationship cannot be deleted. The GUI's
 FlashCopy page lists the persistent relationships, and its actions are
 **Resynchronize**, **Reverse** and **Remove relationship**.
 
+### Consistency groups across commands
+
+All the sources of one `mkflash` are copied at one instant. To make copies
+of one instant with several commands (for example of volumes of several
+LSSs, as a DB2 log and its table spaces), use `-freeze`: after its copy, each
+source stays frozen (its hosts' I/O is held, as a DS8000's extended long
+busy holds it) until `unfreezeflash` for its LSS, or until the LSS's
+extended long busy timeout (60 seconds, `showlss` xtndlbztimout) ends it:
+
+```
+dscli> mkflash -freeze 8000:8002
+dscli> mkflash -freeze 8200:8202
+dscli> unfreezeflash 80 82
+CMUC00172I unfreezeflash: FlashCopy consistency group for logical subsystem 80: successfully reset.
+CMUC00172I unfreezeflash: FlashCopy consistency group for logical subsystem 82: successfully reset.
+```
+
+No host could write to 8000 between the two copies, so 8002 and 8202 are of
+one instant. A hold that times out is logged as an event.
+
 `examples/shared-volume-test/mkprog.py` can check a FlashCopy's point in
 time: make write and read programs with two texts (`write:one ... "TEXT
 ONE"`, `write:two ... "TEXT TWO"`); write one to the source, FlashCopy it,
@@ -680,10 +700,61 @@ order), and suspend, resume and remove pairs. On a secondary it can
 **Failover** them.
 
 What is not emulated: failback (`failbackpprc`: after a failover, make new
-pairs in the other direction), Global Mirror sessions, consistency groups
-across pairs (`-consistgrp`), and copy services between LSSs of one storage
+pairs in the other direction), Metro Mirror consistency groups across pairs
+(`-consistgrp`, `freezepprc`), and copy services between LSSs of one storage
 system. Writes made while a pair is suspended are not tracked, so a resume
 copies the whole volume.
+
+### Global Mirror
+
+Global Copy alone leaves the secondaries a little behind and never
+consistent with each other. Global Mirror adds a FlashCopy on the secondary
+storage system (the journal) and makes it hold **consistency groups**:
+copies of all the session's volumes at one instant, a few seconds old.
+
+1. Make Global Copy pairs, A on the primary to B on the secondary
+   (`mkpprc -type gcp`).
+2. **On the secondary**, give each B a journal volume C:
+   `mkflash -record -persist -nocp 9000:9001`.
+3. **On the primary**, put the A volumes of an LSS in a session, and start
+   Global Mirror for it:
+
+   ```
+   dscli> mksession -lss 80 -volume 8000-8003 01
+   CMUC00145I mksession: Session 01 opened successfully.
+   dscli> mkgmir -lss 80 -session 01 -cginterval 30
+   CMUC00162I mkgmir: Global Mirror for session 01 successfully started.
+   ```
+
+Every `-cginterval` seconds (at least 10 in HERC-SE; 0, the default, means
+"as often as possible") the primary forms a consistency group:
+
+1. The session's hosts' I/O is held for a moment.
+2. The writes Global Copy has queued are sent to the secondaries, within
+   the drain time (`-drain`, 30 seconds). Then Global Copy stops sending,
+   and the hosts' I/O is released: their new writes wait in the queue.
+3. The secondary refreshes each journal (`resyncflash B:C`), for all the
+   session's volumes at one point in time.
+4. Global Copy sends again.
+
+| Command | Effect |
+|---|---|
+| `mksession`, `chsession -action add\|remove -volume ...`, `rmsession` | The sessions of an LSS (01-FF) and their volumes; a volume is in one session. |
+| `lssession` | The sessions, their volumes and their pairs' state. |
+| `mkgmir` | Starts Global Mirror; all the session's volumes must be Global Copy primaries. One Global Mirror per storage system. |
+| `showgmir` *LSS* | Its state (Running, Paused), interval and drain time, the time of the last consistency group, the successful and failed ones and why the last one failed, and the FlashCopy sequence number (one per group). |
+| `pausegmir`, `resumegmir`, `rmgmir` | Pause (no more groups; Global Copy goes on), resume, stop. |
+
+A group fails, and is tried again at the next interval, when a pair is not
+active (suspended, or the primary console restarted: resume the pairs), the
+writes are not sent within the drain time, or the secondary cannot refresh
+a journal (a B without a `-record` FlashCopy). The first failure in a row is
+logged as an event.
+
+**After a disaster**, on the secondary: `failoverpprc` makes the B volumes
+usable, and `reverseflash 9000:9001` puts the last consistency group back
+onto B (the pair becomes 9001:9000). In HERC-SE a refresh copies each
+volume in full, so keep the interval long for large volumes.
 
 ## Storage system models: ESS 2105 and RAMAC 2
 
@@ -1111,8 +1182,9 @@ Critical Data.
 | CMUN02301-02306 | Volume groups | |
 | CMUN02401-02404 | Host connections and I/O ports | |
 | CMUN03024-03032 | Array sites, arrays and ranks | A rank holding volumes' extents cannot leave its pool. |
-| CMUN03100-03113 | FlashCopy | CMUN03100: the device servers are not running. CMUN03110/03113: see the event log for the shadow file or copy error. |
+| CMUN03100-03114 | FlashCopy | CMUN03100: the device servers are not running. CMUN03110/03113: see the event log for the shadow file or copy error. CMUN03114: unfreezeflash of an LSS that does not exist. |
 | CMUN03200-03220 | Remote mirror and copy | CMUN03201/03203: the remote console's answer, or why it could not be reached. CMUN03206: use the key of a "HERC-SE Remote Mirror" host connection. |
+| CMUN03300-03313 | Global Mirror sessions and masters | CMUN03311: the volume must be a Global Copy primary. CMUN03309: one Global Mirror per storage system. |
 
 ### Messages on the SE
 

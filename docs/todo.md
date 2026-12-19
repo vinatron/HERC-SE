@@ -29,7 +29,7 @@ suggestion: the first group protects what already exists.
 | # | Addition |
 |---|---|
 | R11 | ~~done 2026-12-18: ESE allocation as written, releasespace, pool alerts, GUI; `tests/test_thin.py`, a live volume erased and reused (hercules tier)~~ **Space-efficient (thin) volumes and extent space release**, and a pool usage alert from the threshold already kept |
-| R12 | **FlashCopy consistency groups** across volumes (`-freeze` for a set, then `unfreezeflash`) and Global Mirror (Global Copy plus FlashCopy) for the remote mirror |
+| R12 | ~~done 2026-12-19: mkflash -freeze / unfreezeflash, Global Mirror sessions and consistency groups on the secondaries' journals; `tests/test_consistency.py` (a guest's write through Global Mirror, hercules tier)~~ **FlashCopy consistency groups** across volumes (`-freeze` for a set, then `unfreezeflash`) and Global Mirror (Global Copy plus FlashCopy) for the remote mirror |
 | R13 | ~~done 2026-12-18: `importvol`, `lsimportfile`, Volumes > Import volume...; `tests/test_import.py`, a guest's data survives the import (hercules tier)~~ **Volume import**: give an existing DASD image file to the storage system as a volume (today volumes are made empty) |
 
 ## 4. Consoles

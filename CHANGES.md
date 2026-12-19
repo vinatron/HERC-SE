@@ -66,6 +66,8 @@ their own version under Console Actions → What's New.
 - Logical WORM (a data class attribute): a volume scratch-mounted with it keeps its first write; a write that changes that data is refused (TL0130E), an append is accepted. Scratch categories take an expire time (the data of a returned volume is kept that long, then deleted) and an expire hold (until then the volume is not mounted, moved or deleted). Copy Export of selected volumes into one archive, with their categories and constructs, and Copy Export Import on another library.
 
 ### Storage system
+- FlashCopy consistency groups across commands: `mkflash -freeze` keeps the sources' hosts' I/O held until `unfreezeflash LSS` (or the 60-second extended long busy timeout).
+- Global Mirror: sessions (`mksession`, `chsession`, `rmsession`, `lssession`) and `mkgmir`, `showgmir`, `pausegmir`, `resumegmir`, `rmgmir`. Consistency groups of Global Copy pairs on the secondaries' FlashCopy journals, the hosts held only while the queued writes are sent.
 - Thin volumes: `-sam ese` volumes take extents as they are written (a pool can be overprovisioned); `initckdvol` / `initfbvol -action releasespace` gives their extents back (their data is erased); Allocation: Thin and Release space... in the DS8884 GUI. Pools alert when their use crosses the threshold (CMUN02262W) and when full (CMUN02263E).
 - Volumes made of existing DASD images (HERC-SE extension): `lsimportfile` and `importvol -extpool P -file NAME [-volser V] [-move] ID`, and Volumes > Import volume... in the DS8884 GUI. CKD (3390, 3380) and FBA images, compressed or not, from the storage server's import directory; type and size from the image's header; stored compressed.
 

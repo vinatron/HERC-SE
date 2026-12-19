@@ -112,6 +112,8 @@ class Mirror:
         self.live = False
         self.session = None
         self.pending = asyncio.Queue()  # Global Copy: writes to send
+        self.flowing = asyncio.Event()  # cleared while Global Mirror forms a consistency group
+        self.flowing.set()
         self.task = None
 
     async def start_live(self, path: dict):
@@ -128,10 +130,18 @@ class Mirror:
         while True:
             flag, payload = await self.pending.get()
             try:
+                await self.flowing.wait()
                 await self.session.write(flag, payload)
             except Exception as e:      # noqa: BLE001
                 await self.mgr.suspend(self.key, f"the secondary could not be written ({e})")
                 return
+            finally:
+                self.pending.task_done()
+                self.rec["outofsync"] = self.pending.qsize()
+
+    async def drained(self):
+        """Until every write queued so far is on the secondary."""
+        await self.pending.join()
 
     async def write(self, flag: int, payload: bytes):
         if not self.live:

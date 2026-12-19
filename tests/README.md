@@ -46,6 +46,7 @@ browser tiers with them.
 | `test_tape_media.py` | fast, hercules | Tapes between the Media Library and the tape library: import (VOL1 label, refusals) and export; guests read the exported copy and the re-imported volume |
 | `test_tape_restapi.py` | fast | The TS7700 RESTful API: tokens (bad password, must change, renew, expiry, locked user), endpoints, filters (nested too), sort, pagination, CSV, /api/docs, GET only |
 | `test_tape_retention.py` | fast | Logical WORM (overwrite refused, append accepted), expire time and expire hold of scratch categories, Copy Export / Import between two tape consoles |
+| `test_consistency.py` | fast, hercules | FlashCopy consistency groups (mkflash -freeze, unfreezeflash, timeout); Global Mirror sessions and consistency groups (drain, stop, journal refresh, failures); the secondary's journal refresh; a guest's write through Global Mirror to the journal, and not after pausegmir (hercules) |
 | `test_thin.py` | fast | Thin (ESE) volumes: allocation as written, overprovisioning, releasespace, pool alerts |
 | `test_hercules.py` | hercules | The tape library end to end with two CPCs (`examples/tape-library-test/e2e.py`), FlashCopy point in time with guest programs, the storage system's device servers refusing a volume to a host that may not use it, and an imported image keeping a guest's data |
 

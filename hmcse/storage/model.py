@@ -172,6 +172,7 @@ class Storage:
         self.listeners = []         # fn(kind, ident) after volumes, LSSs and pools change
         self.copy = None            # the copy services (flash.FlashCopy), when the device servers run
         self.pprc = None            # remote mirror and copy (pprc.RemoteMirror)
+        self.gmir = None            # Global Mirror (gmir.GlobalMirror)
         d = config.data.setdefault("ds", {})
         model = (model or "").lower() or None
         if model and model not in MODELS:

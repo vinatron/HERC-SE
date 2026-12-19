@@ -148,7 +148,7 @@ VALUE_FLAGS = {"dev", "fmt", "delim", "hdr", "bnr", "p", "r", "extpool", "cap", 
                "topology", "pw", "group", "id", "ss", "lcutype", "rankgrp", "stgtype", "raidtype", "arsite", "array",
                "desc", "threshold", "lcu", "lss", "path", "state", "voltype", "host", "hostconnect", "eam", "nvs", "v",
                "addrgrp", "seqnum", "pmir", "remotedev", "remotewwnn", "srclss", "tgtlss", "remoteurl", "remotekey",
-               "mode", "file"}
+               "mode", "file", "session", "cginterval", "coordinate", "drain"}
 
 
 def parse(line: str):
@@ -980,7 +980,7 @@ def _copy(st, cmd):
          "source_volume_ID:target_volume_ID ...",
          "Makes FlashCopy point-in-time copies; the sources are copied at one instant (a consistency group).")
 def c_mkflash(st, s, a):
-    opts = {k: a.has(k) for k in ("persist", "record", "nocp", "tgtinhibit")}
+    opts = {k: a.has(k) for k in ("persist", "record", "nocp", "tgtinhibit", "freeze")}
     return _join(_copy(st, "mkflash").mkflash(_pairs(a), opts, str(a.get("seqnum") or "")))
 
 
@@ -998,6 +998,14 @@ def c_reverseflash(st, s, a):
 
 async def _join(coro):
     return "\n".join(await coro)
+
+
+@command("unfreezeflash", LOGIC, "unfreezeflash LSS_ID ...",
+         "Ends the FlashCopy consistency group of LSSs: the sources held by mkflash -freeze get their hosts' I/O again.")
+def c_unfreezeflash(st, s, a):
+    if not a.pos:
+        raise Usage("CMUN00011E unfreezeflash: Give the LSS IDs.")
+    return "\n".join(_copy(st, "unfreezeflash").unfreezeflash([x for p in a.pos for x in p.replace(",", " ").split()]))
 
 
 @command("rmflash", LOGIC, "rmflash [-quiet] source_volume_ID:target_volume_ID ...", "Removes FlashCopy relationships.")
@@ -1147,6 +1155,108 @@ def c_rmpprc(st, s, a):
          "On the secondary storage system: makes remote mirror and copy targets usable by its hosts.")
 def c_failoverpprc(st, s, a):
     return "\n".join(_pprc(st, "failoverpprc").failoverpprc(_pairs(a)))
+
+
+# --- copy services: Global Mirror (sessions, Global Copy plus FlashCopy)
+
+def _gmir(st, cmd):
+    if st.gmir is None:
+        raise DSError("CMUN03300E", f"{cmd}: Global Mirror needs the storage console's device servers.")
+    return st.gmir
+
+
+def _sid(a: Args, cmd: str) -> str:
+    if a.get("session"):
+        return str(a.get("session"))
+    if len(a.pos) != 1:
+        raise Usage(f"CMUN00011E {cmd}: Give the session ID.")
+    return a.pos[0]
+
+
+def _int(a: Args, name: str, default: int) -> int:
+    v = a.get(name)
+    if v is None:
+        return default
+    try:
+        return int(v)
+    except ValueError:
+        raise Usage(f"CMUN00013E {a.cmd}: -{name} is a number.") from None
+
+
+@command("mksession", LOGIC, "mksession -lss LSS_ID [-volume volume_ID[,...]] session_ID",
+         "Opens a Global Mirror session (01-FF) of an LSS, with its volumes.")
+def c_mksession(st, s, a):
+    vols = id_list([a.get("volume")]) if a.get("volume") else []
+    return "\n".join(_gmir(st, "mksession").mksession(a.need("lss"), _sid(a, "mksession"), vols))
+
+
+@command("chsession", LOGIC, "chsession -lss LSS_ID -action add|remove -volume volume_ID[,...] session_ID",
+         "Adds volumes to a Global Mirror session or removes them.")
+def c_chsession(st, s, a):
+    return "\n".join(_gmir(st, "chsession").chsession(a.need("lss"), _sid(a, "chsession"), a.need("action"),
+                                                       id_list([a.need("volume")])))
+
+
+@command("rmsession", LOGIC, "rmsession -lss LSS_ID [-quiet] session_ID", "Closes a Global Mirror session.")
+def c_rmsession(st, s, a):
+    sid = _sid(a, "rmsession")
+    q = _confirm(a, f"session {sid}")
+    return q.replace("delete session", "close session") if q else "\n".join(_gmir(st, "rmsession").rmsession(a.need("lss"), sid))
+
+
+@command("lssession", VIEW, "lssession [-s | -l] [LSS_ID ...]", "Lists the Global Mirror sessions and their volumes.")
+def c_lssession(st, s, a):
+    rows = []
+    lsss = [x for p in a.pos for x in p.replace(",", " ").split()] or [""]
+    for lss in lsss:
+        rows += _gmir(st, "lssession").session_rows(lss)
+    if a.has("s"):
+        return "\n".join(sorted({f"{r['lss']}/{r['session']}" for r in rows}))
+    cols = ["LSSID", "Session", "Status", "Volume", "VolumeStatus", "PrimaryStatus", "SecondaryStatus", "FirstPassComplete",
+            "AllowCascading"]
+    return table(s, "Session", cols, [[r["lss"], r["session"], r["status"], r["volume"], r["volstatus"], r["primary"],
+                                       r["secondary"], r["firstpass"], "Disabled"] for r in rows])
+
+
+@command("mkgmir", LOGIC, "mkgmir -lss LSS_ID -session session_ID [-cginterval seconds] [-coordinate milliseconds] "
+         "[-drain seconds]", "Starts Global Mirror for a session: consistency groups on the secondaries' FlashCopy journals.")
+def c_mkgmir(st, s, a):
+    return "\n".join(_gmir(st, "mkgmir").mkgmir(a.need("lss"), _sid(a, "mkgmir"), _int(a, "cginterval", 0),
+                                                 _int(a, "drain", 30), _int(a, "coordinate", 50)))
+
+
+@command("pausegmir", LOGIC, "pausegmir -lss LSS_ID -session session_ID", "Pauses Global Mirror (no more consistency groups).")
+def c_pausegmir(st, s, a):
+    return "\n".join(_gmir(st, "pausegmir").pausegmir(a.need("lss"), _sid(a, "pausegmir")))
+
+
+@command("resumegmir", LOGIC, "resumegmir -lss LSS_ID -session session_ID", "Resumes a paused Global Mirror.")
+def c_resumegmir(st, s, a):
+    return "\n".join(_gmir(st, "resumegmir").resumegmir(a.need("lss"), _sid(a, "resumegmir")))
+
+
+@command("rmgmir", LOGIC, "rmgmir -lss LSS_ID -session session_ID [-quiet]", "Stops Global Mirror for a session.")
+def c_rmgmir(st, s, a):
+    sid = _sid(a, "rmgmir")
+    q = _confirm(a, f"Global Mirror for session {sid}")
+    return q.replace("delete Global", "stop Global") if q else "\n".join(_gmir(st, "rmgmir").rmgmir(a.need("lss"), sid))
+
+
+@command("showgmir", VIEW, "showgmir LSS_ID", "Displays the Global Mirror master of an LSS: its state and consistency groups.")
+def c_showgmir(st, s, a):
+    if len(a.pos) != 1:
+        raise Usage("CMUN00011E showgmir: Give the LSS ID.")
+    g = _gmir(st, "showgmir").show(a.pos[0])
+    stamp = lambda t: time.strftime("%m/%d/%Y %H:%M:%S", time.localtime(t)) if t else "-"   # noqa: E731
+    return props(s, "GlobalMirror", [
+        ("ID", f"{st.image_id}/{g['lss']}"), ("Master Count", "1"), ("Master Session ID", "0x" + g["session"]),
+        ("Copy State", g["state"]), ("Fatal Reason", g.get("fatal") or "-"),
+        ("CG Interval Time (seconds)", str(g["cginterval"])), ("Coord. Time (milliseconds)", str(g["coordinate"])),
+        ("Max CG Drain Time (seconds)", str(g["drain"])), ("Current Time", stamp(time.time())),
+        ("CG Time", stamp(g["last_cg"])), ("Successful CG Percentage", str(g["percent"])),
+        ("Successful CGs", str(g["cgs"])), ("Failed CG Count", str(g["failed"])),
+        ("Last Failure Reason", g.get("last_error") or "-"), ("FlashCopy Sequence Number", str(g["seq"])),
+        ("Master ID", st.image_id), ("Subordinate Count", "0"), ("Master/Subordinate Assoc", "-")])
 
 
 # --- users
