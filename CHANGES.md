@@ -61,6 +61,7 @@ their own version under Console Actions → What's New.
 - I/O Subsystems (HMC Console Actions): the storage systems and tape libraries of all CPCs, one row each with the CPCs attached to it and their state.
 
 ### Tape library
+- `examples/tape-library-test/mk370tapeprog.py`: an S/370 tape test program (SIO, TIO, CSW) for partitions in S/370 mode, as on a 3480 subsystem.
 - Grid (HERC-SE extension): tape library consoles join a grid (Grid Summary > Join Grid, the other cluster's grid key) and share the composite library ID, categories, constructs and volumes. A management class's copy mode (RUN, DEFERRED, NOCOPY) says when a volume's data is copied; a cluster takes ownership of a volume before it mounts it, and with Ownership Takeover Mode when the owner is gone. LI REQ STATUS,GRID and the RESTful API list the clusters.
 - Older models (`tape.sh --model`): an IBM 3494 with a Virtual Tape Server B20 (S/390 era: 128 virtual 3490E drives, categories and constructs) and a manual IBM 3480 Magnetic Tape Subsystem (S/370 era: 8 3480 drives; a host's mount request waits for the operator on the Tape Drives page, SE0092I). The Management Interface shows each model's name and pages; the SE checks its drives' device type and number.
 - Tape Libraries > Import... and Export...: a Media Library tape file (AWS or HET, checked block by block; VOLSER from its VOL1 label) becomes a virtual volume, and a virtual volume is copied into the Media Library.
@@ -75,6 +76,7 @@ their own version under Console Actions → What's New.
 
 ### HTTPS
 - The `dscli` program connects to an https:// storage console by the certificate's SHA-256 fingerprint (`-fingerprint`, or `fingerprint:` in the profile); without one it shows the console's fingerprint and stops.
+- Docker lab: the SE containers have an SSH client and pass the partitions' OSA network (192.168.200.0/24, `GUEST_NAT`) on to other networks, so the Ubuntu installer, which goes on over SSH, reaches its package mirror.
 - Docker lab: `x-tls: "1"` in `container/compose.yaml` makes the storage and tape library consoles serve HTTPS, and the setup service defines them on the SEs at https:// addresses (the SEs pin the certificates); `x-tape-model` chooses the tape library's model.
 - The storage and tape library consoles serve HTTPS with `--tls` (a self-signed certificate made in the data directory) or `--tls-cert` / `--tls-key`, and print the certificate's SHA-256 fingerprint. An SE attaching to them at an https:// address pins the certificate (given in the new Certificate field, or the one the console shows) and refuses another one; the storage volumes' tunnels use wss://.
 
