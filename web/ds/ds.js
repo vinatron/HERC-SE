@@ -1081,9 +1081,18 @@ PAGES.mirror = (p) => {
         ["Remove pairs", () => confirmTask(`Remove pairs ${prim.map((x) => x.id).join(", ")}? Both volumes keep their data.`, "Remove pairs",
           [`rmpprc -quiet -remotedev ${dev} ${prim.map((x) => x.id).join(" ")}`]), can(...LOGIC) && prim.length === sel.length && sel.length > 0],
         "-",
+        ["Freeze (consistency group)", () => confirmTask(`Suspend the pairs of LSS pair(s) ${[...new Set(prim.map((x) => `${x.source.slice(0, 2)}:${x.target.slice(0, 2)}`))].join(", ")} and hold their hosts' I/O until Unfreeze (or 60 seconds)?`,
+          "Freeze", [`freezepprc -remotedev ${dev} ${[...new Set(prim.map((x) => `${x.source.slice(0, 2)}:${x.target.slice(0, 2)}`))].join(" ")}`]),
+          can(...LOGIC) && prim.length === sel.length && sel.length > 0],
+        ["Unfreeze", () => runTask("Unfreeze", [`unfreezepprc -remotedev ${dev} ${[...new Set(prim.map((x) => `${x.source.slice(0, 2)}:${x.target.slice(0, 2)}`))].join(" ")}`]),
+          can(...LOGIC) && prim.length === sel.length && sel.length > 0 && prim.some((x) => x.reason === "Freeze")],
+        "-",
         ["Failover (make the targets usable here)", () => confirmTask(`Make ${sec.map((x) => x.target).join(", ")} usable by this storage system's hosts? Do it when the primary is lost, or to test the secondary.`,
           "Failover", [`failoverpprc -remotedev ${dev} -type ${sec[0].type || "mmir"} ${sec.map((x) => `${x.target}:${x.source}`).join(" ")}`]),
-          can(...LOGIC) && sec.length === sel.length && sel.length > 0 && sec.every((x) => x.state === "Target Full Duplex")]];
+          can(...LOGIC) && sec.length === sel.length && sel.length > 0 && sec.every((x) => x.state === "Target Full Duplex")],
+        ["Failback (copy these volumes to the other storage system)", () => confirmTask(`Make ${sec.map((x) => x.target).join(", ")} primaries again and copy them onto ${sec.map((x) => x.source).join(", ")} of ${dev}? This storage system needs a path to it.`,
+          "Failback", [`failbackpprc -remotedev ${dev} -type ${sec[0].type || "mmir"} ${sec.map((x) => `${x.target}:${x.source}`).join(" ")}`]),
+          can(...LOGIC) && sec.length === sel.length && sel.length > 0 && sec.every((x) => /Suspended \(Host Source\)/.test(x.state))]];
     },
   });
 };
@@ -1093,14 +1102,20 @@ function createPath() {
   dialog("Create Path", `<div class="form">
       <label>Source LSS:</label><select name="src">${lss.map((l) => `<option>${l}</option>`).join("")}</select>
       <label>Target LSS:</label><input type="text" name="tgt" maxlength="2" placeholder="for example 80">
-      <label>Remote storage image:</label><input type="text" name="dev" placeholder="IBM.2107-75xxxxx">
+      <label>Remote storage image:</label><input type="text" name="dev" placeholder="IBM.2107-75xxxxx" value="">
+      <span class="hint">This storage image (${esc(S.system.image_id)}) for a path between two of its own LSSs: then no console or key is needed.</span>
       <label>Remote WWNN:</label><input type="text" name="wwnn" placeholder="optional, checked when given">
       <label>Remote console:</label><input type="text" name="url" value="http://">
       <label>Attachment key:</label><input type="password" name="key">
       <span class="hint">The key of a host connection of type HERC-SE Remote Mirror on the remote storage console.</span>
+      <label>Certificate (SHA-256):</label><input type="text" name="fp" placeholder="for https://: blank takes the one it shows">
+      <label>Consistency group:</label><label><input type="checkbox" name="cg"> Freeze all of the path's pairs when one is suspended by an error</label>
       <label>Ports:</label><input type="text" name="ports" value="I0100:I0100"></div>`,
     [["Create", (v) => {
-      runTask("Create Path", [`mkpprcpath -remotedev ${val(v, "dev")}${val(v, "wwnn") ? ` -remotewwnn ${val(v, "wwnn")}` : ""} -srclss ${val(v, "src")} -tgtlss ${val(v, "tgt") || val(v, "src")} -remoteurl ${val(v, "url")} -remotekey ${val(v, "key")} ${val(v, "ports")}`]);
+      const local = val(v, "dev").toUpperCase() === S.system.image_id.toUpperCase();
+      const remote = local ? "" : ` -remoteurl ${val(v, "url")} -remotekey ${val(v, "key")}${val(v, "fp") ? ` -remotefingerprint ${val(v, "fp")}` : ""}`;
+      const cg = val(v, "cg") ? " -consistgrp" : "";
+      runTask("Create Path", [`mkpprcpath -remotedev ${val(v, "dev")}${val(v, "wwnn") ? ` -remotewwnn ${val(v, "wwnn")}` : ""} -srclss ${val(v, "src")} -tgtlss ${val(v, "tgt") || val(v, "src")}${remote}${cg} ${val(v, "ports")}`]);
     }], ["Cancel", null, true]]);
 }
 

@@ -37,7 +37,7 @@ browser tiers with them.
 | `test_storage.py` | fast | Storage console: DSCLI configuration on DS8884 and ESS 2105, model rules, errors and roles, password redaction, I/O port topologies, the console's API and a host's attachment |
 | `test_hmc.py` | fast | HMC with an SE: object definitions, a storage system and a tape library defined and used through the HMC, OPERATOR's task checks; Ferrite links left out of the Shared DASD Server and CTC Connections |
 | `test_web.py` | fast | Every JavaScript file parses; the tape console's pages are served |
-| `test_browser.py` | browser | Tape Management Interface (also as a 3480 subsystem), the ESS Specialist and RAMAC 2 consoles, service console, physical library GUI, the SE's and HMC's Tape Libraries windows, the DS GUI's import and thin volumes (`tests/browser/*.js`) |
+| `test_browser.py` | browser | Tape Management Interface (also as a 3480 subsystem), the ESS Specialist and RAMAC 2 consoles, the DS8884 GUI's Remote Mirror page, service console, physical library GUI, the SE's and HMC's Tape Libraries windows, the DS GUI's import and thin volumes (`tests/browser/*.js`) |
 | `test_ferrite.py` | (needs a Ferrite SE) | The HMC with a Ferrite SE (`examples/ferrite-test/e2e.py`): runs when `FERRITE_SE_URL` (and `FERRITE_SE_TOKEN`) are set, skipped otherwise |
 | `test_tape_recovery.py` | fast, hercules | A killed SE gives back its tape volumes when it starts again (written data uploaded; unfinished mounts; stale copies), and ends the Hercules processes the last run left |
 | `test_backup.py` | fast | Backups: an SE's storage and tape definitions (without its tape mounts) restored and connected at once; the tape and storage consoles' own backups and --restore |
@@ -49,12 +49,13 @@ browser tiers with them.
 | `test_tape_restapi.py` | fast | The TS7700 RESTful API: tokens (bad password, must change, renew, expiry, locked user), endpoints, filters (nested too), sort, pagination, CSV, /api/docs, GET only |
 | `test_tape_retention.py` | fast | Logical WORM (overwrite refused, append accepted), expire time and expire hold of scratch categories, Copy Export / Import between two tape consoles |
 | `test_consistency.py` | fast, hercules | FlashCopy consistency groups (mkflash -freeze, unfreezeflash, timeout); Global Mirror sessions and consistency groups (drain, stop, journal refresh, failures); the secondary's journal refresh; a guest's write through Global Mirror to the journal, and not after pausegmir (hercules) |
-| `test_remote_mirror.py` | hercules | Metro Mirror and Global Copy with guests: a write on the secondary at once (Metro Mirror) or once sent (Global Copy), not after `pausepprc`; `failoverpprc` |
+| `test_remote_mirror.py` | hercules | Metro Mirror and Global Copy with guests: a write on the secondary at once (Metro Mirror) or once sent (Global Copy), not after `pausepprc`; `failoverpprc` and `failbackpprc` both ways; `freezepprc` holding a guest's write until `unfreezepprc`; a pair within one storage system; a path to an https:// console |
+| `test_pprc_groups.py` | fast | `-consistgrp`: an error freezes the path's pairs; a pause and a path without it do not |
 | `test_shared_dasd.py` | hercules | The HMC's Shared DASD Server: a volume written by a guest on one CPC, read by a guest on another |
 | `test_dynio.py` | hercules | Activate IOCDS on a running CPC: a new device attached and used at once, a removed one detached, an OSA change refused |
-| `test_osc.py` | hercules | OSA-ICC: a TN3270E client gets the partition's 3270 by its LU name; an unknown LU is refused |
-| `test_ctc.py` | hercules | A CTC connection between two partitions: a block sent by one guest, received by the other (`examples/ctc-test/mkctcprog.py`) |
-| `test_osa.py` | hercules | QDIO (QETH) and LCS OSA channels: OSA status, card details, Display OAT, OSA/SF configuration and source (skipped without /dev/net/tun and root or a setuid hercifc) |
+| `test_osc.py` | hercules | OSA-ICC: a TN3270E client gets the partition's 3270 by its LU name, an unknown LU is refused; in 3215 mode a telnet client is asked for a session name, refused for an unknown one, connected for its session, and gets the guest's line |
+| `test_ctc.py` | hercules | A CTC connection between two partitions of a CPC, and between partitions of two CPCs through the HMC: a block sent by one guest, received by the other (`examples/ctc-test/mkctcprog.py`) |
+| `test_osa.py` | hercules | QDIO (QETH) and LCS OSA channels: OSA status, card details, Display OAT, OSA/SF configuration and source; a shared OSE channel's port (both partitions on one host bridge, one OAT, the bridge removed after) (skipped without /dev/net/tun and root or a setuid hercifc) |
 | `test_iocp.py` | fast | IOCP Mode: a deck builds, the device statements each partition gets, the errors of a bad deck |
 | `test_thin.py` | fast | Thin (ESE) volumes: allocation as written, overprovisioning, releasespace, pool alerts |
 | `test_hercules.py` | hercules | The tape library end to end with two CPCs (`examples/tape-library-test/e2e.py`), FlashCopy point in time with guest programs, the storage system's device servers refusing a volume to a host that may not use it, and an imported image keeping a guest's data |
@@ -65,11 +66,9 @@ in the page; `test_browser.py` starts the consoles and runs them.
 
 ## Not covered yet
 
-These were checked by hand while they were built: shared OSA ports (host
-bridges joining partitions of a shared OSD or OSE channel), OSA-ICC in 3215
-mode, CTC connections between CPCs (through the HMC), and a whole Linux
-installation in the Docker lab (checked up to the installer's SSH session
-reaching its package mirror; it takes hours under emulation).
+A whole Linux installation in the Docker lab: it was checked up to the
+installer's SSH session reaching its package mirror (a full installation
+takes hours under emulation).
 
 ## Writing a test
 

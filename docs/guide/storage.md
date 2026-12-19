@@ -654,6 +654,23 @@ Mirror**.
    dscli> mkpprc -remotedev IBM.2107-75DTH0Z -type mmir 8000:8000 8001:8001
    ```
 
+**A path to an https:// console** (`storage.sh --tls`): the primary pins the
+secondary's certificate when it makes the path, the fingerprint given with
+`-remotefingerprint` or the one the console shows (compare it with the one
+the console printed when it started); the copies and the mirror sessions
+then refuse any other certificate (CMUN03222E for a fingerprint that does
+not match).
+
+**Between two LSSs of one storage system**: give this storage system's own
+image ID as `-remotedev`, and no `-remoteurl` or `-remotekey`. The console
+reaches itself, through a remote mirror host connection `pprc_local` that
+it makes for this:
+
+```
+dscli> mkpprcpath -remotedev IBM.2107-75DTH0Z -srclss 80 -tgtlss 82 I0000:I0001
+dscli> mkpprc -remotedev IBM.2107-75DTH0Z -type mmir 8000:8200
+```
+
 ### How the copy is made
 
 Establishing a pair (and resuming one) is like a FlashCopy whose target is
@@ -685,25 +702,33 @@ While a volume is a target, the secondary's own hosts cannot use it.
 | `pausepprc` | primary | Suspends pairs: writes are no longer sent. |
 | `resumepprc` | primary | Resumes suspended pairs. The volume is copied again (its writes while suspended are not tracked), then mirrored. |
 | `rmpprc` | primary | Ends pairs; both volumes keep their data, and the target becomes usable on the secondary again. |
-| `failoverpprc` | secondary | Makes targets usable by the secondary's hosts, when the primary is lost or to test the secondary: `failoverpprc -remotedev <primary> -type mmir 8000:8000` (pairs as target:source). |
+| `failoverpprc` | secondary | Makes targets usable by the secondary's hosts, when the primary is lost or to test the secondary: `failoverpprc -remotedev <primary> -type mmir 8000:8000` (pairs as target:source). The primary's writes to them are refused from then on, so its pairs are suspended. |
+| `failbackpprc` | where the failover was made | Makes the failed-over volumes primaries again, of pairs to the other storage system's volumes, and copies them there: `failbackpprc -remotedev <other> -type mmir 9000:8000`. It needs a path from this storage system to the other (and there a remote mirror host connection for it). The other storage system's old pairs are suspended: their volumes are now targets. |
+| `freezepprc`, `unfreezepprc` | primary | A consistency group: `freezepprc -remotedev <secondary> 80:90` suspends the pairs of LSS 80 to LSS 90 and holds their primaries' host I/O, as an extended long busy, until `unfreezepprc -remotedev <secondary> 80:90` or 60 seconds; the secondaries then hold copies of one instant. |
 | `lspprcpath`, `rmpprcpath` | primary | The paths. |
 
 If the secondary cannot be reached or refuses a write, the pair is
 **suspended** (the event log says why) and the primary's hosts carry on
-undisturbed. Resume the pair once the secondary is back. When the primary
+undisturbed. On a path made with **`-consistgrp`** (`showlss` and `showlcu`
+then show pprcconsistgrp Enabled), such an error freezes all of the path's
+pairs as `freezepprc` does, so that no pair's secondary gets writes the
+others miss. Resume the pair once the secondary is back. When the primary
 storage console restarts, its pairs are suspended until they are resumed.
 
 The **Remote Mirror** page lists the paths and the pairs, including the
-volumes that are targets of another storage system. It can create paths and
-pairs (Metro Mirror or Global Copy, a range of sources onto targets in
-order), and suspend, resume and remove pairs. On a secondary it can
-**Failover** them.
+volumes that are targets of another storage system. It can create paths
+(also within this storage system, with a certificate and a consistency
+group) and pairs (Metro Mirror or Global Copy, a range of sources onto
+targets in order), suspend, resume, remove, **Freeze** and **Unfreeze**
+them; on a secondary it can **Failover** them and, after that, **Failback**.
 
-What is not emulated: failback (`failbackpprc`: after a failover, make new
-pairs in the other direction), Metro Mirror consistency groups across pairs
-(`-consistgrp`, `freezepprc`), and copy services between LSSs of one storage
-system. Writes made while a pair is suspended are not tracked, so a resume
-copies the whole volume.
+**Going back to the first site** after a failover and a failback: at the
+first site, `failoverpprc` (its volumes become usable, holding what the
+other site wrote) and then `failbackpprc` (the pairs are in their first
+direction again).
+
+Writes made while a pair is suspended are not tracked, so a resume or a
+failback copies the whole volume.
 
 ### Global Mirror
 
@@ -1184,7 +1209,7 @@ Critical Data.
 | CMUN02401-02404 | Host connections and I/O ports | |
 | CMUN03024-03032 | Array sites, arrays and ranks | A rank holding volumes' extents cannot leave its pool. |
 | CMUN03100-03114 | FlashCopy | CMUN03100: the device servers are not running. CMUN03110/03113: see the event log for the shadow file or copy error. CMUN03114: unfreezeflash of an LSS that does not exist. |
-| CMUN03200-03220 | Remote mirror and copy | CMUN03201/03203: the remote console's answer, or why it could not be reached. CMUN03206: use the key of a "HERC-SE Remote Mirror" host connection. |
+| CMUN03200-03224 | Remote mirror and copy (CMUN03222: the remote console's certificate; CMUN03223: no such path; CMUN03224: failback of a volume that is still a target) | CMUN03201/03203: the remote console's answer, or why it could not be reached. CMUN03206: use the key of a "HERC-SE Remote Mirror" host connection. |
 | CMUN03300-03313 | Global Mirror sessions and masters | CMUN03311: the volume must be a Global Copy primary. CMUN03309: one Global Mirror per storage system. |
 
 ### Messages on the SE
@@ -1270,6 +1295,7 @@ variable parts are shown as "...").
 | CMUC00155I | rmpprc: Remote Mirror and Copy volume pair ... relationship successfully withdrawn. |
 | CMUC00157I | pausepprc: Remote Mirror and Copy volume pair ...:... relationship successfully paused. |
 | CMUC00158I | resumepprc: Remote Mirror and Copy volume pair ... relationship successfully resumed. |
+| CMUC00161W | freezepprc: Remote Mirror and Copy consistency group ...:... successfully created. |
 | CMUC00162I | mkgmir: Global Mirror for session ... successfully started. |
 | CMUC00163I | pausegmir: Global Mirror for session ... successfully paused. |
 | CMUC00164I | resumegmir: Global Mirror for session ... successfully resumed. |
@@ -1278,14 +1304,16 @@ variable parts are shown as "...").
 | CMUC00169I | reverseflash: FlashCopy volume pair ...:... successfully reversed. |
 | CMUC00172I | unfreezeflash: FlashCopy consistency group for logical subsystem ...: successfully reset. |
 | CMUC00196I | failoverpprc: Remote Mirror and Copy pair ...:... successfully reversed. |
+| CMUC00197I | failbackpprc: Remote Mirror and Copy pair ... successfully failed back. |
+| CMUC00198I | unfreezepprc: Remote Mirror and Copy pair ...:... successfully thawed. |
 | CMUC00260I | importvol: ... volume ... successfully imported from ... (...). |
 | CMUC00340I | ...: Space of volume ... successfully released. |
 | CMUN00001E | The command line could not be read: ... |
 | CMUN00002E | help: ... is not a DSCLI command. <br> ...: Unknown command. Enter help for the list of commands. |
 | CMUN00010E | ...: The dash (-) cannot be used in interactive mode. |
-| CMUN00011E | ...: Give the session ID. <br> dscli: ... needs a value. <br> chsi: Give -name or -desc. (and 27 more) |
-| CMUN00012E | Invalid ... range ... <br> mkaliasvol: -qty is 1-255. <br> chfbvol: -cap is the new size. (and 29 more) |
-| CMUN00013E | ...: -... is a number. <br> chlcu: -lcutype is ... <br> mklcu: -lcutype is ... (and 20 more) |
+| CMUN00011E | ...: Give the session ID. <br> dscli: ... needs a value. <br> chsi: Give -name or -desc. (and 28 more) |
+| CMUN00012E | Invalid ... range ... <br> mkaliasvol: -qty is 1-255. <br> chfbvol: -cap is the new size. (and 30 more) |
+| CMUN00013E | ...: -... is a number. <br> chlcu: -lcutype is ... <br> mklcu: -lcutype is ... (and 21 more) |
 | CMUN00014E | This storage system (...) has a configuration; its model cannot be changed. |
 | CMUN00015E | ...: the ... has no copy services. <br> mkfbvol: the ... has no FB volumes. |
 | CMUN00018E | Logon failed (HTTP ...). <br> Your user ID has no access. <br> The current password is not correct. (and 1 more) |
@@ -1385,8 +1413,8 @@ variable parts are shown as "...").
 | CMUN03207E | rmpprcpath: There is no path ...:... to ... |
 | CMUN03208E | rmpprcpath: Path ...:... has Remote Mirror and Copy pairs. |
 | CMUN03209E | mkpprc: There is no path from LSS ... to LSS ... of ...; make one with mkpprcpath. |
-| CMUN03210E | mkpprc: Volume ... does not exist or is an alias. |
-| CMUN03211E | mkpprc: Volume ... is already a Remote Mirror and Copy source. |
+| CMUN03210E | failbackpprc: Volume ... does not exist. <br> mkpprc: Volume ... does not exist or is an alias. |
+| CMUN03211E | failbackpprc: Volume ... is already the source of ... <br> mkpprc: Volume ... is already a Remote Mirror and Copy source. |
 | CMUN03212E | mkpprc: Volume ... is a Remote Mirror and Copy target. |
 | CMUN03213E | mkpprc: The remote storage system has no volume ... |
 | CMUN03214E | mkpprc: Volumes ... and ... are not of the same type. |
@@ -1396,6 +1424,10 @@ variable parts are shown as "...").
 | CMUN03218E | ...: There is no Remote Mirror and Copy pair ...:... |
 | CMUN03219E | resumepprc: Pair ... is not suspended. |
 | CMUN03220E | failoverpprc: Volume ... is not a Remote Mirror and Copy target. |
+| CMUN03221E | mkpprcpath: this storage console does not know its own address. |
+| CMUN03222E | mkpprcpath: ... |
+| CMUN03223E | freezepprc: There is no path ...:... to ... <br> unfreezepprc: There is no path ...:... to ... |
+| CMUN03224E | failbackpprc: Volume ... is a Remote Mirror and Copy target: failoverpprc it first. |
 | CMUN03300E | ...: Global Mirror needs the storage console's device servers. |
 | CMUN03301E | ...: LSS ... does not exist. |
 | CMUN03302E | ...: A session ID is 01-FF. |

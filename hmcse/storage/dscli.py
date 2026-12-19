@@ -148,7 +148,7 @@ VALUE_FLAGS = {"dev", "fmt", "delim", "hdr", "bnr", "p", "r", "extpool", "cap", 
                "topology", "pw", "group", "id", "ss", "lcutype", "rankgrp", "stgtype", "raidtype", "arsite", "array",
                "desc", "threshold", "lcu", "lss", "path", "state", "voltype", "host", "hostconnect", "eam", "nvs", "v",
                "addrgrp", "seqnum", "pmir", "remotedev", "remotewwnn", "srclss", "tgtlss", "remoteurl", "remotekey",
-               "mode", "file", "session", "cginterval", "coordinate", "drain"}
+               "mode", "file", "session", "cginterval", "coordinate", "drain", "remotefingerprint"}
 
 
 def parse(line: str):
@@ -508,8 +508,8 @@ def c_showlcu(st, s, a):
         raise DSError("CMUN02105E", f"showlcu: LCU {lcu} does not exist.")
     return props(s, "LogicalControlUnit", [
         ("ID", lcu), ("Group", r["group"]), ("addrgrp", r["addrgrp"]), ("confgvols", r["confgvols"]),
-        ("subsys", "0x" + r["ss"]), ("conbasetype", r["type"]), ("pprcconsistgrp", "Disabled"),
-        ("xtndlbztimout", "120 secs"), ("ccsesstimout", "300 secs"), ("xrcsesstimout", "300 secs"),
+        ("subsys", "0x" + r["ss"]), ("conbasetype", r["type"]), ("pprcconsistgrp", _consistgrp(st, r["id"])),
+        ("xtndlbztimout", "60 secs"), ("ccsesstimout", "300 secs"), ("xrcsesstimout", "300 secs"),
         ("crithvmode", "Disabled"), ("resgrp", "RG0")])
 
 
@@ -529,6 +529,11 @@ def c_lslss(st, s, a):
     return table(s, "LogicalSubsystem", cols, out)
 
 
+def _consistgrp(st, lss: str) -> str:
+    """Enabled when a remote mirror path from the LSS was made with -consistgrp."""
+    return "Enabled" if any(p["srclss"] == lss and p.get("consistgrp") for p in st.d.get("pprc_paths", {}).values()) else "Disabled"
+
+
 @command("showlss", VIEW, "showlss lss_ID", "Displays the properties of an FB logical subsystem.")
 def c_showlss(st, s, a):
     lss = _ids(a, what="LSS ID", width=2)[0]
@@ -537,7 +542,7 @@ def c_showlss(st, s, a):
         raise DSError("CMUN02107E", f"showlss: LSS {lss} does not exist.")
     return props(s, "LogicalSubsystem", [("ID", lss), ("Group", r["group"]), ("addrgrp", r["addrgrp"]),
                                          ("stgtype", "fb"), ("confgvols", r["confgvols"]), ("subsys", "0x" + r["ss"]),
-                                         ("pprcconsistgrp", "Disabled"), ("xtndlbztimout", "60 secs"), ("resgrp", "RG0")])
+                                         ("pprcconsistgrp", _consistgrp(st, lss)), ("xtndlbztimout", "60 secs"), ("resgrp", "RG0")])
 
 
 @command("lsaddressgrp", VIEW, "lsaddressgrp [-s | -l] [-stgtype fb|ckd]", "Lists the address groups.")
@@ -1055,13 +1060,16 @@ def _pprc(st, cmd):
 
 
 @command("mkpprcpath", LOGIC, "mkpprcpath -remotedev storage_image_ID -remotewwnn wwnn -srclss source_LSS_ID "
-         "-tgtlss target_LSS_ID -remoteurl console_address -remotekey attachment_key source_port:target_port ...",
+         "-tgtlss target_LSS_ID -remoteurl console_address -remotekey attachment_key [-remotefingerprint fp] "
+         "[-consistgrp] source_port:target_port ...",
          "Makes a remote mirror and copy path to an LSS of another storage system (-remoteurl, -remotekey: how to "
-         "reach its storage console).")
+         "reach its storage console; -remotefingerprint: its https:// certificate), or of this one (-remotedev this "
+         "storage image, no -remoteurl and -remotekey).")
 def c_mkpprcpath(st, s, a):
     return _join(_pprc(st, "mkpprcpath").mkpprcpath(a.need("remotedev"), a.get("remotewwnn", ""), a.need("srclss"),
                                                     a.need("tgtlss"), [p.upper() for p in a.pos], a.get("remoteurl", ""),
-                                                    a.get("remotekey", "")))
+                                                    a.get("remotekey", ""), a.get("remotefingerprint", ""),
+                                                    a.has("consistgrp")))
 
 
 @command("lspprcpath", VIEW, "lspprcpath [-s | -l] [-remotedev storage_image_ID] [source_LSS_ID ...]", "Lists the remote mirror and copy paths.")
@@ -1149,6 +1157,36 @@ def c_rmpprc(st, s, a):
     if q:
         return q
     return _join(_pprc(st, "rmpprc").rmpprc(pairs))
+
+
+def _lss_pairs(a: Args, cmd: str) -> list:
+    out = []
+    for arg in " ".join(a.pos).replace(",", " ").split():
+        if ":" not in arg:
+            raise Usage(f"CMUN00012E {cmd}: {arg} is not source_LSS:target_LSS.")
+        out.append(tuple(x.upper() for x in arg.split(":", 1)))
+    if not out:
+        raise Usage(f"CMUN00011E {cmd}: Give the LSS pairs, source_LSS_ID:target_LSS_ID.")
+    return out
+
+
+@command("freezepprc", LOGIC, "freezepprc -remotedev storage_image_ID source_LSS_ID:target_LSS_ID ...",
+         "Makes a consistency group: suspends the LSS pairs' remote mirror and copy pairs and holds their hosts' I/O "
+         "until unfreezepprc (or 60 seconds).")
+def c_freezepprc(st, s, a):
+    return _join(_pprc(st, "freezepprc").freezepprc(a.need("remotedev"), _lss_pairs(a, "freezepprc")))
+
+
+@command("unfreezepprc", LOGIC, "unfreezepprc -remotedev storage_image_ID source_LSS_ID:target_LSS_ID ...",
+         "Ends a consistency group made by freezepprc: the hosts' I/O goes on (the pairs stay suspended).")
+def c_unfreezepprc(st, s, a):
+    return "\n".join(_pprc(st, "unfreezepprc").unfreezepprc(a.need("remotedev"), _lss_pairs(a, "unfreezepprc")))
+
+
+@command("failbackpprc", LOGIC, "failbackpprc -remotedev storage_image_ID -type mmir|gcp volume_ID:remote_volume_ID ...",
+         "Where a failover was made: makes the volumes primaries again and copies them to the other storage system.")
+def c_failbackpprc(st, s, a):
+    return _join(_pprc(st, "failbackpprc").failbackpprc(a.need("remotedev"), a.get("type", "mmir"), _pairs(a)))
 
 
 @command("failoverpprc", LOGIC, "failoverpprc -remotedev storage_image_ID -type mmir|gcp target_volume_ID:source_volume_ID ...",

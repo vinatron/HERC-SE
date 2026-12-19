@@ -94,3 +94,14 @@ def test_ess_and_ramac_consoles(consoles):
             assert r["rc"] == 0, (model, line, r["output"])
         urls[model] = c.url
     checked(run_node("storage_models.js", env={"ESS_URL": urls["ess2105"], "RAMAC_URL": urls["ramac2"], "PASSWORD": PASSWORD}), 7)
+
+
+def test_ds_gui_remote_mirror_path(consoles):
+    c = consoles("storage")
+    api = c.setup_admin()
+    for line in ["mkextpool -rankgrp 0 -stgtype ckd ckd0", "mkarray -arsite S1", "mkrank -array A0 -stgtype ckd -extpool P0",
+                 "mklcu -qty 1 -id 80 -ss 8080", "mklcu -qty 1 -id 82 -ss 8082"]:
+        assert api.post("/api/dscli", {"command": line, "confirmed": True})["rc"] == 0, line
+    checked(run_node("ds_pprc.js", env={"URL": c.url, "PASSWORD": PASSWORD}), 6)
+    out = api.post("/api/dscli", {"command": "showlcu 80", "confirmed": True})["output"]
+    assert "pprcconsistgrp Enabled" in out, out
