@@ -122,11 +122,36 @@ at one instant (chapter *DS8884 storage system*, Consistency groups).
 
 ## 8. Install Linux (optional)
 
-LINUX01's load address is the Ubuntu 20.04 installer: **Recovery > Load**,
-then **Operating System Messages** to answer it (network on OSA device
-0400, address 192.168.200.2/24, gateway 192.168.200.1). Install onto
-DASD 0B80 and 0B81: the installed system lives on the storage system's
-volumes, and a FlashCopy of them is a backup of it.
+LINUX01's load address is the Ubuntu 20.04 installer. **Recovery > Load**,
+then answer its first questions in **Operating System Messages** (send each
+answer as an operating system command):
+
+| The installer asks | Answer |
+|---|---|
+| Network device type | `2` (qeth: OSA-Express in QDIO mode) |
+| Device | `1` (0.0.0400-0.0.0401-0.0.0402: OSA channel F0) |
+| Use this device in layer2 mode? | `1` (yes) |
+| Auto-configure networking? | `2` (no) |
+| IP address | `192.168.200.2/24` |
+| Gateway | `192.168.200.1` (the SE container's end of the OSA network) |
+| Name server addresses | a name server the Docker host can reach, for example `8.8.8.8` |
+| Hostname, domain name | for example `linux01`, `lab` |
+| Remote installation password | a password, twice |
+
+The installer then starts an SSH server and goes on over SSH, as an s390x
+installer does. Connect from the SE's container, which is on the partition's
+OSA network:
+
+```sh
+docker compose -f container/compose.yaml exec se1 ssh installer@192.168.200.2
+```
+
+Choose **Start installer**. The SE container passes the partition's traffic
+on to other networks (`GUEST_NAT` in compose.yaml), so the installer reaches
+its package mirror, ports.ubuntu.com. Install onto DASD 0B80 and 0B81: the
+installed system lives on the storage system's volumes, and a FlashCopy of
+them is a backup of it. Under emulation a full installation takes a few
+hours.
 
 ## 9. Variations
 

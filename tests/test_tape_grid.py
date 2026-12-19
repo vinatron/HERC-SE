@@ -103,3 +103,27 @@ def test_grid(consoles, tmp_path):
     assert cache(b, "G00000") == one
     events = [e["text"] for e in ba.get("/api/state")["events"]]
     assert any("taken over from cluster 0" in e for e in events) and any("Ownership Takeover Mode for cluster 0 enabled" in e for e in events)
+
+
+def test_grid_over_https(consoles, tmp_path):
+    """Two consoles with --tls: the joining cluster pins the other's
+    certificate (and is pinned by it); copies and ownership go over https;
+    a wrong fingerprint is refused."""
+    a, b = consoles("tape", "--tls"), consoles("tape", "--tls")
+    assert a.url.startswith("https://") and b.url.startswith("https://")
+    aa, ba = a.setup_admin(), b.setup_admin()
+    aa.post("/api/volumes/insert", {"first": "S00000", "count": 2, "category": "0002"})
+    key = aa.get("/api/grid/mi/key")["key"]
+    bad = "AA:" * 31 + "AA"
+    err = ba.post("/api/grid/mi/join", {"url": a.url, "key": key, "my_url": b.url, "fingerprint": bad}, ok=(409,))["error"]
+    assert "TL0609E" in err and "not " + bad in err
+    ba.post("/api/grid/mi/join", {"url": a.url, "key": key, "my_url": b.url})
+    assert until(lambda: len(vols(ba)) == 2 and all(cache(b, v) == cache(a, v) for v in vols(aa)), 20)
+    assert until(lambda: all(c["reachable"] for c in aa.get("/api/state")["grid"]["clusters"]), 15)
+    ha, hb = host(a, aa, "CPCA"), host(b, ba, "CPCB")
+    data = aws(tmp_path / "s.aws", [b"OVER HTTPS" * 4])
+    write(ha, 0, "S00000", data)
+    assert until(lambda: cache(b, "S00000") == data, 15)
+    hb.post("/api/attach/mount", {"drive": 0, "volser": "S00001"})          # ownership from A, over https
+    assert until(lambda: vols(aa)["S00001"]["owner"] == 1, 10)
+    hb.post("/api/attach/demount", {"drive": 0, "volser": "S00001"})

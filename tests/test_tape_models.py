@@ -85,3 +85,97 @@ def test_se_takes_the_drive_type_from_the_library(tmp_path):
     tl.state["TL01"]["info"] = {"device": "3490", "drives": 256}
     stmt, problem = res({"cus": ["0480"], "devnum": "0580", "unitadd": "05"}, "3490")
     assert stmt == "0580 3490 *" and problem is None
+
+
+# ------------------------------------------------- with guests (hercules tier)
+
+def _guest_lab(consoles, model, devices, archmode):
+    import time
+    from tests.helpers import until
+    tl, se = consoles("tape", "--model", model), consoles("se")
+    ta = tl.setup_admin()
+    ta.post("/api/volumes/insert", {"first": "T00000", "count": 3, "category": "0002"})
+    hid = ta.post("/api/hosts", {"name": "0C0003"})["result"]
+    se.setup_se("0C0003")
+    C = "/api/cpcs/0C0003"
+    se.api.put(C + "/tape-libraries/TL01", {"url": tl.url, "key": ta.get(f"/api/hosts/{hid}/key")["key"]})
+    assert until(lambda: se.api.get(C + "/tape-libraries")[0]["connected"], 15)
+    se.api.put(C + "/images/GUEST/profile", {"archmode": archmode, "lparnum": "01", "mainsize": 16, "numcpu": 1,
+                                             "devices": ["0009 3215", *devices]})
+    se.api.post(C + "/images/GUEST/actions/activate", {})
+    assert until(lambda: next(i for i in se.api.get("/api/cpcs")[0]["images"] if i["name"] == "GUEST")["state"] == "active", 60)
+    time.sleep(2)
+
+    def run(ins):
+        import re
+        t = time.time()
+        se.api.post(C + "/images/GUEST/actions/load", {"address": str(ins), "clear": True, "timeout": 60})
+
+        def psw():
+            ms = se.api.get(C + "/images/GUEST/messages")
+            for m in ms if isinstance(ms, list) else ms.get("messages", []):
+                g = m.get("time", 0) >= t and re.search(r"disabled wait state \S+ \S{4}(\w{4})", m["text"])
+                if g:
+                    return g.group(1)
+        return until(psw, 40)
+    return tl, ta, se, C, hid, run
+
+
+def _vol(ta, v):
+    return next(x for x in ta.get("/api/state")["volumes"] if x["volser"] == v)
+
+
+@pytest.mark.hercules
+def test_vts_with_an_esa390_guest(consoles, tmp_path):
+    """A 3494 VTS's last drive (VTD07F of 128): a scratch mount, the guest
+    writes and reads it, the volume goes back written."""
+    import subprocess
+    import sys
+    from tests.helpers import ROOT, until
+    prog = tmp_path / "prog"
+    for mode in ("write", "read"):
+        subprocess.run([sys.executable, f"{ROOT}/examples/tape-library-test/mktapeprog.py", str(prog), mode, "0580"], check=True)
+    tl, ta, se, C, hid, run = _guest_lab(consoles, "vts", ["0580 3490 tl:TL01/VTD07F"], "ESA/390")
+    r = se.api.post(C + "/tape-libraries-mount", {"image": "GUEST", "devnum": "0580", "scratch": "0002"})
+    assert r["drive"] == "VTD07F"
+    assert run(prog / "write.ins") == "600D"
+    se.api.post(C + "/images/GUEST/actions/mount", {"devnum": "0580"})          # unload: back to the library
+    assert until(lambda: _vol(ta, r["volser"])["written"] and not _vol(ta, r["volser"])["host"], 30)
+    # the stopped guest has the unload's interrupt pending: Hercules loads no tape until a reset
+    se.api.post(C + "/images/GUEST/actions/reset_normal", {})
+    se.api.post(C + "/tape-libraries-mount", {"image": "GUEST", "devnum": "0580", "volser": r["volser"]})
+    assert run(prog / "read.ins") == "600D"
+    se.api.post(C + "/images/GUEST/actions/deactivate", {})
+
+
+@pytest.mark.hercules
+def test_3480_with_an_s370_guest(consoles, tmp_path):
+    """A manual 3480 subsystem and an S/370 partition: the SE's mount request
+    waits for the operator; once mounted at the console the guest writes the
+    cartridge; mounted again, a guest reads what was written."""
+    import subprocess
+    import sys
+    from tests.helpers import ROOT, until
+    prog = tmp_path / "prog"
+    for mode in ("write", "read"):
+        subprocess.run([sys.executable, f"{ROOT}/examples/tape-library-test/mk370tapeprog.py", str(prog), mode, "0480"], check=True)
+    tl, ta, se, C, hid, run = _guest_lab(consoles, "3480", ["0480 3480 tl:TL01/VTD007"], "S/370")
+    r = se.api.post(C + "/tape-libraries-mount", {"image": "GUEST", "devnum": "0480", "volser": "T00001"})
+    assert r["pending"] and r["drive"] == "VTD007"
+    assert [q["volser"] for q in ta.get("/api/state")["requests"]] == ["T00001"]
+    assert run(prog / "read.ins") == "0BA4"                                     # no cartridge yet
+    ta.post("/api/drives/07/mount", {"host": hid, "volser": "T00001"})          # the operator mounts it
+    assert ta.get("/api/state")["requests"] == []
+    assert until(lambda: any(m.get("volser") == "T00001" for m in se.config().get("tape_mounts", {}).values()
+                             if not m.get("pending")), 20)
+    import time
+    time.sleep(2)
+    assert run(prog / "write.ins") == "600D"
+    se.api.post(C + "/images/GUEST/actions/mount", {"devnum": "0480"})          # unload: the cartridge goes back
+    assert until(lambda: _vol(ta, "T00001")["written"] and not _vol(ta, "T00001")["host"], 30)
+    ta.post("/api/drives/07/mount", {"host": hid, "volser": "T00001"})
+    assert until(lambda: any(m.get("volser") == "T00001" for m in se.config().get("tape_mounts", {}).values()
+                             if not m.get("pending")), 20)
+    time.sleep(2)
+    assert run(prog / "read.ins") == "600D"
+    se.api.post(C + "/images/GUEST/actions/deactivate", {})
