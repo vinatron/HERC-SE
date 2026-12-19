@@ -18,6 +18,7 @@ their own version under Console Actions → What's New.
 - Backup Critical Console Data (HMC) and Configure 3270 Emulators (HMC).
 
 ### CPCs and images
+- `examples/ctc-test/mkctcprog.py`: a test program pair for a CTC connection between partitions (one sends a block, the other receives it).
 - Ferrite CPCs (HMC): Add Object Definition takes the Support Element of a Ferrite CPC, an S/370 emulator; CPC tasks, Load, messages, display, the integrated consoles, media and mounts, activation profiles, profile data, backups and the I/O configuration analyzer work as for the other CPCs; tasks such a CPC does not have are dimmed, and the Shared DASD Server and CTC Connections leave its CPC out.
 - Reset profiles, Power-on Reset, and Activate / Deactivate of a whole CPC.
 - Processor types in the image profile: CPs, zAAPs, zIIPs, IFLs and ICFs, by partition mode.

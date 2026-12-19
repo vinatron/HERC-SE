@@ -17,7 +17,13 @@ run(async (keep) => {
   await p.fill("[name=password]", PASSWORD); await p.click(".card button");
   await p.waitForSelector("#shell:not(.hidden) .page");
   const go = async (k, page) => { await p.hover(`#rail .ic[data-k="${k}"]`); await p.click(`.fly .o[data-p="${page}"]`); await p.waitForTimeout(300); };
-  const btn = async (t) => { await p.click(`#veil .ft button:has-text("${t}")`); await p.waitForTimeout(500); };
+  // a dialog's button: wait until the dialog closed (its action and the page's refresh are done) or shows an error
+  const btn = async (t) => {
+    await p.click(`#veil .ft button:has-text("${t}")`);
+    await p.waitForFunction(() => { const v = document.querySelector("#veil"); return !v || v.classList.contains("hidden") || (v.querySelector(".err")?.textContent || "").trim(); },
+      null, { timeout: 8000 }).catch(() => {});
+    await p.waitForTimeout(200);
+  };
   const menu = async (t) => { await p.click("#acts"); await p.click(`.menu div:has-text("${t}")`); await p.waitForTimeout(300); };
   const heads = async (id) => p.$$eval(`#${id} thead th`, (r) => r.map((x) => x.innerText.replace(/[▲▼]/g, "").trim()));
   const err = async () => ((await p.textContent("#veil .err").catch(() => "")) || "").trim();
@@ -28,6 +34,8 @@ run(async (keep) => {
   check("host added", (await p.$$eval("#ht tbody tr", (r) => r.map((x) => x.cells[0].innerText))).includes("CPC1"));
   await go("virtual", "volumes");
   await p.click("#ins"); await p.fill("#veil [name=f]", "P00000"); await p.fill("#veil [name=l]", "P00004"); await btn("Insert");
+  // the table is drawn again once the insert is done (later on a slow machine)
+  await p.waitForFunction(() => /Total: 5/.test(document.querySelector(".tfoot")?.textContent || ""), null, { timeout: 15000 }).catch(() => {});
   check("volumes inserted", /Total: 5/.test(await p.textContent(".tfoot")));
   await p.click("#ins"); await p.fill("#veil [name=f]", "P00003"); await p.fill("#veil [name=n]", "1"); await btn("Insert");
   check("insert of an existing volume refused", /TL0106E/.test(await err())); await btn("Cancel");
