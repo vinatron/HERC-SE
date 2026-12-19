@@ -194,6 +194,42 @@ library (System Programmer):
   construct), volumes it has already, or that are not whole tapes, are
   skipped. A file that is not such an archive is refused (TL0140E).
 
+## RESTful API
+
+The console serves the TS7700 RESTful API (IBM TS7700 Release 6.0 Guide,
+SG24-8464, chapter 17), for automation. As on a TS7700 it reads: changes are
+made in the Management Interface, by the hosts or with LIBRARY REQUEST.
+
+Get a token with a console user ID and password (any role; a user who must
+change the password is refused until it is changed in the MI). It is valid for
+the MI's session timeout (Cluster Settings); a POST with a token that is still
+valid renews it:
+
+```
+$ url=https://tapelib:9980
+$ tok=$(curl -s -k -X POST -H "Content-Type: application/json" \
+    -d '{"username":"admin","password":"..."}' $url/api/v1/token | jq -r '.data[0].token')
+$ curl -s -k -H "Authorization: Bearer $tok" "$url/api/v1/categories?type=scratch" | jq
+```
+
+A response is `{"metadata": {...}, "data": [...]}`. The endpoints, under
+`/api/v1/` and `/api/v2/`: `clusters`, `categories` (with `expireTime`,
+`expireHold` and the volume counts), `virtualVolumes`, `virtualDrives`,
+`storageGroups`, `managementClasses`, `storageClasses`, `dataClasses` (with
+`logicalWorm`) and `events`. A query takes:
+
+* filters: `attribute=value`, joined with `&`; a nested attribute as
+  `parent.child` (`owningClusters.virtualVolumes=5`);
+* `sort=attribute`, or `sort=-attribute` for descending;
+* `limit=x&offset=y` (both, offset counting from 0).
+
+With `Content-Type: text/csv` the answer is CSV. `GET /api/docs` gives the API
+description document (OpenAPI, YAML). Errors are
+`{"message": ..., "statusCode": n}`: 401 for a missing or expired token or a
+bad password, 400 for an unknown attribute or bad pagination, 405 for any
+method but GET. The console logs each token it gives out and each failed
+logon in its events.
+
 ## LIBRARY REQUEST
 
 `LI REQ,library,keyword[,keyword...]` (or `LIBRARY REQUEST`) on a partition's

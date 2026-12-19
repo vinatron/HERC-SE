@@ -62,6 +62,7 @@ their own version under Console Actions → What's New.
 
 ### Tape library
 - Tape Libraries > Import... and Export...: a Media Library tape file (AWS or HET, checked block by block; VOLSER from its VOL1 label) becomes a virtual volume, and a virtual volume is copied into the Media Library.
+- TS7700 RESTful API: POST /api/v1/token (user ID and password, or renew), then GET clusters, categories, virtualVolumes, virtualDrives, storageGroups, managementClasses, storageClasses, dataClasses and events, with filters, sort, limit/offset and CSV; GET /api/docs for the description document.
 - Logical WORM (a data class attribute): a volume scratch-mounted with it keeps its first write; a write that changes that data is refused (TL0130E), an append is accepted. Scratch categories take an expire time (the data of a returned volume is kept that long, then deleted) and an expire hold (until then the volume is not mounted, moved or deleted). Copy Export of selected volumes into one archive, with their categories and constructs, and Copy Export Import on another library.
 
 ### Storage system

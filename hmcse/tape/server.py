@@ -43,6 +43,7 @@ from aiohttp import web
 from .. import backup, common
 from ..common import BrowserWebSocket, ConfigFile, Hub
 from .model import CONSTRUCTS, DRIVES, MTM, ROLE_CAN, ROLES, Library, TLError, drive_name
+from .restapi import RestAPI
 from .service import Service
 
 WEB = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "web")
@@ -62,6 +63,7 @@ class TapeConsole:
         self.attach_streams: dict[str, set] = {}        # host ID -> websockets
         self.lib.listeners.append(self._changed)
         self.service = Service(self.lib)
+        self.rest = RestAPI(self)
 
     @property
     def d(self) -> dict:
@@ -710,6 +712,7 @@ class TapeConsole:
         r.add_get("/api/backup", self.backup)
         r.add_post("/api/copyexport", self.copy_export)
         r.add_post("/api/copyexport/import", self.copy_import)
+        self.rest.add_routes(r)
         r.add_post("/api/drives/{drive}/mount", self.drive_mount)
         r.add_post("/api/drives/{drive}/demount", self.drive_demount)
         r.add_post("/api/users", self.user_add)

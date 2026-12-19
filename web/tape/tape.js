@@ -163,7 +163,12 @@ function chrome() {
   $("#top .help").onclick = () => dialog("Help", `<p>This is the HERC-SE tape library console, after the TS7700 Management Interface.</p>
     <p>The icons on the left open the pages. <b>LI REQ Command</b> at the bottom issues LIBRARY REQUEST commands as a host would.
     The gauges show the tape volume cache, the copy queue (a one-cluster grid copies nothing) and the cluster's health.</p>
-    <p>Messages: TL0xxxE are this console's errors; hosts get CBR1280I for LI REQ.</p>`);
+    <p>Messages: TL0xxxE are this console's errors; hosts get CBR1280I for LI REQ.</p>
+    <p><b>RESTful API</b>: POST <span class="mono">/api/v1/token</span> with a user ID and password gives a token (valid for the session
+    timeout); then GET <span class="mono">/api/v1/clusters</span>, <span class="mono">categories</span>, <span class="mono">virtualVolumes</span>,
+    <span class="mono">virtualDrives</span>, <span class="mono">storageGroups</span>, <span class="mono">managementClasses</span>,
+    <span class="mono">storageClasses</span>, <span class="mono">dataClasses</span> and <span class="mono">events</span> with the token as a
+    bearer token, and <span class="mono">/api/docs</span> for the description document.</p>`);
   $("#rail").innerHTML = MENU.map(([k, t]) => `<div class="ic" data-k="${k}" title="${t}">${ICONS[k]}</div>`).join("");
   $$("#rail .ic").forEach((el) => { el.onmouseenter = () => fly(el); el.onclick = () => fly(el); });
   $("#status").innerHTML = `<span class="lireq-b" id="lireq-b">LI REQ Command &#x25B4;</span><span class="sp" style="flex:1"></span>

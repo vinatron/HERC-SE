@@ -21,7 +21,7 @@ suggestion: the first group protects what already exists.
 | R6 | ~~done 2026-12-18: Tape Libraries > Import... / Export...; `tests/test_tape_media.py` (guests read the exported and re-imported tapes)~~ **Import and export between the media library and the tape library**: insert an existing AWS/HET file as a virtual volume, and copy a virtual volume out to an SE's media library |
 | R7 | **Grid**: two tape library consoles as a TS7700 grid (copy of volumes between clusters, copy consistency points, ownership takeover when a cluster fails), like the storage console's remote mirror |
 | R8 | **Older tape models**, as the storage console has: an IBM 3494 with VTS (B10/B20, S/390 era, 3490E emulation) and a 3495 / manual 3480-3490 setup for the S/370 era, chosen with `tape.sh --model` |
-| R9 | **TS7700 RESTful API** (Redbook chapter 17): the volume, drive and category operations for automation |
+| R9 | ~~done 2026-12-19: POST /api/v1/token, GET endpoints with filter, sort, pagination and CSV, /api/docs; `tests/test_tape_restapi.py`~~ **TS7700 RESTful API** (Redbook chapter 17): the volume, drive and category operations for automation |
 | R10 | ~~done 2026-12-19: data class Logical WORM, category expire time and hold, Copy Export / Import; `tests/test_tape_retention.py`~~ **Logical WORM, Expire Hold and retention** for virtual volumes; Copy Export of a set of volumes |
 
 ## 3. Storage system
