@@ -74,6 +74,25 @@ run(async (keep) => {
   const [dl] = await Promise.all([p.waitForEvent("download"), p.click("#bk")]);
   check("Download Backup", /\.tar\.gz$/.test(dl.suggestedFilename()), dl.suggestedFilename());
 
+  // R10: expire hold, logical WORM, Copy Export
+  await go("virtual", "categories"); await p.click("#add");
+  await p.fill("#veil [name=id]", "0012"); await p.fill("#veil [name=n]", "HELD"); await p.check("#veil [name=s]");
+  await p.fill("#veil [name=eh]", "24"); await p.check("#veil [name=hold]"); await btn("Add");
+  check("category with an expire hold", /24 h, hold/.test(await p.textContent("#ct")));
+  await go("constructs", "dc"); await p.click("#add");
+  await p.fill("#veil [name=n]", "WORMDC"); await p.check("#veil [name=w]"); await btn("Add");
+  check("data class with logical WORM", /WORMDC[\s\S]*Yes/.test(await p.textContent("#cn")));
+  await go("virtual", "volumes");
+  await p.click('#vt tr[data-v="P00000"]'); await p.click('#vt tr[data-v="P00001"]', { modifiers: ["Control"] });
+  await menu("Copy Export"); 
+  const [ce] = await Promise.all([p.waitForEvent("download"), btn("Export")]);
+  check("Copy Export download", /-export-.*\.tar\.gz$/.test(ce.suggestedFilename()), ce.suggestedFilename());
+  const cePath = require("path").join(require("os").tmpdir(), `ce-${process.pid}.tar.gz`); await ce.saveAs(cePath);
+  await p.click("#cimp"); await p.setInputFiles("#veil [name=f]", cePath); await btn("Import"); await p.waitForTimeout(500);
+  check("Copy Export Import skips volumes it has", /Skipped 2/.test(await p.textContent("#veil .bd")), await p.textContent("#veil .bd"));
+  await p.click("#veil .ft button"); await p.waitForTimeout(300);
+  require("fs").unlinkSync(cePath);
+
   // a read-only user may look, not change
   await go("access", "users");
   await p.click("#add"); await p.fill("#veil [name=n]", "viewer"); await p.fill("#veil [name=p]", "Start123x");

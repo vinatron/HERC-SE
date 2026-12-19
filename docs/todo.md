@@ -22,7 +22,7 @@ suggestion: the first group protects what already exists.
 | R7 | **Grid**: two tape library consoles as a TS7700 grid (copy of volumes between clusters, copy consistency points, ownership takeover when a cluster fails), like the storage console's remote mirror |
 | R8 | **Older tape models**, as the storage console has: an IBM 3494 with VTS (B10/B20, S/390 era, 3490E emulation) and a 3495 / manual 3480-3490 setup for the S/370 era, chosen with `tape.sh --model` |
 | R9 | **TS7700 RESTful API** (Redbook chapter 17): the volume, drive and category operations for automation |
-| R10 | **Logical WORM, Expire Hold and retention** for virtual volumes; Copy Export of a set of volumes |
+| R10 | ~~done 2026-12-19: data class Logical WORM, category expire time and hold, Copy Export / Import; `tests/test_tape_retention.py`~~ **Logical WORM, Expire Hold and retention** for virtual volumes; Copy Export of a set of volumes |
 
 ## 3. Storage system
 

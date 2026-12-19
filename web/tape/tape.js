@@ -582,6 +582,8 @@ const VOL_COLS = [
   { k: "mc", t: "Management Class", v: (v) => esc(v.mc || "-") },
   { k: "sc", t: "Storage Class", off: true, v: (v) => esc(v.sc || "-") },
   { k: "dc", t: "Data Class", off: true, v: (v) => esc(v.dc || "-") },
+  { k: "worm", t: "WORM", off: true, v: (v) => (v.worm ? "Yes" : "-") },
+  { k: "held_until", t: "Expire Hold Until", off: true, s: (v) => v.held_until || 0, v: (v) => (v.held_until ? when(v.held_until) : "-") },
   { k: "created", t: "Created", v: (v) => when(v.created) },
 ];
 PAGES.volumes = () => {
@@ -589,7 +591,7 @@ PAGES.volumes = () => {
   const rows = S.volumes.filter((v) => !f || `${v.volser} ${v.category} ${v.category_name} ${v.state} ${v.host_name || ""} ${v.sg} ${v.mc} ${v.sc} ${v.dc}`.toLowerCase().includes(f));
   for (const v of [...SEL.vols]) if (!S.volumes.find((x) => x.volser === v)) SEL.vols.delete(v);
   $("#work").innerHTML = page("Virtual Volumes", "The virtual volumes in the tape volume cache.",
-    `<div class="bar"><button class="btn pri" id="ins">Insert Virtual Volumes</button><button class="btn" id="acts">Actions &#x25BE;</button>
+    `<div class="bar"><button class="btn pri" id="ins">Insert Virtual Volumes</button><button class="btn" id="acts">Actions &#x25BE;</button><button class="btn" id="cimp">Copy Export Import...</button>
       <input class="filter" placeholder="Filter (VOLSER, category, host...)" value="${esc(SEL.filter)}">
       <span class="count">${rows.length} of ${S.volumes.length} volumes &middot; ${SEL.vols.size} selected</span>${lastRefresh()}</div>
     ${table("vt", VOL_COLS, rows, { sel: SEL.vols, key: (v) => v.volser, attr: "data-v", total: S.volumes.length, empty: S.volumes.length ? "No volumes match the filter." : "No virtual volumes. Insert a range of them." })}`);
@@ -598,11 +600,13 @@ PAGES.volumes = () => {
   refreshWire();
   filterBox();
   $("#ins").onclick = () => (can("volumes") ? insertVolumes() : denied());
+  $("#cimp").onclick = () => (can("volumes") ? copyImport() : denied());
   $("#acts").onclick = (e) => {
     const sel = [...SEL.vols], none = !sel.length || !can("volumes");
     popMenu(e, [["Modify Category...", () => modifyCategory(sel), none], ["Modify Constructs...", () => modifyConstructs(sel), none],
       ["Delete Virtual Volumes...", () => deleteVolumes(sel), none], ["Virtual Volume Details", () => details(sel[0]), sel.length !== 1],
       ["Remove from Cache...", () => removeFromCache(sel), none || !S.back.enabled],
+      ["Copy Export...", () => copyExport(sel), none],
       ["Customize Columns...", () => customizeColumns(e, "vt", VOL_COLS)]]);
   };
 };
@@ -610,6 +614,43 @@ PAGES.volumes = () => {
 const catOptions = (sel, withInsert) => (withInsert ? `<option value="FF00" ${sel === "FF00" ? "selected" : ""}>FF00 Insert</option>` : "")
   + S.categories.map((c) => `<option value="${c.id}" ${sel === c.id ? "selected" : ""}>${c.id} ${esc(c.name)}${c.scratch ? " (scratch)" : ""}</option>`).join("");
 const conOptions = (k) => `<option value="">(none)</option>` + S.constructs[k].map((c) => `<option>${esc(c.name)}</option>`).join("");
+
+async function copyExport(sel) {
+  await dialog("Copy Export", `<p>Copy ${sel.length} volume(s) with their categories and constructs into one archive, to take to another
+    library (Copy Export Import there). The volumes stay in this library.</p><div class="err"></div>`,
+  [["Cancel"], ["Export", async (b) => {
+    try {
+      const r = await fetch("/api/copyexport", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ volsers: sel }) });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`);
+      const name = (/filename="([^"]+)"/.exec(r.headers.get("Content-Disposition") || "") || [])[1] || "copy-export.tar.gz";
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(await r.blob());
+      a.download = name;
+      document.body.appendChild(a); a.click(); a.remove();
+      await refresh(); show(PAGE);
+      return true;
+    } catch (e) { $(".err", b).textContent = e.message; return false; }
+  }]]);
+}
+
+async function copyImport() {
+  await dialog("Copy Export Import", `<p>The volumes of a Copy Export archive of another library, with their categories and constructs
+    (the ones this library does not have are left out). Volumes this library has already are skipped.</p>
+    ${field("Copy Export archive", `<input type="file" name="f" accept=".gz,.tgz">`)}<div class="err"></div>`,
+  [["Cancel"], ["Import", async (b) => {
+    const f = $("[name=f]", b).files[0];
+    if (!f) { $(".err", b).textContent = "Choose an archive."; return false; }
+    try {
+      const r = await fetch("/api/copyexport/import", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/octet-stream" }, body: f });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+      await refresh(); show(PAGE);
+      await dialog("Copy Export Import", `<p>Imported ${j.imported.length} volume(s) from ${esc(j.from || "?")}${j.imported.length ? `: ${esc(j.imported.slice(0, 10).join(", "))}` : ""}.</p>`
+        + (j.skipped.length ? `<p>Skipped ${j.skipped.length}: ${esc(j.skipped.slice(0, 10).join(", "))} (already here, or not a tape).</p>` : ""));
+      return true;
+    } catch (e) { $(".err", b).textContent = e.message; return false; }
+  }]]);
+}
 
 async function removeFromCache(sel) {
   await dialog("Remove from Cache", `<p>Remove ${sel.length} volume(s) from the tape volume cache? They stay on their physical volumes (cartridges)
@@ -664,7 +705,8 @@ async function details(v) {
   if (!x) return;
   const kv = [["VOLSER", x.volser], ["Media type", `${x.media} (3490E)`], ["Category", `${x.category} ${x.category_name}`], ["State", x.state],
     ["Mounted on", x.drive_name ? `${x.drive_name} for ${x.host_name}` : "-"], ["Size in cache", bytes(x.size)], ["Mounts", x.mounts],
-    ["Last mounted", when(x.last_mounted)], ["Last written by a host", when(x.written)], ["Created", when(x.created)],
+    ["Last mounted", when(x.last_mounted)], ["Write once (WORM)", x.worm ? `Yes (${x.worm_id || ""})` : "No"],
+    ["Expire hold until", x.held_until ? when(x.held_until) : "-"], ["Last written by a host", when(x.written)], ["Created", when(x.created)],
     ...Object.entries(S.construct_names).map(([k, n]) => [n, x[k] || "-"])];
   await dialog(`Virtual Volume Details - ${v}`, `<div class="kv">${kv.map(([k, val]) => `<span class="k">${esc(k)}</span><span>${esc(val)}</span>`).join("")}</div>`);
 }
@@ -675,18 +717,21 @@ PAGES.categories = () => {
   const sys = [{ id: "FF00", name: "Insert", system: true, volumes: S.summary.by_category.FF00 || 0 }, { id: "FF20", name: "Damaged", system: true, volumes: S.summary.by_category.FF20 || 0 }];
   $("#work").innerHTML = page("Categories", "User categories (0001-EFFF) for scratch and private volumes, and the system categories.",
     `<div class="bar"><button class="btn pri" id="add">Add Category</button></div>
-    <table class="grid" id="ct" style="max-width:900px"><thead><tr><th>Category</th><th>Name</th><th>Type</th><th>Private category after a scratch mount</th><th>Volumes</th><th></th></tr></thead><tbody>
+    <table class="grid" id="ct" style="max-width:900px"><thead><tr><th>Category</th><th>Name</th><th>Type</th><th>Private category after a scratch mount</th><th>Expire time</th><th>Volumes</th><th></th></tr></thead><tbody>
     ${[...S.categories, ...sys].map((c) => `<tr><td class="mono">${c.id}</td><td>${esc(c.name)}</td><td>${c.system ? "System" : c.scratch ? "Scratch" : "Private"}</td>
-      <td class="mono">${esc(c.private || "")}</td><td>${c.volumes}</td>
+      <td class="mono">${esc(c.private || "")}</td><td>${c.expire_hours ? `${c.expire_hours} h${c.expire_hold ? ", hold" : ""}` : ""}</td><td>${c.volumes}</td>
       <td>${c.system ? "" : `<a data-m="${c.id}">Modify</a> &nbsp; <a data-d="${c.id}">Delete</a>`}</td></tr>`).join("")}</tbody></table>
-    <p style="font-size:12px;color:#6f6f6f;max-width:900px">A scratch mount takes the least recently used volume of a scratch category, gives it a new label (its old data is not kept, as a TS7700 does not recall a scratch volume) and moves it to the category's private category. z/OS uses 0002 for scratch 3490E volumes and 000F for private ones by default.</p>`);
+    <p style="font-size:12px;color:#6f6f6f;max-width:900px">A scratch mount takes the least recently used volume of a scratch category (not one held by an expire hold), gives it a new label (its old data is not kept, as a TS7700 does not recall a scratch volume) and moves it to the category's private category. z/OS uses 0002 for scratch 3490E volumes and 000F for private ones by default.</p>`);
   const editCat = (c) => (can("categories") ? dialog(c ? `Modify Category ${c.id}` : "Add Category",
     `<div class="two">${field("Category (0001-EFFF)", `<input type="text" name="id" maxlength="4" value="${c ? c.id : ""}" ${c ? "disabled" : ""}>`)}
       ${field("Name", `<input type="text" name="n" maxlength="16" value="${esc(c ? c.name : "")}">`)}</div>
     <label><input type="checkbox" name="s" ${c && c.scratch ? "checked" : ""}> Scratch category</label>
-    ${field("Private category after a scratch mount", `<input type="text" name="p" maxlength="4" value="${esc(c ? c.private || "" : "000F")}">`)}<div class="err"></div>`,
+    ${field("Private category after a scratch mount", `<input type="text" name="p" maxlength="4" value="${esc(c ? c.private || "" : "000F")}">`)}
+    ${field("Expire time in hours (scratch category; 0: the data is not kept)", `<input type="number" name="eh" min="0" max="32767" value="${c ? c.expire_hours || 0 : 0}">`)}
+    <label><input type="checkbox" name="hold" ${c && c.expire_hold ? "checked" : ""}> Expire hold: until the expire time passes, the volume is not mounted, moved or deleted</label><div class="err"></div>`,
     [["Cancel"], [c ? "Modify" : "Add", (b) => act(b, `/api/categories/${(c ? c.id : $("[name=id]", b).value.trim()).toUpperCase()}`,
-      { method: "PUT", body: { name: $("[name=n]", b).value, scratch: $("[name=s]", b).checked, private: $("[name=p]", b).value.trim() } })]]) : denied());
+      { method: "PUT", body: { name: $("[name=n]", b).value, scratch: $("[name=s]", b).checked, private: $("[name=p]", b).value.trim(),
+        expire_hours: +$("[name=eh]", b).value || 0, expire_hold: $("[name=hold]", b).checked } })]]) : denied());
   $("#add").onclick = () => editCat(null);
   $$("#ct a[data-m]").forEach((a) => { a.onclick = () => editCat(S.categories.find((c) => c.id === a.dataset.m)); });
   $$("#ct a[data-d]").forEach((a) => {
@@ -703,13 +748,14 @@ for (const k of ["sg", "mc", "sc", "dc"]) {
     const used = (name) => S.volumes.filter((v) => v[k] === name).length;
     $("#work").innerHTML = page(`${n}s`, `The ${n.toLowerCase()} names hosts use (1-8 characters). In HERC-SE they are labels of the volumes.`,
       `<div class="bar"><button class="btn pri" id="add">Add ${n}</button></div>
-      <table class="grid" id="cn" style="max-width:820px"><thead><tr><th>Name</th><th>Description</th>${k === "sc" ? "<th>Tape partition</th>" : ""}<th>Volumes</th><th></th></tr></thead><tbody>
-      ${list.map((c) => `<tr><td class="mono">${esc(c.name)}</td><td>${esc(c.desc || "")}</td>${k === "sc" ? `<td>${esc(c.partition || "CP1")}</td>` : ""}<td>${used(c.name)}</td><td><a data-m="${esc(c.name)}">Modify</a> &nbsp; <a data-d="${esc(c.name)}">Delete</a></td></tr>`).join("")
+      <table class="grid" id="cn" style="max-width:820px"><thead><tr><th>Name</th><th>Description</th>${k === "sc" ? "<th>Tape partition</th>" : ""}${k === "dc" ? "<th>Logical WORM</th>" : ""}<th>Volumes</th><th></th></tr></thead><tbody>
+      ${list.map((c) => `<tr><td class="mono">${esc(c.name)}</td><td>${esc(c.desc || "")}</td>${k === "sc" ? `<td>${esc(c.partition || "CP1")}</td>` : ""}${k === "dc" ? `<td>${c.worm ? "Yes" : "No"}</td>` : ""}<td>${used(c.name)}</td><td><a data-m="${esc(c.name)}">Modify</a> &nbsp; <a data-d="${esc(c.name)}">Delete</a></td></tr>`).join("")
       || `<tr><td colspan="5">None defined.</td></tr>`}</tbody></table>`);
     const edit = (c) => (can("constructs") ? dialog(c ? `Modify ${n} ${c.name}` : `Add ${n}`,
       field("Name", `<input type="text" name="n" maxlength="8" value="${esc(c ? c.name : "")}" ${c ? "disabled" : ""}>`) + field("Description", `<input type="text" name="d" maxlength="70" value="${esc(c ? c.desc : "")}">`)
-      + (k === "sc" ? field("Tape partition", `<select name="p">${["CP0", "CP1", "CP2", "CP3", "CP4", "CP5", "CP6", "CP7"].map((x) => `<option value="${x}" ${(c?.partition || "CP1") === x ? "selected" : ""}>${x}${x === "CP0" ? " (cache only)" : " (premigrated to tape)"}</option>`).join("")}</select>`) : "") + `<div class="err"></div>`,
-      [["Cancel"], [c ? "Modify" : "Add", (b) => act(b, `/api/constructs/${k}/${encodeURIComponent(c ? c.name : $("[name=n]", b).value.trim())}`, { method: "PUT", body: { desc: $("[name=d]", b).value, ...(k === "sc" ? { partition: $("[name=p]", b).value } : {}) } })]]) : denied());
+      + (k === "sc" ? field("Tape partition", `<select name="p">${["CP0", "CP1", "CP2", "CP3", "CP4", "CP5", "CP6", "CP7"].map((x) => `<option value="${x}" ${(c?.partition || "CP1") === x ? "selected" : ""}>${x}${x === "CP0" ? " (cache only)" : " (premigrated to tape)"}</option>`).join("")}</select>`) : "")
+      + (k === "dc" ? `<label><input type="checkbox" name="w" ${c && c.worm ? "checked" : ""}> Logical WORM: a volume scratch-mounted with this data class is written once; its data cannot be overwritten, only appended to</label>` : "") + `<div class="err"></div>`,
+      [["Cancel"], [c ? "Modify" : "Add", (b) => act(b, `/api/constructs/${k}/${encodeURIComponent(c ? c.name : $("[name=n]", b).value.trim())}`, { method: "PUT", body: { desc: $("[name=d]", b).value, ...(k === "sc" ? { partition: $("[name=p]", b).value } : {}), ...(k === "dc" ? { worm: $("[name=w]", b).checked } : {}) } })]]) : denied());
     $("#add").onclick = () => edit(null);
     $$("#cn a[data-m]").forEach((a) => { a.onclick = () => edit(list.find((c) => c.name === a.dataset.m)); });
     $$("#cn a[data-d]").forEach((a) => {

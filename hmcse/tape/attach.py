@@ -386,11 +386,13 @@ class TapeLibraries:
                 self.mounts.pop(key, None)
                 self.se.config.save()
                 return
+        refused = False
         try:
             written = bool(m.get("path")) and os.path.isfile(m["path"]) and _sha(m["path"]) != m.get("sha")
             if written:
                 with open(m["path"], "rb") as f:
-                    await self._call(name, "PUT", f"/api/attach/volume/{m['volser']}", data=f.read())
+                    r = await self._call(name, "PUT", f"/api/attach/volume/{m['volser']}", data=f.read())
+                refused = isinstance(r, dict) and bool(r.get("worm_refused"))
             await self._call(name, "POST", "/api/attach/demount", json={"drive": drive, "volser": m["volser"]})
         except Exception as e:      # noqa: BLE001 - try again at the next sweep
             self.se.console.log_event("SE", f"Tape library {name}: volume {m['volser']} could not be given back yet: {e}")
@@ -403,6 +405,9 @@ class TapeLibraries:
             pass
         self.se.console.log_event("SE", f"Tape library {name}: volume {m['volser']} demounted from {vtd(drive)} ({why}"
                                         + (", written" if written else "") + ")")
+        if refused:
+            self.se.console.log_event("SE", f"Tape library {name}: volume {m['volser']} is a WORM volume: the library refused "
+                                            "what was written over its data (TL0130E) and kept the volume as it was")
         await self.se._emit({"type": "tape_libraries"})
 
     @property

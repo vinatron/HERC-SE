@@ -237,7 +237,8 @@ class TapeConsole:
     async def cat_put(self, request):
         cat = request.match_info["cat"]
         return await self._op(request, "categories", lambda s, b: self.lib.set_category_def(
-            cat, str(b.get("name", "")), bool(b.get("scratch")), str(b.get("private", "") or "")))
+            cat, str(b.get("name", "")), bool(b.get("scratch")), str(b.get("private", "") or ""),
+            b.get("expire_hours") or 0, bool(b.get("expire_hold"))))
 
     async def cat_delete(self, request):
         cat = request.match_info["cat"]
@@ -246,7 +247,7 @@ class TapeConsole:
     async def con_put(self, request):
         kind, name = request.match_info["kind"], request.match_info["name"]
         return await self._op(request, "constructs", lambda s, b: self.lib.set_construct(
-            kind, name, str(b.get("desc", "")), str(b.get("partition", "") or "")))
+            kind, name, str(b.get("desc", "")), str(b.get("partition", "") or ""), bool(b.get("worm"))))
 
     async def con_delete(self, request):
         kind, name = request.match_info["kind"], request.match_info["name"]
@@ -297,6 +298,27 @@ class TapeConsole:
 
     async def cluster_state(self, request):
         return await self._op(request, "settings", lambda s, b: self.lib.set_cluster_state(str(b.get("state", "")), s["user"]))
+
+    async def copy_export(self, request):
+        """Copy Export of virtual volumes: an archive to take to another library."""
+        s = self.require(request, "volumes")
+        body = await request.json()
+        try:
+            name, blob = self.lib.copy_export(body.get("volsers") or [], s["user"])
+        except TLError as e:
+            return _err(e)
+        return web.Response(body=blob, content_type="application/gzip",
+                            headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+    async def copy_import(self, request):
+        """The volumes of a Copy Export archive (the request's body)."""
+        s = self.require(request, "volumes")
+        blob = await request.content.read(1 << 34)
+        try:
+            out = self.lib.copy_import(blob, s["user"])
+        except TLError as e:
+            return _err(e)
+        return web.json_response({"ok": True, **out})
 
     async def backup(self, request):
         """The console's configuration as a backup (users, hosts and their
@@ -470,13 +492,17 @@ class TapeConsole:
                 async for chunk in request.content.iter_chunked(1 << 20):
                     f.write(chunk)
                     size += len(chunk)
-            self.lib.written(hid, volser, tmp)
+            kept = self.lib.written(hid, volser, tmp)
         except TLError as e:
             os.path.exists(tmp) and os.remove(tmp)
             return _err(e, 409)
         except Exception:
             os.path.exists(tmp) and os.remove(tmp)
             raise
+        if kept is False:
+            # logical WORM refused the write; the SE gives the volume back all the same
+            self.lib.notify("volume", volser)
+            return web.json_response({"ok": True, "bytes": size, "worm_refused": True})
         self.lib.event("info", f"Volume {volser} written by {h['name']} ({size} bytes)")
         self.lib.save()
         self.lib.notify("volume", volser)
@@ -576,6 +602,7 @@ class TapeConsole:
             await asyncio.sleep(2)
             try:
                 self.lib.back.tick()
+                self.lib.expire_tick()
             except Exception as e:      # noqa: BLE001 - the clock keeps going
                 print(f"tape back end: {e}", flush=True)
 
@@ -681,6 +708,8 @@ class TapeConsole:
         r.add_put("/api/cluster/state", self.cluster_state)
         r.add_get("/api/cluster/csv", self.cluster_csv)
         r.add_get("/api/backup", self.backup)
+        r.add_post("/api/copyexport", self.copy_export)
+        r.add_post("/api/copyexport/import", self.copy_import)
         r.add_post("/api/drives/{drive}/mount", self.drive_mount)
         r.add_post("/api/drives/{drive}/demount", self.drive_demount)
         r.add_post("/api/users", self.user_add)

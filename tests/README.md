@@ -44,6 +44,7 @@ browser tiers with them.
 | `test_tls.py` | fast, hercules | HTTPS consoles (--tls): the SE pins their certificates, refuses a wrong or changed one, takes a new one when given; a guest's DASD I/O through an HTTPS storage console |
 | `test_import.py` | fast | DASD images as volumes: headers, lsimportfile, importvol and its refusals |
 | `test_tape_media.py` | fast, hercules | Tapes between the Media Library and the tape library: import (VOL1 label, refusals) and export; guests read the exported copy and the re-imported volume |
+| `test_tape_retention.py` | fast | Logical WORM (overwrite refused, append accepted), expire time and expire hold of scratch categories, Copy Export / Import between two tape consoles |
 | `test_thin.py` | fast | Thin (ESE) volumes: allocation as written, overprovisioning, releasespace, pool alerts |
 | `test_hercules.py` | hercules | The tape library end to end with two CPCs (`examples/tape-library-test/e2e.py`), FlashCopy point in time with guest programs, the storage system's device servers refusing a volume to a host that may not use it, and an imported image keeping a guest's data |
 

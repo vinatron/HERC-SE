@@ -67,3 +67,25 @@ def describe(path: str) -> dict:
     if len(first) >= 10 and first[:4] == "VOL1".encode("cp037"):
         volser = first[4:10].decode("cp037").strip() or None
     return {"blocks": blocks, "tapemarks": marks, "compressed": compressed, "volser": volser, "size": size}
+
+
+def kept_end(path: str) -> int:
+    """For logical WORM: how much of a written tape must stay as it is: up to
+    the end of its last data block and the tapemark after it. An append
+    writes over the tapemarks that follow (the second of a double tapemark
+    and the like), and adds after them."""
+    size = os.path.getsize(path)
+    end = 0
+    with open(path, "rb") as f:
+        pos, after_data = 0, False
+        while pos + 6 <= size:
+            f.seek(pos)
+            cur, _prv, f1, _f2 = struct.unpack("<HHBB", f.read(6))
+            if f1 & TAPEMARK:
+                if after_data:
+                    end, after_data = pos + 6, False
+            else:
+                after_data = True
+                end = pos + 6 + cur
+            pos += 6 + cur
+    return end

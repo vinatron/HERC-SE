@@ -17,6 +17,7 @@ import hashlib
 import os
 import re
 import secrets
+import struct
 import subprocess
 import time
 
@@ -193,6 +194,101 @@ class Library:
         self.notify("volume", vols[0])
         return vols
 
+    def expire_tick(self) -> list:
+        """The data of a volume in a scratch category with an expire time is
+        deleted when that time has passed (a new, empty volume)."""
+        out = []
+        now = time.time()
+        for v, r in self.d["volumes"].items():
+            c = self.d["categories"].get(r["category"], {})
+            if not c.get("expire_hours") or not r.get("scratched") or r.get("expired") or r.get("host"):
+                continue
+            if now >= r["scratched"] + c["expire_hours"] * 3600:
+                try:
+                    self.back.invalidate(v, r)
+                    self._init_file(v)
+                except TLError:
+                    continue
+                r.update(expired=now, worm=False, worm_id=None)
+                out.append(v)
+        if out:
+            self.event("info", f"Expired {len(out)} scratch volume(s) ({out[0]}...): their data was deleted")
+            self.save()
+            self.notify("volume", out[0])
+        return out
+
+    def copy_export(self, volsers, user: str = "") -> tuple[str, bytes]:
+        """Copy Export: the volumes, with their categories and constructs, as
+        one archive (manifest.json and VOLSER.het each), to take to another
+        library (copy_import there). The volumes stay here."""
+        import io
+        import json
+        import tarfile
+        vols = self._vols(volsers, "Copy Export")
+        files = [(v, self.export_file(v)) for v in vols]
+        manifest = {"format": "HERC-SE copy export", "library": self.d["name"], "library_id": self.d["library_id"],
+                    "created": time.time(), "by": user, "volumes": [
+                        {"volser": v, **{k: self.d["volumes"][v].get(k) for k in ("category", "media", "created", "worm", *CONSTRUCTS)}}
+                        for v in vols]}
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+            data = json.dumps(manifest, indent=1).encode()
+            ti = tarfile.TarInfo("manifest.json")
+            ti.size = len(data)
+            tar.addfile(ti, io.BytesIO(data))
+            for v, path in files:
+                tar.add(path, arcname=f"{v}.het")
+        self.event("info", f"Copy Export of {len(vols)} volume(s) ({vols[0]}...)", user)
+        self.save()
+        name = f"{self.d['name']}-export-{time.strftime('%Y%m%d-%H%M%S')}.tar.gz"
+        return name, buf.getvalue()
+
+    def copy_import(self, blob: bytes, user: str = "") -> dict:
+        """The volumes of a Copy Export archive, inserted with their
+        categories and constructs (a construct or category this library does
+        not have is left out, or FF00); volumes it has already are skipped."""
+        import io
+        import json
+        import tarfile
+        try:
+            tar = tarfile.open(fileobj=io.BytesIO(blob), mode="r:gz")
+            manifest = json.loads(tar.extractfile("manifest.json").read())
+            assert manifest.get("format") == "HERC-SE copy export"
+        except Exception:       # noqa: BLE001 - not an archive of ours
+            raise TLError("TL0140E", "The file is not a Copy Export archive.")
+        done, skipped = [], []
+        with tar:
+            for m in manifest.get("volumes", []):
+                v = str(m.get("volser", "")).upper()
+                if not VOLSER_RE.match(v) or v in self.d["volumes"]:
+                    skipped.append(v)
+                    continue
+                try:
+                    member = tar.getmember(f"{v}.het")
+                except KeyError:
+                    skipped.append(v)
+                    continue
+                if not member.isfile():
+                    skipped.append(v)
+                    continue
+                tmp = self.vol_file(v) + ".import"
+                with open(tmp, "wb") as f:
+                    f.write(tar.extractfile(member).read())
+                cat = m.get("category") if m.get("category") in self.d["categories"] or m.get("category") in SYSTEM_CATEGORIES else INSERT
+                cons = {k: m.get(k) for k in CONSTRUCTS if m.get(k) and m.get(k) in self.d["constructs"][k]}
+                try:
+                    self.import_volume(tmp, v, cat, cons, user, source=f"Copy Export of {manifest.get('library', '?')}")
+                    if m.get("worm"):
+                        self.d["volumes"][v]["worm"] = True
+                    done.append(v)
+                except TLError:
+                    skipped.append(v)
+                finally:
+                    if os.path.exists(tmp):
+                        os.remove(tmp)
+        self.save()
+        return {"imported": done, "skipped": skipped, "from": manifest.get("library")}
+
     def import_volume(self, path: str, volser: str = "", category: str = INSERT, constructs=None,
                       user: str = "", source: str = "") -> str:
         """A virtual volume made of a tape file (AWS or HET), moved from path
@@ -254,7 +350,7 @@ class Library:
         return {"volser": volser, **v, "size": size or (v.get("tape") or {}).get("size", 0), "category_name": self.category_name(cat),
                 "drive_name": drive_name(v["drive"]) if v.get("drive") is not None else None,
                 "host_name": self.d["hosts"].get(v.get("host") or "", {}).get("name"),
-                "storage": res, "pvol": (v.get("tape") or {}).get("cartridge"),
+                "storage": res, "pvol": (v.get("tape") or {}).get("cartridge"), "held_until": self.held(v) or None,
                 "state": "Mounted" if v.get("host") else ("Damaged" if cat == DAMAGED else res)}
 
     def _vols(self, volsers, what: str) -> list:
@@ -268,11 +364,30 @@ class Library:
             raise TLError("TL0108E", f"{what}: give the volumes.")
         return out
 
+    def held(self, r: dict) -> float:
+        """Until when a volume is held (expire hold of its scratch category), or 0."""
+        c = self.d["categories"].get(r["category"], {})
+        if c.get("expire_hold") and r.get("scratched") and not r.get("expired"):
+            until = r["scratched"] + c["expire_hours"] * 3600
+            return until if until > time.time() else 0
+        return 0
+
+    def _not_held(self, v: str, what: str):
+        until = self.held(self.d["volumes"][v])
+        if until:
+            raise TLError("TL0131E", f"{what}: volume {v} is held until {time.strftime('%Y-%m-%d %H:%M', time.localtime(until))} "
+                                     f"(expire hold of category {self.d['volumes'][v]['category']}).")
+
     def set_category(self, volsers, category: str, user: str = "") -> list:
         category = category.upper()
         self._category(category, "modify")
         vols = self._vols(volsers, "Modify category")
         for v in vols:
+            self._not_held(v, "Modify category")
+        for v in vols:
+            r = self.d["volumes"][v]
+            if self.d["categories"].get(category, {}).get("scratch") and category != r["category"]:
+                r["scratched"], r["expired"] = time.time(), None     # its expire time starts
             self.d["volumes"][v]["category"] = category
         self.event("info", f"Moved {len(vols)} volume(s) ({vols[0]}...) to category {category}", user)
         self.save()
@@ -301,6 +416,7 @@ class Library:
             if r.get("host"):
                 raise TLError("TL0111E", f"Volume {v} is mounted on {self.d['hosts'].get(r['host'], {}).get('name', '?')} "
                                          f"drive {drive_name(r['drive'])}.")
+            self._not_held(v, "Delete")
             if not force and r["category"] != INSERT and not self.d["categories"].get(r["category"], {}).get("scratch"):
                 raise TLError("TL0112E", f"Volume {v} is in category {r['category']} ({self.category_name(r['category'])}), "
                                          "not insert or scratch: its data would be lost. Move it to a scratch category first.")
@@ -329,14 +445,28 @@ class Library:
         if what == "modify" and cat == INSERT:
             raise TLError("TL0203E", "Volumes cannot be moved back to the insert category.")
 
-    def set_category_def(self, cat: str, name: str, scratch: bool, private: str = "") -> list:
+    def set_category_def(self, cat: str, name: str, scratch: bool, private: str = "", expire_hours=0,
+                         expire_hold: bool = False) -> list:
+        """expire_hours (a scratch category): a volume returned to it keeps
+        its data that long, then the data is deleted; with expire_hold it is
+        neither mounted as scratch nor moved nor deleted before."""
         cat = cat.upper()
         if not CAT_RE.match(cat) or not 0x0001 <= int(cat, 16) <= 0xEFFF:
             raise TLError("TL0204E", "A user category is 0001-EFFF.")
         if private and (not CAT_RE.match(private.upper()) or private.upper() == cat):
             raise TLError("TL0205E", "The private category of a scratch category is another category, four hexadecimal digits.")
+        try:
+            hours = float(expire_hours or 0)
+            assert 0 <= hours <= 32767
+        except (TypeError, ValueError, AssertionError):
+            raise TLError("TL0207E", "The expire time is 0-32767 hours.")
+        if (hours or expire_hold) and not scratch:
+            raise TLError("TL0208E", "An expire time and expire hold are for a scratch category.")
+        if expire_hold and not hours:
+            raise TLError("TL0208E", "Expire hold needs an expire time.")
         self.d["categories"][cat] = {"name": (name or "")[:16].upper(), "scratch": bool(scratch),
-                                     **({"private": private.upper()} if scratch and private else {})}
+                                     **({"private": private.upper()} if scratch and private else {}),
+                                     **({"expire_hours": hours, "expire_hold": bool(expire_hold)} if hours else {})}
         self.save()
         self.notify("category", cat)
         return [cat]
@@ -355,7 +485,7 @@ class Library:
 
     # --------------------------------------------------------- constructs
 
-    def set_construct(self, kind: str, name: str, desc: str = "", partition: str = "") -> list:
+    def set_construct(self, kind: str, name: str, desc: str = "", partition: str = "", worm: bool = False) -> list:
         """partition: of a storage class, the tape partition of its volumes
         (CP0: cache only; CP1-CP7: premigrated to the physical library)."""
         if kind not in CONSTRUCTS:
@@ -366,7 +496,10 @@ class Library:
         partition = (partition or "").upper()
         if partition and (kind != "sc" or not re.match(r"^CP[0-7]$", partition)):
             raise TLError("TL0303E", "A storage class's tape partition is CP0 (cache only) to CP7.")
-        self.d["constructs"][kind][name] = {"desc": (desc or "")[:70], **({"partition": partition} if partition else {})}
+        if worm and kind != "dc":
+            raise TLError("TL0304E", "Logical WORM is an attribute of a data class.")
+        self.d["constructs"][kind][name] = {"desc": (desc or "")[:70], **({"partition": partition} if partition else {}),
+                                            **({"worm": True} if worm else {})}
         self.save()
         self.notify("construct", name)
         return [name]
@@ -515,7 +648,7 @@ class Library:
             if not c or not c.get("scratch"):
                 raise TLError("TL0503E", f"Category {cat} is not a scratch category.")
             free = sorted((r.get("last_mounted") or 0, r["created"], v) for v, r in self.d["volumes"].items()
-                          if r["category"] == cat and not r.get("host"))
+                          if r["category"] == cat and not r.get("host") and not self.held(r))
             if not free:
                 raise TLError("TL0504E", f"There is no scratch volume in category {cat}: insert volumes or return "
                                          "volumes to scratch.")
@@ -536,6 +669,10 @@ class Library:
             # does not recall a scratch volume's old data), in the private category
             self.back.invalidate(volser, r)
             self._init_file(volser)
+            # a data class with logical WORM makes the volume WORM from this mount on
+            dc = self.d["constructs"]["dc"].get(r.get("dc") or "", {})
+            r.update(worm=bool(dc.get("worm")), worm_id=secrets.token_hex(8) if dc.get("worm") else None,
+                     scratched=None, expired=None, written=None)
             r["category"] = self.d["categories"][scratch.upper()].get("private") or "000F"
             if r["category"] not in self.d["categories"]:
                 r["category"] = "000F" if "000F" in self.d["categories"] else scratch.upper()
@@ -581,6 +718,20 @@ class Library:
         r = self.d["volumes"].get(volser)
         if not r or r.get("host") != hid:
             raise TLError("TL0509E", f"Volume {volser} is not mounted for this host.")
+        if r.get("worm") and r.get("written"):
+            # logical WORM: what was written stays; data may only be added after it
+            old = self.vol_file(volser)
+            from .tapefile import kept_end
+            try:
+                keep = kept_end(old)
+            except (OSError, struct.error):
+                keep = os.path.getsize(old)
+            if not _starts_with(data_path, old, keep):
+                os.remove(data_path)
+                self.event("error", f"TL0130E Volume {volser} is WORM (logical WORM, data class {r.get('dc')}): what the host "
+                                    "wrote over its data was refused; the volume keeps its data")
+                self.save()
+                return False
         os.replace(data_path, self.vol_file(volser))
         self.back.invalidate(volser, r)         # the tape copy is old now: premigrated again
         r["written"] = time.time()
@@ -808,6 +959,24 @@ def _request(lib: "Library", keywords: list, host: str | None = None) -> list:
     if k == "HELP":
         return head + [f"{a:<8} {b}" for a, b in REQUEST_HELP]
     return head + [f"KEYWORD {k} IS NOT SUPPORTED BY THIS LIBRARY (KEYWORD HELP LISTS THE KEYWORDS)"]
+
+
+def _starts_with(path: str, prefix_path: str, size: int) -> bool:
+    """Whether the file at path begins with the first size bytes of the file
+    at prefix_path (an append to a WORM volume)."""
+    try:
+        if os.path.getsize(path) < size:
+            return False
+        with open(path, "rb") as a, open(prefix_path, "rb") as b:
+            left = size
+            while left > 0:
+                x = b.read(min(1 << 20, left))
+                if not x or a.read(len(x)) != x:
+                    return not x and left == 0
+                left -= len(x)
+            return True
+    except OSError:
+        return False
 
 
 def _ts(t):

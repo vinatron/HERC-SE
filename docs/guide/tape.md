@@ -166,6 +166,34 @@ library (System Programmer):
   writes is not in the library yet); a migrated volume is copied from its
   cartridge.
 
+## Retention: logical WORM, expire hold, Copy Export
+
+* **Logical WORM** is an attribute of a data class (Constructs > Data Classes,
+  Logical WORM). A volume scratch-mounted with that data class becomes a WORM
+  volume with a new WORM identifier. Its first write is kept; a later write
+  that changes any of the data already on it is refused (the volume keeps its
+  old data, an error event TL0130E opens a TSSC service event) and the SE
+  reports the refusal. A write that keeps all the data and adds blocks after
+  it (an append) is accepted. A WORM volume is written again only after a new
+  scratch mount, which gives it a new identifier.
+* **Expire time** of a scratch category (Categories, Expire time in hours):
+  a volume returned to the category keeps its data that long; then the data is
+  deleted and the volume is an empty, standard-labelled one again. Without an
+  expire time the data stays until the volume is scratch-mounted.
+* **Expire hold**: until the expire time passes, the volume is not taken for a
+  scratch mount, moved to another category or deleted (TL0131E): its data
+  cannot be lost or brought back before then. The hold ends on its own when
+  the expire time passes. The Virtual Volumes page shows it (column Expire
+  Hold Until, and Details).
+* **Copy Export** (Virtual Volumes > Actions > Copy Export...) writes the
+  selected volumes, with their categories, constructs and WORM attribute, into
+  one archive (manifest.json and VOLSER.het each) that the browser downloads.
+  The volumes stay in this library. **Copy Export Import...** on another
+  library inserts the archive's volumes: categories and constructs that
+  library does not have are left out (the volume goes to FF00 Insert, or has no
+  construct), volumes it has already, or that are not whole tapes, are
+  skipped. A file that is not such an archive is refused (TL0140E).
+
 ## LIBRARY REQUEST
 
 `LI REQ,library,keyword[,keyword...]` (or `LIBRARY REQUEST`) on a partition's
@@ -320,8 +348,9 @@ give **SE0090I** and **SE0091W**.
 |---|---|
 | TL0001E-TL0011E | Logon, passwords, users and roles, settings |
 | TL0101E-TL0112E | Virtual volumes (VOLSERs, ranges, insert, delete) |
-| TL0201E-TL0206E | Categories |
-| TL0301E-TL0303E | Constructs, the storage class's tape partition |
+| TL0120E-TL0140E | Imported tapes (TL0120E-TL0122E), logical WORM (TL0130E write refused), expire hold (TL0131E), Copy Export (TL0140E) |
+| TL0201E-TL0208E | Categories (TL0207E-TL0208E expire time and hold) |
+| TL0301E-TL0304E | Constructs, the storage class's tape partition, logical WORM (data classes only) |
 | TL0401E-TL0404E | Host attachments |
 | TL0501E-TL0512E | Virtual drives and mounts (TL0502E drive in use, TL0504E no scratch volume, TL0505E volume mounted elsewhere, TL0512E volume file missing) |
 | TL0701E-TL0702E | Library requests |
