@@ -904,8 +904,33 @@ def add_background_arg(ap):
                     help="work area watermark: auto follows the images' architecture mode")
 
 
-def run(app: web.Application, host: str, port: int):
-    web.run_app(app, host=host, port=port, access_log=None)
+def run(app: web.Application, host: str, port: int, ssl_context=None):
+    web.run_app(app, host=host, port=port, access_log=None, ssl_context=ssl_context)
+
+
+def add_tls_args(ap):
+    """--tls, --tls-cert, --tls-key: serve HTTPS (storage and tape consoles)."""
+    ap.add_argument("--tls", action="store_true", help="serve HTTPS, with a self-signed certificate made in the data "
+                    "directory unless --tls-cert and --tls-key name one")
+    ap.add_argument("--tls-cert", metavar="FILE", help="the HTTPS certificate (PEM; implies --tls)")
+    ap.add_argument("--tls-key", metavar="FILE", help="its private key (PEM)")
+
+
+def tls_from_args(args, data_dir: str, label: str):
+    """The SSL context the arguments ask for (None: plain HTTP); prints the
+    certificate's fingerprint for the Support Elements that attach."""
+    if not (args.tls or args.tls_cert):
+        return None
+    from . import tls
+    if args.tls_cert:
+        if not args.tls_key:
+            raise SystemExit("--tls-cert needs --tls-key")
+        cert, key = args.tls_cert, args.tls_key
+    else:
+        cert, key = tls.self_signed(data_dir, "https")
+    ctx = tls.server_context(cert, key)
+    print(f"\n  {label}: HTTPS, certificate fingerprint (SHA-256)\n  {tls.fingerprint_of_file(cert)}\n", flush=True)
+    return ctx
 
 
 async def wait_forever():

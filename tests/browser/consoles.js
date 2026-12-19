@@ -32,8 +32,22 @@ run(async (keep) => {
     const text = await p.evaluate(() => document.body.innerText);
     check(`${name}: Tape Libraries lists TL01 communicating`, /TL01[\s\S]*Communicating/.test(text));
     check(`${name}: the partition's drive`, /GUEST\s+0580\s+VTD000/.test(text));
+    if (url === SE) {
+      await p.click('button:has-text("Export...")');
+      await p.waitForSelector('.window:last-of-type input[maxlength="6"]');
+      await p.fill('.window:last-of-type input[maxlength="6"]', "L00001");
+      await p.click('.window:last-of-type button:has-text("Export")');
+      await p.waitForTimeout(1500);
+      check("SE: Export copies a volume to the Media Library", /L00001 is in the Media Library as L00001\.het/.test(await p.evaluate(() => document.body.innerText)));
+    }
     await p.close();
   }
+  const hp = await logon(b, HMC);
+  await hp.evaluate(() => ioSubsystems());
+  await hp.waitForTimeout(2500);
+  const io = await hp.$eval("#io-tape", (t) => t.innerText);
+  check("HMC: I/O Subsystems lists the tape library and its CPC", /TS7760-\w+[\s\S]*TL01 on 0C0003[\s\S]*Communicating/.test(io), io.slice(0, 200));
+  await hp.close();
   const op = await logon(b, HMC, "OPERATOR");
   const refused = await op.evaluate(async () => (await fetch(`/api/cpcs/${encodeURIComponent(S.cpcs[0].id)}/tape-libraries`)).status);
   check("OPERATOR may not open Tape Libraries", refused === 403, refused);

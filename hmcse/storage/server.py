@@ -34,16 +34,19 @@ import time
 import aiohttp
 from aiohttp import web
 
-from .. import common
+from .. import backup, common
+from ..hercules import end_orphans
 from ..common import BrowserWebSocket, ConfigFile, Hub
 from . import dscli
 from .devices import SHRD_READ, SHRD_START, SHRD_WRITE, DeviceServers
 from .flash import FlashCopy
+from .gmir import GlobalMirror
 from .pprc import RemoteMirror
 from .model import GROUP_NAMES, IOPORTS, MAINFRAME, MODELS, PROFILES, VOLGRP_TYPES, DSError, Storage
 
 CS_COMMANDS = {"mkflash", "rmflash", "resyncflash", "reverseflash", "mkpprcpath", "rmpprcpath", "mkpprc",
-               "pausepprc", "resumepprc", "rmpprc", "failoverpprc"}
+               "pausepprc", "resumepprc", "rmpprc", "failoverpprc", "unfreezeflash", "mksession", "chsession",
+               "rmsession", "mkgmir", "pausegmir", "resumegmir", "rmgmir"}
 
 WEB = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "web")
 SESSION_IDLE = 30 * 60
@@ -58,6 +61,7 @@ class StorageConsole:
         self.devices = DeviceServers(self.storage)
         FlashCopy(self.storage, self.devices)          # copy services (storage.copy)
         RemoteMirror(self.storage, self.devices)       # remote mirror and copy (storage.pprc)
+        GlobalMirror(self.storage, self.devices)       # Global Mirror (storage.gmir)
         self.hub = Hub()
         self.sessions: dict[str, dict] = {}
         self.attach_streams: dict[str, set] = {}        # host connection ID -> websockets
@@ -321,6 +325,23 @@ class StorageConsole:
         self.storage.save()
         return web.json_response({"ok": not rc, "rc": rc, "results": out})
 
+    async def import_files(self, request):
+        """The DASD images in the import directory (importvol), for the GUI."""
+        self.require(request, {"admin", "op_storage", "op_volume"})
+        return web.json_response({"folder": self.storage.import_dir, "files": self.storage.import_files()})
+
+    async def backup(self, request):
+        """The console's configuration as a backup (users, hosts and their
+        keys, pools, volume definitions; not the volumes' contents):
+        restored with storage.sh --restore FILE while the console is stopped."""
+        s = self.require(request, {"admin"})
+        blob, _ = backup.make("storage", self.storage.config.data, None, {
+            "by": s["user"], "console_name": self.storage.image_id})
+        self.storage.event("info", f"Configuration backed up by {s['user']}", s["user"])
+        name = f"{self.storage.m['label'].split()[0]}-{time.strftime('%Y%m%d-%H%M%S')}.tar.gz"
+        return web.Response(body=blob, content_type="application/gzip",
+                            headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
     async def settings(self, request):
         s = self.require(request, {"admin"})
         body = await request.json()
@@ -466,6 +487,35 @@ class StorageConsole:
         self.storage.notify("volume", vid)
         return web.json_response({"ok": True})
 
+    async def pprc_cg(self, request):
+        """Global Mirror (from the primary): the secondaries' FlashCopy
+        journals take a consistency group (resyncflash of each B:C)."""
+        hid, h = self._host(request)
+        if PROFILES.get(h["profile"]) != "PPRC":
+            raise web.HTTPForbidden(text=json.dumps({"error": "Not a remote mirror host connection"}),
+                                    content_type="application/json")
+        body = await request.json()
+        rel = self.d.get("flash", {})
+        pairs = []
+        for b in [str(x).upper() for x in body.get("volumes") or []]:
+            if b not in self.d.get("pprc_secondary", {}):
+                return web.json_response({"error": f"Volume {b} is not a Remote Mirror and Copy target"}, status=409)
+            c = [k.split(":")[1] for k, r in rel.items() if k.split(":")[0] == b and r.get("record")]
+            if not c:
+                return web.json_response({"error": f"Volume {b} has no FlashCopy journal (mkflash -record B:C on this "
+                                                   "storage system)"}, status=409)
+            pairs.append((b, c[0]))
+        if not pairs or self.storage.copy is None:
+            return web.json_response({"error": "No volumes, or no copy services"}, status=409)
+        try:
+            await self.storage.copy.resyncflash(pairs, str(body.get("seq") or ""))
+        except DSError as e:
+            return web.json_response({"error": e.text}, status=409)
+        for b, _ in pairs:
+            self.d["pprc_secondary"][b]["last_cg"] = time.time()
+        self.storage.save()
+        return web.json_response({"ok": True, "pairs": [f"{b}:{c}" for b, c in pairs]})
+
     async def attach_tunnel(self, request):
         hid, h = self._host(request)
         ws = web.WebSocketResponse(heartbeat=30, max_msg_size=1 << 22)
@@ -514,7 +564,7 @@ class StorageConsole:
                         task = asyncio.create_task(down())
                     elif dev != vid or vid not in self.storage.host_volumes(hid):
                         return ws
-                    if vid in self.devices.frozen:
+                    if self.devices.is_frozen(vid):
                         # a copy service is freezing the volume: send what is
                         # held so far, and the rest once it is thawed
                         if out:
@@ -522,7 +572,7 @@ class StorageConsole:
                             writer.write(out)
                             await writer.drain()
                             out = bytearray()
-                        await self.devices.thawed.wait()
+                        await self.devices.wait_thawed(vid)
                     if cmd == SHRD_WRITE and self.storage.pprc.mirrored(vid):
                         # remote mirror: the secondary gets the host's write
                         # (Metro Mirror: before the primary does)
@@ -569,13 +619,25 @@ class StorageConsole:
         return web.FileResponse(os.path.join(WEB, gui, "index.html"))
 
     async def startup(self, app):
+        for pid, cfg in end_orphans(os.path.join(self.storage.data_dir, "servers")):
+            self.storage.event("warning", f"The device server {os.path.basename(os.path.dirname(cfg))} (pid {pid}) was still "
+                                          "running from a storage console that stopped without shutting down; it was ended")
         await self.devices.start()
         await self.storage.pprc.start()
+        await self.storage.gmir.start()
         if not self.d.get("admin_changed"):
             print(f"\n  {self.storage.m['label']} storage console: log on as admin (password admin) and enter setup key "
                   f"{common.SETUP_KEY}\n", flush=True)
 
+    async def shutdown(self, app):
+        """First, before the server waits for open connections to end: the
+        device servers must not outlive the console."""
+        await self.storage.gmir.stop()
+        await self.storage.pprc.stop()
+        await self.devices.stop()
+
     async def cleanup(self, app):
+        await self.storage.gmir.stop()
         await self.storage.pprc.stop()
         await self.devices.stop()
 
@@ -594,6 +656,8 @@ class StorageConsole:
         r.add_post("/api/dscli", self.run_dscli)
         r.add_get("/api/events", self.events_ws)
         r.add_put("/api/settings", self.settings)
+        r.add_get("/api/backup", self.backup)
+        r.add_get("/api/import", self.import_files)
         r.add_get("/api/hosts/{id}/key", self.host_key)
         r.add_get("/api/attach/info", self.attach_get)
         r.add_get("/api/attach/events", self.attach_events)
@@ -604,7 +668,9 @@ class StorageConsole:
         r.add_post("/api/cs/tasks/{name}/run", self.cs_task_run)
         r.add_put("/api/pprc/{vid}", self.pprc_put)
         r.add_delete("/api/pprc/{vid}", self.pprc_delete)
+        r.add_post("/api/pprc-cg", self.pprc_cg)
         app.on_startup.append(self.startup)
+        app.on_shutdown.append(self.shutdown)
         app.on_cleanup.append(self.cleanup)
         return app
 
@@ -619,12 +685,17 @@ def main():
     ap.add_argument("--model", choices=sorted(MODELS), default=None,
                     help="the storage system model, chosen when it is set up (default ds8884); a configured "
                          "storage system keeps its model")
+    common.add_tls_args(ap)
+    ap.add_argument("--restore", metavar="FILE", help="restore a backup of the console's configuration (GET /api/backup, "
+                    "Settings > Backup) and exit; then start it as usual")
     args = ap.parse_args()
+    if args.restore:
+        sys.exit(backup.restore_cli(args.restore, "storage", args.config, None))
     try:
         sc = StorageConsole(args.config, args.data, args.model)
     except DSError as e:
         raise SystemExit(f"{e.code} {e.text}")
-    common.run(sc.build_app(), args.host, args.port)
+    common.run(sc.build_app(), args.host, args.port, common.tls_from_args(args, args.data, "Storage console"))
 
 
 if __name__ == "__main__":

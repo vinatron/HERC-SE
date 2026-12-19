@@ -592,6 +592,26 @@ keep their data. A volume in a relationship cannot be deleted. The GUI's
 FlashCopy page lists the persistent relationships, and its actions are
 **Resynchronize**, **Reverse** and **Remove relationship**.
 
+### Consistency groups across commands
+
+All the sources of one `mkflash` are copied at one instant. To make copies
+of one instant with several commands (for example of volumes of several
+LSSs, as a DB2 log and its table spaces), use `-freeze`: after its copy, each
+source stays frozen (its hosts' I/O is held, as a DS8000's extended long
+busy holds it) until `unfreezeflash` for its LSS, or until the LSS's
+extended long busy timeout (60 seconds, `showlss` xtndlbztimout) ends it:
+
+```
+dscli> mkflash -freeze 8000:8002
+dscli> mkflash -freeze 8200:8202
+dscli> unfreezeflash 80 82
+CMUC00172I unfreezeflash: FlashCopy consistency group for logical subsystem 80: successfully reset.
+CMUC00172I unfreezeflash: FlashCopy consistency group for logical subsystem 82: successfully reset.
+```
+
+No host could write to 8000 between the two copies, so 8002 and 8202 are of
+one instant. A hold that times out is logged as an event.
+
 `examples/shared-volume-test/mkprog.py` can check a FlashCopy's point in
 time: make write and read programs with two texts (`write:one ... "TEXT
 ONE"`, `write:two ... "TEXT TWO"`); write one to the source, FlashCopy it,
@@ -680,10 +700,61 @@ order), and suspend, resume and remove pairs. On a secondary it can
 **Failover** them.
 
 What is not emulated: failback (`failbackpprc`: after a failover, make new
-pairs in the other direction), Global Mirror sessions, consistency groups
-across pairs (`-consistgrp`), and copy services between LSSs of one storage
+pairs in the other direction), Metro Mirror consistency groups across pairs
+(`-consistgrp`, `freezepprc`), and copy services between LSSs of one storage
 system. Writes made while a pair is suspended are not tracked, so a resume
 copies the whole volume.
+
+### Global Mirror
+
+Global Copy alone leaves the secondaries a little behind and never
+consistent with each other. Global Mirror adds a FlashCopy on the secondary
+storage system (the journal) and makes it hold **consistency groups**:
+copies of all the session's volumes at one instant, a few seconds old.
+
+1. Make Global Copy pairs, A on the primary to B on the secondary
+   (`mkpprc -type gcp`).
+2. **On the secondary**, give each B a journal volume C:
+   `mkflash -record -persist -nocp 9000:9001`.
+3. **On the primary**, put the A volumes of an LSS in a session, and start
+   Global Mirror for it:
+
+   ```
+   dscli> mksession -lss 80 -volume 8000-8003 01
+   CMUC00145I mksession: Session 01 opened successfully.
+   dscli> mkgmir -lss 80 -session 01 -cginterval 30
+   CMUC00162I mkgmir: Global Mirror for session 01 successfully started.
+   ```
+
+Every `-cginterval` seconds (at least 10 in HERC-SE; 0, the default, means
+"as often as possible") the primary forms a consistency group:
+
+1. The session's hosts' I/O is held for a moment.
+2. The writes Global Copy has queued are sent to the secondaries, within
+   the drain time (`-drain`, 30 seconds). Then Global Copy stops sending,
+   and the hosts' I/O is released: their new writes wait in the queue.
+3. The secondary refreshes each journal (`resyncflash B:C`), for all the
+   session's volumes at one point in time.
+4. Global Copy sends again.
+
+| Command | Effect |
+|---|---|
+| `mksession`, `chsession -action add\|remove -volume ...`, `rmsession` | The sessions of an LSS (01-FF) and their volumes; a volume is in one session. |
+| `lssession` | The sessions, their volumes and their pairs' state. |
+| `mkgmir` | Starts Global Mirror; all the session's volumes must be Global Copy primaries. One Global Mirror per storage system. |
+| `showgmir` *LSS* | Its state (Running, Paused), interval and drain time, the time of the last consistency group, the successful and failed ones and why the last one failed, and the FlashCopy sequence number (one per group). |
+| `pausegmir`, `resumegmir`, `rmgmir` | Pause (no more groups; Global Copy goes on), resume, stop. |
+
+A group fails, and is tried again at the next interval, when a pair is not
+active (suspended, or the primary console restarted: resume the pairs), the
+writes are not sent within the drain time, or the secondary cannot refresh
+a journal (a B without a `-record` FlashCopy). The first failure in a row is
+logged as an event.
+
+**After a disaster**, on the secondary: `failoverpprc` makes the B volumes
+usable, and `reverseflash 9000:9001` puts the last consistency group back
+onto B (the pair becomes 9001:9000). In HERC-SE a refresh copies each
+volume in full, so keep the interval long for large volumes.
 
 ## Storage system models: ESS 2105 and RAMAC 2
 
@@ -903,7 +974,8 @@ machine. It works in the three modes of IBM's DSCLI:
 
 | Option | What it is |
 |---|---|
-| `-hmc1` *host*[`:`*port*] | The storage console (port 9970 unless given). |
+| `-hmc1` *host*[`:`*port*] | The storage console (port 9970 unless given); `https://`*host*`:`*port* for a console started with `--tls`. |
+| `-fingerprint` *fp* | For an https:// console: the SHA-256 fingerprint of its certificate, as the console printed it when it started (or `fingerprint:` in the profile). Without it, dscli says which fingerprint the console shows and stops (CMUN00036E); with another one, it refuses to connect. |
 | `-user` *name* | The user ID. |
 | `-passwd` *password* | The password. Without it (and `-pwfile`), dscli asks for it. |
 | `-pwfile` *file* | A file whose first line is the password. It must be readable by its owner only (`chmod 600`), or dscli refuses it. |
@@ -1018,6 +1090,76 @@ mkhostconnect -profile "IBM System z - FICON" -host CPC1 cpc1
 LCU 80's volumes are in pool P0 (even), LCU 81's in P1 (odd). Each base volume
 of LCU 80 gets two aliases, numbered down from 80FF.
 
+## Thin volumes and pool alerts
+
+A volume made with `-sam ese` (extent space-efficient; **Allocation: Thin** in
+Create Volumes) takes extents from its pool as it is written, not when it is
+made: what it takes is what its compressed image file holds, up to its size.
+A pool can so hold more volumes than its extents (overprovisioning); a
+standard volume still needs all its extents when it is made.
+`initckdvol -action releasespace ID` (`initfbvol` for FB; **Release space...**
+in the GUI) gives a thin volume's extents back; as on a DS8000 its data is
+erased, and the volume is empty and usable afterwards (a CKD volume keeps its
+volume serial).
+
+Each pool has a threshold (`chextpool -threshold`, 15% by default): when less
+than that share of its extents is free, the storage console logs
+CMUN02262W, and CMUN02263E when the pool is full (thin volumes cannot get
+more extents); it says so again when the pool is below its threshold. The
+device servers check every 10 seconds, so a thin volume that grows as a host
+writes to it is noticed too.
+
+## Importing a DASD image
+
+*HERC-SE extension (a DS8000 has no such function).* An existing DASD image,
+for example a system residence volume made elsewhere, becomes a storage
+system volume with its contents: copy it to the storage server's import
+directory, `<data>/import`, then
+
+```
+dscli> lsimportfile
+dscli> importvol -extpool P0 -file sysres.cckd -volser SYSRES 8010
+```
+
+or **Volumes > Import volume...** in the GUI. `lsimportfile` lists the files
+there with what each holds. The image's header gives its type and size: CKD
+(3390, 3380; compressed CCKD or not), or FBA (9336; compressed CFBA or not).
+The volume is checked as `mkckdvol` and `mkfbvol` check it (the model's device
+types, 3380 sizes, the pool's storage type and free extents, the LCU), and
+stored compressed in the pool: an uncompressed image is converted with
+Hercules' `ckd2cckd` or `fba2cfba`, a compressed one copied, or moved with
+`-move`. Only files in the import directory can be imported.
+
+## HTTPS
+
+`--tls` serves the console over HTTPS, with a self-signed certificate it makes
+in its data directory (`https-cert.pem`, `https-key.pem`), or with your own:
+`--tls-cert FILE --tls-key FILE`. When it starts it prints the certificate's
+SHA-256 fingerprint. On the SE, give the console's address as `https://host:port`:
+the SE pins the certificate. Leave **Certificate (SHA-256)** blank to take the
+one the console shows (compare it with the one it printed), or give it to have
+any other certificate refused at once. The SE checks the fingerprint on every
+connection; if the console's certificate changes, the SE cannot connect until
+the definition is changed with the new fingerprint. Over HTTPS the attachment
+keys, the logon passwords and the volumes' I/O (through the tunnels) are encrypted.
+
+## Backing up the console
+
+The console's configuration can be backed up: users, pools, volume
+definitions, hosts and their attachment keys (not the volumes' contents,
+which are in the pool directories). **GUI Preferences > Download Backup**
+(Administrator), or `GET /api/backup`, gives a `.tar.gz`. To restore it, stop
+the console and run
+
+```sh
+./storage.sh --restore BACKUP.tar.gz --config ~/.hmcse/storage_config.json
+```
+
+then start it as usual. A backup of another kind of console is refused. The
+backup holds password hashes and attachment keys: keep it as safely as the
+console. A CPC's storage system definitions are in the SE's own Backup
+Critical Data.
+
 ## Messages and limits
 
 ### Where messages appear
@@ -1041,8 +1183,9 @@ of LCU 80 gets two aliases, numbered down from 80FF.
 | CMUN02301-02306 | Volume groups | |
 | CMUN02401-02404 | Host connections and I/O ports | |
 | CMUN03024-03032 | Array sites, arrays and ranks | A rank holding volumes' extents cannot leave its pool. |
-| CMUN03100-03113 | FlashCopy | CMUN03100: the device servers are not running. CMUN03110/03113: see the event log for the shadow file or copy error. |
+| CMUN03100-03114 | FlashCopy | CMUN03100: the device servers are not running. CMUN03110/03113: see the event log for the shadow file or copy error. CMUN03114: unfreezeflash of an LSS that does not exist. |
 | CMUN03200-03220 | Remote mirror and copy | CMUN03201/03203: the remote console's answer, or why it could not be reached. CMUN03206: use the key of a "HERC-SE Remote Mirror" host connection. |
+| CMUN03300-03313 | Global Mirror sessions and masters | CMUN03311: the volume must be a Global Copy primary. CMUN03309: one Global Mirror per storage system. |
 
 ### Messages on the SE
 
@@ -1118,21 +1261,31 @@ variable parts are shown as "...").
 | CMUC00135I | rmuser: User ... successfully deleted. |
 | CMUC00137I | mkflash: FlashCopy pair ...:... successfully created. |
 | CMUC00140I | rmflash: FlashCopy pair ...:... successfully removed. |
+| CMUC00145I | mksession: Session ... opened successfully. |
+| CMUC00146I | rmsession: Session ... closed successfully. |
+| CMUC00147I | chsession: Session ... successfully modified. |
 | CMUC00149I | mkpprcpath: Remote Mirror and Copy path ...:... successfully established. |
 | CMUC00150I | rmpprcpath: Remote Mirror and Copy path ...:... successfully removed. |
 | CMUC00153I | mkpprc: Remote Mirror and Copy volume pair relationship ... successfully created. |
 | CMUC00155I | rmpprc: Remote Mirror and Copy volume pair ... relationship successfully withdrawn. |
 | CMUC00157I | pausepprc: Remote Mirror and Copy volume pair ...:... relationship successfully paused. |
 | CMUC00158I | resumepprc: Remote Mirror and Copy volume pair ... relationship successfully resumed. |
+| CMUC00162I | mkgmir: Global Mirror for session ... successfully started. |
+| CMUC00163I | pausegmir: Global Mirror for session ... successfully paused. |
+| CMUC00164I | resumegmir: Global Mirror for session ... successfully resumed. |
+| CMUC00165I | rmgmir: Global Mirror for session ... successfully stopped. |
 | CMUC00168I | resyncflash: FlashCopy volume pair ...:... successfully resynchronized. |
 | CMUC00169I | reverseflash: FlashCopy volume pair ...:... successfully reversed. |
+| CMUC00172I | unfreezeflash: FlashCopy consistency group for logical subsystem ...: successfully reset. |
 | CMUC00196I | failoverpprc: Remote Mirror and Copy pair ...:... successfully reversed. |
+| CMUC00260I | importvol: ... volume ... successfully imported from ... (...). |
+| CMUC00340I | ...: Space of volume ... successfully released. |
 | CMUN00001E | The command line could not be read: ... |
 | CMUN00002E | help: ... is not a DSCLI command. <br> ...: Unknown command. Enter help for the list of commands. |
 | CMUN00010E | ...: The dash (-) cannot be used in interactive mode. |
-| CMUN00011E | dscli: ... needs a value. <br> chsi: Give -name or -desc. <br> chuser: Give the user name. (and 22 more) |
-| CMUN00012E | Invalid ... range ... <br> mkaliasvol: -qty is 1-255. <br> chfbvol: -cap is the new size. (and 27 more) |
-| CMUN00013E | chlcu: -lcutype is ... <br> mklcu: -lcutype is ... <br> mkvolgrp: -type is ... (and 16 more) |
+| CMUN00011E | ...: Give the session ID. <br> dscli: ... needs a value. <br> chsi: Give -name or -desc. (and 27 more) |
+| CMUN00012E | Invalid ... range ... <br> mkaliasvol: -qty is 1-255. <br> chfbvol: -cap is the new size. (and 29 more) |
+| CMUN00013E | ...: -... is a number. <br> chlcu: -lcutype is ... <br> mklcu: -lcutype is ... (and 20 more) |
 | CMUN00014E | This storage system (...) has a configuration; its model cannot be changed. |
 | CMUN00015E | ...: the ... has no copy services. <br> mkfbvol: the ... has no FB volumes. |
 | CMUN00018E | Logon failed (HTTP ...). <br> Your user ID has no access. <br> The current password is not correct. (and 1 more) |
@@ -1144,7 +1297,7 @@ variable parts are shown as "...").
 | CMUN00030E | The session ended (logged off after a time without activity); log on again. |
 | CMUN00034E | Unable to connect to the storage management console server ...: ... |
 | CMUN00035E | dscli: cannot read the password file ...: ... <br> dscli: the password file ... may be read by others; make it readable by its owner only (chmod 600). |
-| CMUN00036E | dscli: cannot read the script ...: ... |
+| CMUN00036E | dscli: cannot read the script ...: ... <br> The storage console at ... shows a certificate with SHA-256 fingerprint ... If it is the one the console printed when it started, give it with -fingerprint (or fingerprint: in the profile). |
 | CMUN00037E | dscli: the script stopped at line ...: ... |
 | CMUN00062E | ...: You are not authorized to run this command (groups: ...). |
 | CMUN02005E | ...: Extent pool ... does not exist. |
@@ -1164,14 +1317,14 @@ variable parts are shown as "...").
 | CMUN02203E | ...: LSS ... is a CKD LCU. |
 | CMUN02204E | ...: Address group ... holds CKD LCUs. |
 | CMUN02205E | ...: Volume ... is in an ... LSS, so it needs a rank group ... extent pool; ... is rank group ... |
-| CMUN02206E | ...: The Hercules utility ... is not installed on the storage server. <br> The Hercules utility dasdcopy is not installed on the storage server. <br> ...: The Hercules utility dasdcopy is not installed on the storage server. |
+| CMUN02206E | ...: The Hercules utility ... is not installed on the storage server. <br> The Hercules utility dasdcopy is not installed on the storage server. <br> ...: The Hercules utility dasdcopy is not installed on the storage server. (and 1 more) |
 | CMUN02207E | ...: Volume ... could not be created in ...: ... |
-| CMUN02208E | chckdvol: a 3380 volume has ... cylinders. <br> mkckdvol: a 3380 volume has ... or ... cylinders. |
-| CMUN02209E | mkckdvol: -cap is 1-... cylinders... <br> chckdvol: -cap is at most ... cylinders. |
-| CMUN02210E | chfbvol: Extent pool ... does not have ... more extents. <br> chckdvol: Extent pool ... does not have ... more extents. <br> mkfbvol: Extent pool ... has ... available extents; ... volume(s) need ... (and 1 more) |
+| CMUN02208E | chckdvol: a 3380 volume has ... cylinders. <br> mkckdvol: a 3380 volume has ... or ... cylinders. <br> importvol: a 3380 volume has ... cylinders; ... has ... |
+| CMUN02209E | mkckdvol: -cap is 1-... cylinders... <br> chckdvol: -cap is at most ... cylinders. <br> importvol: ... has ... cylinders; volumes have at most ... |
+| CMUN02210E | chfbvol: Extent pool ... does not have ... more extents. <br> chckdvol: Extent pool ... does not have ... more extents. <br> importvol: Extent pool ... has ... available extents; ... needs ... (and 2 more) |
 | CMUN02211E | mkaliasvol: ... is not a CKD base volume. |
 | CMUN02212E | mkaliasvol: base volume ... and alias ... are in different LCUs. |
-| CMUN02213E | mkaliasvol: the alias volume IDs go past the end of the LCU. |
+| CMUN02213E | importvol: ... has ... blocks; FB volumes have at most ... <br> mkaliasvol: the alias volume IDs go past the end of the LCU. |
 | CMUN02214E | ...: Volume ... does not exist. <br> ...: ... volume ... does not exist. <br> chfbvol: FB volume ... does not exist. (and 3 more) |
 | CMUN02215E | chckdvol: ... is an alias volume. |
 | CMUN02216E | chfbvol: Volume ... cannot be made smaller. <br> chckdvol: Volume ... cannot be made smaller (... cylinders). |
@@ -1180,6 +1333,14 @@ variable parts are shown as "...").
 | CMUN02219E | mkfbvol: an FB volume is up to 16 TiB. <br> mkfbvol: a 9336 volume of the ... is up to ... blocks (9336 model 20). |
 | CMUN02220E | ...: Volume ... is in a Remote Mirror and Copy relationship; remove it with rmpprc first. |
 | CMUN02221E | ...: Volume ... is in FlashCopy relationship ...; remove it with rmflash first. |
+| CMUN02250E | importvol: There is no file ... in the import directory (...). |
+| CMUN02251E | importvol: ...: ... |
+| CMUN02252E | importvol: ... is a ... image; the ... has ... volumes. |
+| CMUN02253E | importvol: ... could not be converted: ... |
+| CMUN02260E | ...: Volume ... is a standard volume: only the space of an extent space-efficient (ESE) volume can be released. |
+| CMUN02261E | ...: Volume ... is in a copy services relationship. |
+| CMUN02262W | Extent pool ... (...) is ...% allocated: less than its threshold of ...% of its extents is free. |
+| CMUN02263E | Extent pool ... (...) is full: ... of ... extents are allocated; space-efficient volumes cannot get more extents. |
 | CMUN02301E | ...: Volume group ... does not exist. |
 | CMUN02302E | ...: Volume ... is a CKD volume; SCSI volume groups hold FB volumes. |
 | CMUN02303E | mkvolgrp: There is already a volume group named ... |
@@ -1213,6 +1374,7 @@ variable parts are shown as "...").
 | CMUN03111E | ...: FlashCopy pair ...:... does not exist. |
 | CMUN03112E | resyncflash: FlashCopy pair ...:... was not made with -record. <br> reverseflash: FlashCopy pair ...:... was not made with -record. |
 | CMUN03113E | Volume ... could not be copied to ...: dasdcopy ended with ... |
+| CMUN03114E | unfreezeflash: LSS ... does not exist. |
 | CMUN03200E | ...: Remote mirror and copy needs the storage console's device servers. |
 | CMUN03201E | The remote storage console answered: ... |
 | CMUN03202E | mkpprcpath: LSS ... does not exist. |
@@ -1234,5 +1396,19 @@ variable parts are shown as "...").
 | CMUN03218E | ...: There is no Remote Mirror and Copy pair ...:... |
 | CMUN03219E | resumepprc: Pair ... is not suspended. |
 | CMUN03220E | failoverpprc: Volume ... is not a Remote Mirror and Copy target. |
+| CMUN03300E | ...: Global Mirror needs the storage console's device servers. |
+| CMUN03301E | ...: LSS ... does not exist. |
+| CMUN03302E | ...: A session ID is 01-FF. |
+| CMUN03303E | ...: Volume ... does not exist or is an alias. |
+| CMUN03304E | ...: Volume ... is not in LSS ... |
+| CMUN03305E | mksession: Session ... of LSS ... already exists. |
+| CMUN03306E | ...: Volume ... is already in session ... of LSS ... |
+| CMUN03307E | ...: Session ... of LSS ... does not exist. |
+| CMUN03308E | rmsession: Global Mirror is running for session ...: rmgmir first. |
+| CMUN03309E | mkgmir: Global Mirror is already running for session ...: one master per storage image. |
+| CMUN03310E | mkgmir: Session ... has no volumes. |
+| CMUN03311E | mkgmir: Volume ... is not the primary of a Global Copy pair. |
+| CMUN03312E | mkgmir: -cginterval is 0-65535, -drain 1-65535 and -coordinate 0-65535. |
+| CMUN03313E | ...: Global Mirror is not running for session ... <br> showgmir: Global Mirror is not running on LSS ... |
 
 <!-- messages:end -->

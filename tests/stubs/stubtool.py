@@ -26,7 +26,7 @@ elif tool in ("dasdinit", "dasdinit64"):
     with open(path, "wb") as f:
         f.write(b"STUB-DASD " + " ".join(args[1:]).encode() + b"\n")
 elif tool in ("dasdcopy", "dasdcopy64"):
-    shutil.copyfile(args[0], args[1])
+    shutil.copyfile(args[-2], args[-1])     # after -cyls N or -blks N
 else:
     sys.exit(f"stubtool: unknown tool {tool}")
 print(f"HHC02499I {VERSION}: {' '.join(sys.argv[1:])}")

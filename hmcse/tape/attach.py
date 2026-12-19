@@ -33,6 +33,8 @@ import time
 import aiohttp
 from aiohttp import web
 
+from .. import tls
+
 
 NAME_RE = re.compile(r"^[A-Z0-9][A-Z0-9_-]{0,7}$")
 FILE_RE = re.compile(r"^tl:([A-Za-z0-9][A-Za-z0-9_-]{0,7})/(?:VTD)?([0-9A-Fa-f]{1,3})$")
@@ -95,9 +97,33 @@ class TapeLibraries:
 
     async def start(self):
         self.http = aiohttp.ClientSession()
+        self._recover()
         for name in list(self.cfg):
             self._start_one(name)
         self.watcher = asyncio.create_task(self._watch())
+
+    def _recover(self):
+        """At start: what the last run held is given back. Its records are
+        marked; the watcher gives each back once its library is reachable
+        (uploaded when it was written). A partition running now was started
+        after that run ended, so it does not have the volume loaded. Copies
+        of volumes that no record names (an interrupted download) go."""
+        for m in self.mounts.values():
+            m["recover"] = True
+        if self.mounts:
+            self.se.config.save()
+            self.se.console.log_event("SE", f"Tape libraries: {len(self.mounts)} volume(s) were mounted when the Support "
+                                            "Element stopped; they are given back to their libraries")
+        kept = {m.get("path") for m in self.mounts.values()}
+        root = os.path.join(self.se.data_dir, "tapecache")
+        for lib in (os.listdir(root) if os.path.isdir(root) else []):
+            for f in os.listdir(os.path.join(root, lib)):
+                path = os.path.join(root, lib, f)
+                if path not in kept and os.path.isfile(path):
+                    try:
+                        os.remove(path)
+                    except OSError:
+                        pass
 
     async def stop(self):
         """After the images are deactivated: give back every volume held."""
@@ -112,6 +138,16 @@ class TapeLibraries:
         self.tasks.clear()
         if self.http:
             await self.http.close()
+
+    def reload(self):
+        """After the definitions were replaced (Restore Critical Data): the
+        connections follow them."""
+        for name in list(self.tasks):
+            if name not in self.cfg:
+                self.tasks.pop(name).cancel()
+                self.state.pop(name, None)
+        for name in list(self.cfg):
+            self._start_one(name)
 
     def _start_one(self, name: str):
         self.state.setdefault(name, {"connected": False, "info": None, "error": "", "since": None})
@@ -130,7 +166,7 @@ class TapeLibraries:
             c, st = self.cfg[name], self.state[name]
             try:
                 url = re.sub(r"^http", "ws", c["url"].rstrip("/")) + "/api/attach/events"
-                async with self.http.ws_connect(url, headers=self._headers(c), heartbeat=30) as ws:
+                async with self.http.ws_connect(url, headers=self._headers(c), heartbeat=30, ssl=tls.client_ssl(c)) as ws:
                     delay = 2
                     async for msg in ws:
                         if msg.type != aiohttp.WSMsgType.TEXT:
@@ -162,7 +198,7 @@ class TapeLibraries:
 
     async def _call(self, name: str, method: str, path: str, **kw):
         c = self.cfg[name]
-        async with self.http.request(method, c["url"].rstrip("/") + path, headers=self._headers(c),
+        async with self.http.request(method, c["url"].rstrip("/") + path, headers=self._headers(c), ssl=tls.client_ssl(c),
                                      timeout=aiohttp.ClientTimeout(total=600), **kw) as r:
             if r.content_type == "application/json":
                 body = await r.json()
@@ -200,8 +236,10 @@ class TapeLibraries:
             if name not in self.cfg:
                 problems.append(f"Device {devnum}: there is no tape library {name} (Tape Libraries task); the device is not defined")
                 continue
-            if devtype not in TAPE_TYPES or drive > 0xFF:
-                problems.append(f"Device {devnum}: a tape library drive is a 3490 device, VTD000-VTD0FF; the device is not defined")
+            dev, drives = self.drive_type(name)
+            if devtype not in TAPE_TYPES or (dev and devtype != dev) or drive >= drives:
+                problems.append(f"Device {devnum}: a drive of tape library {name} is a {dev or '3490'} device, "
+                                f"{vtd(0)}-{vtd(drives - 1)}; the device is not defined")
                 continue
             binds[devnum.zfill(4)] = (name, drive, "file")
             if not self.state.get(name, {}).get("connected"):
@@ -219,13 +257,20 @@ class TapeLibraries:
         anyc = [n for n, c in sorted(self.cfg.items()) if not c.get("chpids")]
         return anyc[0] if len(anyc) == 1 else None
 
+    def drive_type(self, name: str) -> tuple:
+        """A library's drive device type (3490, or 3480 for a 3480 subsystem)
+        and number of drives, as its console says (none known yet: any
+        tape type, 256 drives)."""
+        i = self.state.get(name, {}).get("info") or {}
+        return i.get("device"), int(i.get("drives") or 256)
+
     def iocp_resolver(self, cfg: dict, image: str):
-        """For iocp.partition_devices: a tape device on a 3490 control unit of a tape library."""
+        """For iocp.partition_devices: a tape device on a 3490 (or 3480) control unit of a tape library."""
         self.bindings.setdefault(image, {})
 
         def resolve(d, devtype):
             cu = cfg["cus"].get(d["cus"][0], {})
-            if cu.get("unit") != "3490":
+            if cu.get("unit") not in ("3490", "3480"):
                 return None
             name = None
             for key in cu["paths"]:
@@ -234,13 +279,17 @@ class TapeLibraries:
                     break
             if not name:
                 return None         # an ordinary 3490 drive (device map file, or no tape)
+            dev, drives = self.drive_type(name)
+            if dev and cu.get("unit") != dev:
+                return None, (f"Device {d['devnum']}: tape library {name} has {dev} drives, not {cu.get('unit')}; "
+                              "the device is not defined")
             try:
                 drive = int(cu.get("cuadd") or "0", 16) * 16 + int(d["unitadd"], 16)
             except ValueError:
                 return None, f"Device {d['devnum']}: CUADD/UNITADD do not name a virtual drive"
-            if drive > 0xFF:
-                return None, (f"Device {d['devnum']}: CUADD {cu.get('cuadd')} UNITADD {d['unitadd']} is past VTD0FF; "
-                              "the device is not defined")
+            if drive >= drives:
+                return None, (f"Device {d['devnum']}: CUADD {cu.get('cuadd')} UNITADD {d['unitadd']} is past "
+                              f"{vtd(drives - 1)}, the last drive of tape library {name}; the device is not defined")
             self.bindings[image][d["devnum"]] = (name, drive, "iocp")
             return self._statement(image, d["devnum"], devtype, name, drive), None
         return resolve
@@ -263,10 +312,29 @@ class TapeLibraries:
             key = f"{name}/{drive}"
             if key in self.mounts:
                 raise RuntimeError(f"{vtd(drive)} of {name} has {self.mounts[key]['volser']} mounted; unload it first")
-            r = await self._call(name, "POST", "/api/attach/mount",
-                                 json={"drive": drive, **({"volser": volser.upper()} if volser else {"scratch": scratch or "0002"})})
-            v = r["volume"]["volser"]
-            await self._load(img, devnum, name, drive, v, user, scratch=bool(not volser))
+            # recorded before the library mounts it: a Support Element that stops
+            # now gives it back when it starts again (_recover)
+            self.mounts[key] = {"pending": True, "volser": volser.upper() or None, "image": img.name, "devnum": devnum,
+                                "since": time.time()}
+            self.se.config.save()
+            try:
+                r = await self._call(name, "POST", "/api/attach/mount",
+                                     json={"drive": drive, **({"volser": volser.upper()} if volser else {"scratch": scratch or "0002"})})
+                if r.get("pending"):
+                    # a manual tape subsystem: the request waits for its operator;
+                    # the mount made at its console is loaded then (_on_event)
+                    self.mounts.pop(key, None)
+                    self.se.config.save()
+                    return {"pending": True, "volser": r.get("volser") or volser.upper() or "SCRTCH", "drive": vtd(drive),
+                            "library": name}
+                v = r["volume"]["volser"]
+                self.mounts[key]["volser"] = v
+                await self._load(img, devnum, name, drive, v, user, scratch=bool(not volser))
+            except BaseException:
+                if self.mounts.get(key, {}).get("pending"):
+                    self.mounts.pop(key, None)
+                    self.se.config.save()
+                raise
             return {"volser": v, "drive": vtd(drive), "library": name}
 
     async def _load(self, img, devnum, name, drive, volser, user, scratch=False):
@@ -330,11 +398,21 @@ class TapeLibraries:
             return
         if not self.state.get(name, {}).get("connected"):
             return          # try again when the library is back
+        if m.get("pending") and not m.get("volser"):
+            # a scratch mount the library may have made: the volume its drive has for this CPC
+            there = {x["drive"]: x["volume"] for x in (self.state[name].get("info") or {}).get("mounted", [])}
+            m["volser"] = there.get(drive)
+            if not m["volser"]:
+                self.mounts.pop(key, None)
+                self.se.config.save()
+                return
+        refused = False
         try:
-            written = os.path.isfile(m["path"]) and _sha(m["path"]) != m["sha"]
+            written = bool(m.get("path")) and os.path.isfile(m["path"]) and _sha(m["path"]) != m.get("sha")
             if written:
                 with open(m["path"], "rb") as f:
-                    await self._call(name, "PUT", f"/api/attach/volume/{m['volser']}", data=f.read())
+                    r = await self._call(name, "PUT", f"/api/attach/volume/{m['volser']}", data=f.read())
+                refused = isinstance(r, dict) and bool(r.get("worm_refused"))
             await self._call(name, "POST", "/api/attach/demount", json={"drive": drive, "volser": m["volser"]})
         except Exception as e:      # noqa: BLE001 - try again at the next sweep
             self.se.console.log_event("SE", f"Tape library {name}: volume {m['volser']} could not be given back yet: {e}")
@@ -342,11 +420,14 @@ class TapeLibraries:
         self.mounts.pop(key, None)
         self.se.config.save()
         try:
-            os.remove(m["path"])
+            os.remove(m.get("path") or "")
         except OSError:
             pass
         self.se.console.log_event("SE", f"Tape library {name}: volume {m['volser']} demounted from {vtd(drive)} ({why}"
                                         + (", written" if written else "") + ")")
+        if refused:
+            self.se.console.log_event("SE", f"Tape library {name}: volume {m['volser']} is a WORM volume: the library refused "
+                                            "what was written over its data (TL0130E) and kept the volume as it was")
         await self.se._emit({"type": "tape_libraries"})
 
     @property
@@ -424,6 +505,10 @@ class TapeLibraries:
             try:
                 r = await self.mount(img, devnum, "" if scratch else volser, self.automount["scratch"] if scratch else "",
                                      "Automatic mount")
+                if r.get("pending"):
+                    await img._hw("SE0092I", f"Tape library {r['library']}: the {msgid} mount request for {r['volser']} on "
+                                             f"{devnum} ({r['drive']}) waits for the operator at the library's console")
+                    return
                 await img._hw("SE0090I", f"Tape library {r['library']}: volume {r['volser']} mounted on {devnum} "
                                          f"({r['drive']}) for the operating system's {msgid} request"
                                          + (f" (scratch, category {self.automount['scratch']})" if scratch else ""))
@@ -462,7 +547,11 @@ class TapeLibraries:
         """Give back the volumes whose drive was unloaded or whose partition ended."""
         for key, m in list(self.mounts.items()):
             img = self.se.images.get(m.get("image") or "")
-            if final or not img or not img.running or img.state == "deactivating":
+            if m.get("recover"):
+                await self._give_back(key, "mounted when the Support Element stopped")
+            elif m.get("pending"):
+                continue                        # a mount in progress
+            elif final or not img or not img.running or img.state == "deactivating":
                 await self._give_back(key, "partition deactivated" if not final else "Support Element stopping")
             elif m.get("closed"):
                 await self._give_back(key, "unloaded")
@@ -490,8 +579,8 @@ class TapeLibraries:
         there = {m["drive"]: m["volume"] for m in view.get("mounted", [])}
         async with self.lock:
             for key, m in list(self.mounts.items()):
-                if key.split("/")[0] != name:
-                    continue
+                if key.split("/")[0] != name or m.get("recover") or m.get("pending"):
+                    continue            # given back by the watcher, or a mount in progress
                 drive = int(key.split("/")[1])
                 if there.get(drive) != m["volser"]:
                     # unmounted at the library: unload the drive and drop the copy
@@ -505,7 +594,7 @@ class TapeLibraries:
                     self.mounts.pop(key, None)
                     self.se.config.save()
                     try:
-                        os.remove(m["path"])
+                        os.remove(m.get("path") or "")
                     except OSError:
                         pass
                     self.se.console.log_event("SE", f"Tape library {name}: volume {m['volser']} was unmounted at the "
@@ -533,7 +622,8 @@ class TapeLibraries:
             mine = [dict(drive=vtd(int(k.split("/")[1])), **{x: m[x] for x in ("volser", "image", "devnum", "since")})
                     for k, m in sorted(self.mounts.items()) if k.split("/")[0] == name]
             drives = sorted({(img, dv, vtd(b[1])) for img, bs in self.bindings.items() for dv, b in bs.items() if b[0] == name})
-            out.append({"automount": self.automount, "name": name, "url": c["url"], "chpids": c.get("chpids", []), "connected": bool(st.get("connected")),
+            out.append({"automount": self.automount, "name": name, "url": c["url"], "fingerprint": c.get("fingerprint", ""),
+                        "chpids": c.get("chpids", []), "connected": bool(st.get("connected")),
                         "error": st.get("error", ""), "since": st.get("since"), "library": i.get("library"),
                         "library_id": i.get("library_id"), "mtm": i.get("mtm"), "host": i.get("host"),
                         "categories": i.get("categories", {}), "volumes": i.get("volumes"), "mounted": mine,
@@ -565,7 +655,8 @@ class TapeLibraries:
         old = self.cfg.get(name, {})
         url = str(body.get("url") or old.get("url") or "").strip().rstrip("/")
         if not re.match(r"^https?://[^\s/]+(:\d+)?$", url):
-            return web.json_response({"error": "Give the tape library console's address as http://host:port"}, status=400)
+            return web.json_response({"error": "Give the tape library console's address as http://host:port "
+                                               "or https://host:port"}, status=400)
         key = str(body.get("key") or "").strip() or old.get("key", "")
         if not key:
             return web.json_response({"error": "Give the host attachment's key"}, status=400)
@@ -577,7 +668,16 @@ class TapeLibraries:
                 return web.json_response({"error": f"{ch} is not a CHPID (two hexadecimal digits)"}, status=400)
             chpids.append(ch.zfill(2))
         try:
+            # an https:// console's certificate is pinned: given, kept, or seen now
+            fp = await tls.pin(url, str(body.get("fingerprint") or ""), old)
+        except ValueError as e:
+            return web.json_response({"error": str(e)}, status=400)
+        except (OSError, asyncio.TimeoutError) as e:
+            return web.json_response({"error": f"Could not reach the tape library console at {url}: {e or type(e).__name__}"},
+                                     status=400)
+        try:
             async with self.http.get(url + "/api/attach/info", headers={"Authorization": f"Bearer {key}"},
+                                     ssl=tls.client_ssl({"url": url, "fingerprint": fp}),
                                      timeout=aiohttp.ClientTimeout(total=15)) as r:
                 if r.status == 401:
                     return web.json_response({"error": "The tape library refused the attachment key"}, status=400)
@@ -591,12 +691,13 @@ class TapeLibraries:
             if other != name and set(chpids) & set(c.get("chpids", [])):
                 return web.json_response({"error": f"CHPID {sorted(set(chpids) & set(c.get('chpids', [])))[0]} is "
                                                    f"already cabled to tape library {other}"}, status=400)
-        self.cfg[name] = {"url": url, "key": key, "chpids": sorted(set(chpids))}
+        self.cfg[name] = {"url": url, "key": key, "chpids": sorted(set(chpids)), **({"fingerprint": fp} if fp else {})}
         self.se.config.save()
         self._start_one(name)
         self.se.console.log_event(user, f"{'Changed' if old else 'Defined'} tape library {name} ({info.get('library')}, {url})")
         await self.se._emit({"type": "tape_libraries"})
-        return web.json_response({"ok": True, "library": info.get("library"), "library_id": info.get("library_id")})
+        return web.json_response({"ok": True, "library": info.get("library"), "library_id": info.get("library_id"),
+                                  **({"fingerprint": fp} if fp else {})})
 
     async def delete(self, request):
         user = self._check(request, "tape_libraries_change")
@@ -657,6 +758,66 @@ class TapeLibraries:
             return web.json_response({"error": str(e)}, status=409)
         return web.json_response({"lines": lines})
 
+    async def import_api(self, request):
+        """Tape Libraries > Import: a tape file of the CPC's Media Library
+        becomes a virtual volume of the library (copied; its VOLSER the one
+        given or its VOL1 label's)."""
+        user = self._check(request, "tape_libraries_change")
+        name = request.match_info["name"].upper()
+        if name not in self.cfg or not self.state.get(name, {}).get("connected"):
+            return web.json_response({"error": f"Tape library {name} is not reachable"}, status=409)
+        body = await request.json()
+        file = str(body.get("file", ""))
+        path = self.se.media.path(file)
+        if not os.path.isfile(path):
+            return web.json_response({"error": f"There is no file {file} in the Media Library"}, status=404)
+        q = {"volser": str(body.get("volser", "")).strip().upper(), "category": str(body.get("category", "")).strip().upper(),
+             "source": f"{self.se.cpc.get('name')} Media Library {file}"}
+        try:
+            with open(path, "rb") as f:
+                r = await self._call(name, "PUT", "/api/attach/import", params=q, data=f)
+        except RuntimeError as e:
+            return web.json_response({"error": str(e)}, status=400)
+        v = r["volume"]
+        self.se.console.log_event(user, f"Tape library {name}: Media Library file {file} imported as volume {v['volser']} "
+                                        f"(category {v['category']})")
+        await self.se._emit({"type": "tape_libraries"})
+        return web.json_response({"ok": True, "volser": v["volser"], "category": v["category"]})
+
+    async def export_api(self, request):
+        """Tape Libraries > Export: a copy of a virtual volume in the CPC's
+        Media Library (a new file; the volume stays in the library)."""
+        user = self._check(request, "tape_libraries_change")
+        name = request.match_info["name"].upper()
+        if name not in self.cfg or not self.state.get(name, {}).get("connected"):
+            return web.json_response({"error": f"Tape library {name} is not reachable"}, status=409)
+        body = await request.json()
+        volser = str(body.get("volser", "")).strip().upper()
+        file = str(body.get("file") or f"{volser}.het")
+        path = self.se.media.path(file)
+        if os.path.exists(path):
+            return web.json_response({"error": f"The Media Library has a file {file} already"}, status=409)
+        tmp = path + ".part"
+        try:
+            c = self.cfg[name]
+            async with self.http.get(c["url"].rstrip("/") + f"/api/attach/export/{volser}", headers=self._headers(c),
+                                     ssl=tls.client_ssl(c), timeout=aiohttp.ClientTimeout(total=3600)) as r:
+                if r.status >= 400:
+                    body = await r.json(content_type=None)
+                    return web.json_response({"error": body.get("error", f"HTTP {r.status}")}, status=r.status)
+                with open(tmp, "wb") as f:
+                    async for chunk in r.content.iter_chunked(1 << 20):
+                        f.write(chunk)
+            os.replace(tmp, path)
+        except (aiohttp.ClientError, OSError) as e:
+            return web.json_response({"error": f"Volume {volser} could not be copied: {e}"}, status=502)
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        self.se.console.log_event(user, f"Tape library {name}: volume {volser} copied to the Media Library as {file}")
+        await self.se._emit({"type": "media"})
+        return web.json_response({"ok": True, "file": file, "size": os.path.getsize(path)})
+
     async def automount_get(self, request):
         self._check(request, "tape_libraries")
         return web.json_response(self.automount)
@@ -681,5 +842,7 @@ class TapeLibraries:
         r.add_post("/api/cpcs/{cpc}/tape-libraries-mount", self.mount_api)
         r.add_get("/api/cpcs/{cpc}/tape-libraries/{name}/volumes", self.volumes_api)
         r.add_post("/api/cpcs/{cpc}/tape-libraries/{name}/request", self.request_api)
+        r.add_post("/api/cpcs/{cpc}/tape-libraries/{name}/import", self.import_api)
+        r.add_post("/api/cpcs/{cpc}/tape-libraries/{name}/export", self.export_api)
         r.add_get("/api/cpcs/{cpc}/tape-automount", self.automount_get)
         r.add_put("/api/cpcs/{cpc}/tape-automount", self.automount_put)

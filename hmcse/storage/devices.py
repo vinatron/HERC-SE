@@ -227,6 +227,11 @@ class DeviceServers:
         self.frozen: set = set()
         self.thawed = asyncio.Event()
         self.thawed.set()
+        # Volumes held after a copy service ends (mkflash -freeze, Global
+        # Mirror's consistency group formation): volume -> (owner, until).
+        # Their hosts' requests wait until released or the time is up.
+        self.held: dict[str, tuple] = {}
+        self._wake = asyncio.Event()
         storage.listeners.append(self._changed)
 
     def lsss(self) -> list:
@@ -281,6 +286,52 @@ class DeviceServers:
     def thaw(self):
         self.frozen = set()
         self.thawed.set()
+        self._notify()
+
+    def _notify(self):
+        self._wake.set()
+        self._wake = asyncio.Event()
+
+    def hold(self, vids, owner: str, seconds: float):
+        until = time.time() + seconds
+        for v in vids:
+            self.held[v] = (owner, until)
+
+    def release(self, vids=None, owner: str | None = None) -> list:
+        """Release held volumes (all of the owner's, or those given): their ids."""
+        out = [v for v, (o, _) in self.held.items() if (vids is None or v in vids) and (owner is None or o == owner)]
+        for v in out:
+            del self.held[v]
+        if out:
+            self._notify()
+        return sorted(out)
+
+    def expire_holds(self) -> list:
+        """Holds whose time is up end (the volumes' extended long busy
+        timeout): (volume, owner) of each."""
+        now = time.time()
+        out = [(v, o) for v, (o, until) in self.held.items() if now >= until]
+        for v, o in out:
+            del self.held[v]
+        if out:
+            self._notify()
+            for o in sorted({o for _, o in out}):
+                vols = sorted(v for v, x in out if x == o)
+                self.storage.event("warning", f"The consistency group hold of volume(s) {', '.join(vols)} ({o}) timed out; "
+                                              "their hosts' I/O goes on")
+        return out
+
+    def is_frozen(self, vid: str) -> bool:
+        return vid in self.frozen or vid in self.held
+
+    async def wait_thawed(self, vid: str):
+        """Until no copy service freezes or holds vid."""
+        while self.is_frozen(vid):
+            ev = self._wake
+            try:
+                await asyncio.wait_for(ev.wait(), 1)
+            except asyncio.TimeoutError:
+                self.expire_holds()
 
     def server_of(self, vid: str):
         s = self.servers.get(vid[:2])
@@ -299,6 +350,10 @@ class DeviceServers:
             self.samples.append({"t": time.time(), "iops": (ops - last[0]) / 10, "mbps": (b - last[1]) / 10 / 1e6,
                                  "conns": len(self.connections)})
             last = (ops, b)
+            try:
+                self.storage.check_pools()      # written space-efficient volumes take more extents
+            except Exception:       # noqa: BLE001 - the sampler keeps going
+                pass
 
     def status(self) -> list:
         return [{"lss": k, "running": s.running, "port": s.port if s.running else None, "started": s.started,

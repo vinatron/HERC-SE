@@ -52,6 +52,36 @@ their own version under Console Actions → What's New.
 - Physical library behind the cluster (`/library`, a TS4500-style GUI) and the TS7700T back end: cartridges, I/O station, physical drives; volumes of a tape partition are premigrated to cartridges, migrated out of the cache when the partition is full or on request, and recalled on mount; reclamation.
 - `examples/tape-library-test`: a guest program that writes and reads a library volume, and `e2e.py`, an end-to-end check with two CPCs.
 
+### Recovery
+- An SE that stopped without shutting down gives back, when it starts again, the tape library volumes its partitions held (uploaded when they were written), also one whose mount was not finished, and deletes copies that no mount names.
+- An SE, a storage console and an HMC end, when they start, the Hercules processes a run of theirs left when it stopped without shutting down (partitions, device servers, the Shared DASD Server): nothing could control them, and they kept their ports and files.
+- The storage console and the HMC stop their Hercules processes first when they shut down, before they wait for open connections, so a service manager's time limit does not leave them running.
+
+### HMC
+- I/O Subsystems (HMC Console Actions): the storage systems and tape libraries of all CPCs, one row each with the CPCs attached to it and their state.
+
+### Tape library
+- Grid (HERC-SE extension): tape library consoles join a grid (Grid Summary > Join Grid, the other cluster's grid key) and share the composite library ID, categories, constructs and volumes. A management class's copy mode (RUN, DEFERRED, NOCOPY) says when a volume's data is copied; a cluster takes ownership of a volume before it mounts it, and with Ownership Takeover Mode when the owner is gone. LI REQ STATUS,GRID and the RESTful API list the clusters.
+- Older models (`tape.sh --model`): an IBM 3494 with a Virtual Tape Server B20 (S/390 era: 128 virtual 3490E drives, categories and constructs) and a manual IBM 3480 Magnetic Tape Subsystem (S/370 era: 8 3480 drives; a host's mount request waits for the operator on the Tape Drives page, SE0092I). The Management Interface shows each model's name and pages; the SE checks its drives' device type and number.
+- Tape Libraries > Import... and Export...: a Media Library tape file (AWS or HET, checked block by block; VOLSER from its VOL1 label) becomes a virtual volume, and a virtual volume is copied into the Media Library.
+- TS7700 RESTful API: POST /api/v1/token (user ID and password, or renew), then GET clusters, categories, virtualVolumes, virtualDrives, storageGroups, managementClasses, storageClasses, dataClasses and events, with filters, sort, limit/offset and CSV; GET /api/docs for the description document.
+- Logical WORM (a data class attribute): a volume scratch-mounted with it keeps its first write; a write that changes that data is refused (TL0130E), an append is accepted. Scratch categories take an expire time (the data of a returned volume is kept that long, then deleted) and an expire hold (until then the volume is not mounted, moved or deleted). Copy Export of selected volumes into one archive, with their categories and constructs, and Copy Export Import on another library.
+
+### Storage system
+- FlashCopy consistency groups across commands: `mkflash -freeze` keeps the sources' hosts' I/O held until `unfreezeflash LSS` (or the 60-second extended long busy timeout).
+- Global Mirror: sessions (`mksession`, `chsession`, `rmsession`, `lssession`) and `mkgmir`, `showgmir`, `pausegmir`, `resumegmir`, `rmgmir`. Consistency groups of Global Copy pairs on the secondaries' FlashCopy journals, the hosts held only while the queued writes are sent.
+- Thin volumes: `-sam ese` volumes take extents as they are written (a pool can be overprovisioned); `initckdvol` / `initfbvol -action releasespace` gives their extents back (their data is erased); Allocation: Thin and Release space... in the DS8884 GUI. Pools alert when their use crosses the threshold (CMUN02262W) and when full (CMUN02263E).
+- Volumes made of existing DASD images (HERC-SE extension): `lsimportfile` and `importvol -extpool P -file NAME [-volser V] [-move] ID`, and Volumes > Import volume... in the DS8884 GUI. CKD (3390, 3380) and FBA images, compressed or not, from the storage server's import directory; type and size from the image's header; stored compressed.
+
+### HTTPS
+- The `dscli` program connects to an https:// storage console by the certificate's SHA-256 fingerprint (`-fingerprint`, or `fingerprint:` in the profile); without one it shows the console's fingerprint and stops.
+- Docker lab: `x-tls: "1"` in `container/compose.yaml` makes the storage and tape library consoles serve HTTPS, and the setup service defines them on the SEs at https:// addresses (the SEs pin the certificates); `x-tape-model` chooses the tape library's model.
+- The storage and tape library consoles serve HTTPS with `--tls` (a self-signed certificate made in the data directory) or `--tls-cert` / `--tls-key`, and print the certificate's SHA-256 fingerprint. An SE attaching to them at an https:// address pins the certificate (given in the new Certificate field, or the one the console shows) and refuses another one; the storage volumes' tunnels use wss://.
+
+### Backups
+- Backup Critical Data of an SE holds its storage system and tape library definitions; the tape volumes its partitions hold are left out (they are state), and a restore keeps the SE's current ones. After a restore the SE connects to the restored storage systems and tape libraries at once.
+- The tape library console (Cluster Settings > Download Backup) and the storage console (GUI Preferences > Download Backup) back up their own configuration; `tape.sh --restore FILE` and `storage.sh --restore FILE` restore it.
+
 ### Tests
 - A test suite in `tests/` (`python3 -m pytest`): a fast tier that needs no Hercules, a browser tier (Playwright) and a tier that runs guest programs on Hercules; GitHub Actions runs the first two on every push and pull request, and all three nightly. With `FERRITE_SE_URL` set it also tests the HMC with a Ferrite SE.
 

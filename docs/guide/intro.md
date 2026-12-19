@@ -19,7 +19,10 @@ appendices are a reference built from the code itself, so they list every task:
   operations guides, and what it changes in Hercules.
 
 The chapter *DS8884 storage system*, after the README's chapters, describes the
-storage console: its GUI, the DSCLI, attaching CPCs and dynamic I/O.
+storage console: its GUI, the DSCLI, attaching CPCs and dynamic I/O. The
+chapter *TS7700 tape library* describes the tape library console, and *Your
+first lab* walks through the Docker lab with both of them attached to two
+CPCs.
 
 ## Reading the screenshots
 

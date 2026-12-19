@@ -4076,22 +4076,25 @@ async function storageSystemsWindow(sel) {
       const url = h("input", { type: "text", value: x ? x.url : "http://", style: { width: "100%" } });
       const key = h("input", { type: "password", placeholder: x ? "(unchanged)" : "", style: { width: "100%" } });
       const chpids = h("input", { type: "text", value: x ? x.chpids.join(" ") : "", placeholder: "for example 40 41 (blank: any)" });
+      // an https:// console's certificate: blank takes the one it shows (compare it with the one the console printed)
+      const fp = h("input", { type: "text", value: "", placeholder: x && x.fingerprint ? `kept: ${x.fingerprint.slice(0, 23)}...` : "https:// only; blank: the console's own", style: { width: "100%", fontFamily: "monospace" } });
       const err = h("div", { class: "error" });
       const w = WM.create({
-        title: x ? `Change Storage System ${x.name}` : "Add Storage System", width: 580, height: 340, icon: ICONS.storageSys,
+        title: x ? `Change Storage System ${x.name}` : "Add Storage System", width: 580, height: 370, icon: ICONS.storageSys,
         content: (c) => c.append(
           h("p", {}, "The storage console's address, and the attachment key of a host connection for this CPC (the storage system's Hosts page, mkhostconnect, or its console's host or channel attachment panel). The CHPIDs are the channels cabled to it: in IOCP Mode, DASD devices reached over them on its control units (2107 for a DS8884, 2105 for an ESS 2105, 3990 and 6310 for a RAMAC 2) are its volumes (CUADD + UNITADD)."),
           h("div", { class: "form" }, ...field("Name", name, "used in device files: ds8k:NAME/LLVV"), ...field("Storage console", url),
-            ...field("Attachment key", key), ...field("CHPIDs", chpids)),
+            ...field("Attachment key", key), ...field("CHPIDs", chpids), ...field("Certificate (SHA-256)", fp)),
           err, h("div", { style: { flex: 1 } }),
           h("div", { class: "buttons right" }, h("button", { class: "default", onclick: go }, x ? "Change" : "Add"), h("button", { onclick: () => w.close() }, "Cancel"))),
       });
       async function go() {
         err.textContent = "Contacting the storage system...";
         try {
-          const r = await api("PUT", `${path}/${encodeURIComponent(name.value.trim().toUpperCase())}`, { url: url.value, key: key.value, chpids: chpids.value });
+          const r = await api("PUT", `${path}/${encodeURIComponent(name.value.trim().toUpperCase())}`, { url: url.value, key: key.value, chpids: chpids.value, fingerprint: fp.value });
           w.close();
-          messageBox(T, `Storage system ${name.value.trim().toUpperCase()} (${r.image_id}) gives this CPC ${r.volumes} volume${r.volumes === 1 ? "" : "s"}. Partitions get them when they are activated.`);
+          messageBox(T, `Storage system ${name.value.trim().toUpperCase()} (${r.image_id}) gives this CPC ${r.volumes} volume${r.volumes === 1 ? "" : "s"}. Partitions get them when they are activated.`
+            + (r.fingerprint ? `\n\nIts certificate is pinned: SHA-256 ${r.fingerprint}. Compare it with the one the storage console printed when it started.` : ""));
           chosen = { name: name.value.trim().toUpperCase() };
           fill();
         } catch (e) { err.textContent = e.message; }
@@ -4122,6 +4125,45 @@ async function storageSystemsWindow(sel) {
 // virtual tape libraries the CPC is attached to (see hmcse/tape/attach.py).
 // Partitions get a library's virtual drives from IOCP (CNTLUNIT UNIT=3490,
 // CUADD on the library's CHPIDs) or profile lines (0580 3490 tl:TL01/VTD000).
+// HMC console action (Hercules extension): the storage systems and tape
+// libraries of all CPCs, one row per subsystem, with the CPCs attached to it.
+async function ioSubsystems() {
+  const T = "I/O Subsystems";
+  const stBody = h("tbody"), tlBody = h("tbody"), notes = h("div", { class: "hint" });
+  const status = (a) => (a.connected ? "Communicating" : `Not communicating${a.error ? `: ${a.error}` : ""}`);
+  const cpcs = (rows) => rows.map((a) => `${a.name} on ${a.cpc}`).join(", ");
+  const fill = async () => {
+    let r;
+    try { r = await api("GET", "/api/io-overview"); } catch (e) { return showError(e.message, T); }
+    stBody.replaceChildren(...(r.storage.length ? r.storage.map((x) => h("tr", {},
+      h("td", {}, x.image_id || "-"), h("td", {}, x.label || "-"), h("td", {}, x.url), h("td", {}, cpcs(x.attached)),
+      h("td", { class: "num" }, String(Math.max(0, ...x.attached.map((a) => a.volumes)))),
+      h("td", {}, x.attached.every((a) => a.connected) ? "Communicating" : x.attached.filter((a) => !a.connected).map((a) => `${a.cpc}: ${status(a)}`).join("; "))))
+      : [h("tr", {}, h("td", { colspan: 6 }, "No CPC has a storage system."))]));
+    tlBody.replaceChildren(...(r.tape.length ? r.tape.map((x) => h("tr", {},
+      h("td", {}, x.library || "-"), h("td", {}, x.library_id || "-"), h("td", {}, x.url), h("td", {}, cpcs(x.attached)),
+      h("td", { class: "num" }, x.scratch == null ? "-" : String(x.scratch)), h("td", { class: "num" }, String(x.attached.reduce((n, a) => n + a.mounted, 0))),
+      h("td", {}, x.attached.every((a) => a.connected) ? "Communicating" : x.attached.filter((a) => !a.connected).map((a) => `${a.cpc}: ${status(a)}`).join("; "))))
+      : [h("tr", {}, h("td", { colspan: 7 }, "No CPC has a tape library."))]));
+    notes.textContent = r.notes.join(" \u2022 ");
+  };
+  const listener = (ev) => { if (["storage_systems", "tape_libraries", "inventory"].includes(ev.type)) fill(); };
+  S.listeners.add(listener);
+  const win = WM.create({
+    title: T, width: 1000, height: 520, icon: ICONS.storageSys, onClose: () => S.listeners.delete(listener),
+    content: (c) => c.append(h("div", { class: "ext-banner" }, "Hercules extension: this task is not in the operations guides."),
+      h("p", { style: { margin: "6px 0 4px" } }, "Storage systems"),
+      h("div", { class: "listbox sunken", style: { height: "150px" } }, h("table", { class: "details", id: "io-storage" },
+        h("thead", {}, h("tr", {}, ...["Storage image", "Model", "Storage console", "Attached CPCs", "Volumes", "Status"].map((t) => h("th", {}, t)))), stBody)),
+      h("p", { style: { margin: "8px 0 4px" } }, "Tape libraries"),
+      h("div", { class: "listbox sunken", style: { flex: 1 } }, h("table", { class: "details", id: "io-tape" },
+        h("thead", {}, h("tr", {}, ...["Library", "Library ID", "Tape library console", "Attached CPCs", "Scratch volumes", "Mounted", "Status"].map((t) => h("th", {}, t)))), tlBody)),
+      notes,
+      h("div", { class: "buttons right" }, h("button", { onclick: fill }, "Refresh"), h("button", { class: "default", onclick: () => win.close() }, "OK"))),
+  });
+  fill();
+}
+
 async function tapeLibrariesWindow(sel) {
   for (const cpc of uniqueCpcs(sel)) {
     const T = `Tape Libraries - ${cpc.name}`;
@@ -4133,6 +4175,51 @@ async function tapeLibrariesWindow(sel) {
     const mountB = h("button", { onclick: mount }, "Mount Volume..."), unloadB = h("button", { onclick: unload }, "Unload");
     const autoB = h("button", { onclick: automount }, "Automatic Mounts...");
     const reqB = h("button", { onclick: libRequest }, "Library Request...");
+    const impB = h("button", { onclick: importTape, title: "A tape file (AWS or HET) of the Media Library becomes a virtual volume" }, "Import...");
+    const expB = h("button", { onclick: exportTape, title: "A copy of a virtual volume in the Media Library" }, "Export...");
+    async function importTape() {
+      if (!chosen) return showError("Select a tape library first.", T);
+      let files = [];
+      try { files = (await api("GET", `/api/cpcs/${encodeURIComponent(cpc.id)}/media`)).files.filter((f) => f.kind === "tape"); } catch (e) { return showError(e.message, T); }
+      if (!files.length) return showError("The Media Library has no tape files (.aws, .het).", T);
+      const file = h("select", {}, ...files.map((f) => h("option", { value: f.name }, `${f.name} (${(f.size / 1e6).toFixed(2)} MB)`)));
+      const volser = h("input", { type: "text", maxlength: 6, placeholder: "blank: its VOL1 label's", style: { textTransform: "uppercase" } });
+      const cat = h("input", { type: "text", maxlength: 4, value: "FF00", style: { width: "6em" } });
+      const err = h("div", { class: "error" });
+      const w = WM.create({
+        title: `Import into ${chosen.name}`, width: 560, height: 300, icon: ICONS.tapeLib,
+        content: (c) => c.append(h("p", {}, `A copy of a Media Library tape file becomes a virtual volume of ${chosen.name}. Its VOLSER is the one given, or its VOL1 label's. Category FF00 is insert; 000F private; a scratch category makes it scratch.`),
+          h("div", { class: "form" }, ...field("Tape file", file), ...field("VOLSER", volser), ...field("Category", cat)), err, h("div", { style: { flex: 1 } }),
+          h("div", { class: "buttons right" }, h("button", { class: "default", onclick: async () => {
+            err.textContent = "Copying the file to the library...";
+            try {
+              const r = await api("POST", `${path}/${encodeURIComponent(chosen.name)}/import`, { file: file.value, volser: volser.value, category: cat.value });
+              w.close();
+              messageBox(T, `${file.value} is volume ${r.volser} (category ${r.category}) of tape library ${chosen.name}.`);
+              fill();
+            } catch (e) { err.textContent = e.message; }
+          } }, "Import"), h("button", { onclick: () => w.close() }, "Cancel"))),
+      });
+    }
+    async function exportTape() {
+      if (!chosen) return showError("Select a tape library first.", T);
+      const volser = h("input", { type: "text", maxlength: 6, style: { textTransform: "uppercase" } });
+      const file = h("input", { type: "text", maxlength: 100, placeholder: "blank: VOLSER.het" });
+      const err = h("div", { class: "error" });
+      const w = WM.create({
+        title: `Export from ${chosen.name}`, width: 560, height: 280, icon: ICONS.tapeLib,
+        content: (c) => c.append(h("p", {}, `A copy of a virtual volume of ${chosen.name} as a new Media Library file (the volume stays in the library). A volume another CPC has mounted cannot be copied until it is given back.`),
+          h("div", { class: "form" }, ...field("VOLSER", volser), ...field("File name", file)), err, h("div", { style: { flex: 1 } }),
+          h("div", { class: "buttons right" }, h("button", { class: "default", onclick: async () => {
+            err.textContent = "Copying the volume...";
+            try {
+              const r = await api("POST", `${path}/${encodeURIComponent(chosen.name)}/export`, { volser: volser.value.toUpperCase(), file: file.value });
+              w.close();
+              messageBox(T, `Volume ${volser.value.toUpperCase()} is in the Media Library as ${r.file} (${(r.size / 1e6).toFixed(2)} MB).`);
+            } catch (e) { err.textContent = e.message; }
+          } }, "Export"), h("button", { onclick: () => w.close() }, "Cancel"))),
+      });
+    }
     async function libRequest() {
       if (!chosen) return showError("Select a tape library first.", T);
       const kw = h("input", { type: "text", value: "STATUS", style: { width: "100%", textTransform: "uppercase" } });
@@ -4189,7 +4276,7 @@ async function tapeLibrariesWindow(sel) {
         h("td", {}, d.image), h("td", {}, d.devnum), h("td", {}, d.drive), h("td", {}, `tl:${x.name}/${d.drive}`),
         h("td", {}, d.m ? d.m.volser : "-"), h("td", {}, d.m ? fmtTime(d.m.since) : "-")))
         : [h("tr", {}, h("td", { colspan: 6 }, "No partition defines a drive of this library (IOCP: CNTLUNIT UNIT=3490 on its CHPIDs; profile: devnum 3490 tl:NAME/VTDnnn)."))]) : []));
-      chgB.disabled = rmB.disabled = !x || !can("tape_libraries_change");
+      chgB.disabled = rmB.disabled = impB.disabled = expB.disabled = !x || !can("tape_libraries_change");
       addB.disabled = !can("tape_libraries_change");
       mountB.disabled = !drive || !!drive.m || !can("mount_media") || !x || !x.connected;
       unloadB.disabled = !drive || !drive.m || !can("mount_media");
@@ -4203,22 +4290,25 @@ async function tapeLibrariesWindow(sel) {
       const url = h("input", { type: "text", value: x ? x.url : "http://", style: { width: "100%" } });
       const key = h("input", { type: "password", placeholder: x ? "(unchanged)" : "", style: { width: "100%" } });
       const chpids = h("input", { type: "text", value: x ? x.chpids.join(" ") : "", placeholder: "for example 50 51 (blank: any)" });
+      // an https:// console's certificate: blank takes the one it shows (compare it with the one the console printed)
+      const fp = h("input", { type: "text", value: "", placeholder: x && x.fingerprint ? `kept: ${x.fingerprint.slice(0, 23)}...` : "https:// only; blank: the console's own", style: { width: "100%", fontFamily: "monospace" } });
       const err = h("div", { class: "error" });
       const w = WM.create({
-        title: x ? `Change Tape Library ${x.name}` : "Add Tape Library", width: 580, height: 340, icon: ICONS.tapeLib,
+        title: x ? `Change Tape Library ${x.name}` : "Add Tape Library", width: 580, height: 370, icon: ICONS.tapeLib,
         content: (c) => c.append(
           h("p", {}, "The tape library console's address, and the attachment key of a host attachment for this CPC (the library's Settings > Host Attachments). The CHPIDs are the channels cabled to it: in IOCP Mode, tape devices on a 3490 control unit reached over them are its virtual drives (CUADD x 16 + UNITADD: VTD000-VTD0FF)."),
           h("div", { class: "form" }, ...field("Name", name, "used in device files: tl:NAME/VTDnnn"), ...field("Tape library console", url),
-            ...field("Attachment key", key), ...field("CHPIDs", chpids)),
+            ...field("Attachment key", key), ...field("CHPIDs", chpids), ...field("Certificate (SHA-256)", fp)),
           err, h("div", { style: { flex: 1 } }),
           h("div", { class: "buttons right" }, h("button", { class: "default", onclick: go }, x ? "Change" : "Add"), h("button", { onclick: () => w.close() }, "Cancel"))),
       });
       async function go() {
         err.textContent = "Contacting the tape library...";
         try {
-          const r = await api("PUT", `${path}/${encodeURIComponent(name.value.trim().toUpperCase())}`, { url: url.value, key: key.value, chpids: chpids.value });
+          const r = await api("PUT", `${path}/${encodeURIComponent(name.value.trim().toUpperCase())}`, { url: url.value, key: key.value, chpids: chpids.value, fingerprint: fp.value });
           w.close();
-          messageBox(T, `Tape library ${name.value.trim().toUpperCase()} (${r.library}, library ID ${r.library_id}) is attached.`);
+          messageBox(T, `Tape library ${name.value.trim().toUpperCase()} (${r.library}, library ID ${r.library_id}) is attached.`
+            + (r.fingerprint ? `\n\nIts certificate is pinned: SHA-256 ${r.fingerprint}. Compare it with the one the tape library console printed when it started.` : ""));
           chosen = { name: name.value.trim().toUpperCase() };
           fill();
         } catch (e) { err.textContent = e.message; }
@@ -4248,7 +4338,8 @@ async function tapeLibrariesWindow(sel) {
         try {
           const r = await api("POST", `/api/cpcs/${encodeURIComponent(cpc.id)}/tape-libraries-mount`, { image: drive.image, devnum: drive.devnum, ...(v ? { volser: v } : { scratch: cat.value }) });
           w.close();
-          messageBox(T, `Volume ${r.volser} is mounted on ${r.drive} (${drive.image} ${drive.devnum}).`);
+          messageBox(T, r.pending ? `The mount request for ${r.volser} on ${r.drive} (${drive.image} ${drive.devnum}) waits for the operator at the tape subsystem's console.`
+            : `Volume ${r.volser} is mounted on ${r.drive} (${drive.image} ${drive.devnum}).`);
           fill();
         } catch (e) { err.textContent = e.message; }
       }
@@ -4262,14 +4353,14 @@ async function tapeLibrariesWindow(sel) {
       } catch (e) { showError(e.message, T); }
     }
     const win = WM.create({
-      title: T, width: 1000, height: 520, icon: ICONS.tapeLib,
+      title: T, width: 1180, height: 520, icon: ICONS.tapeLib,
       content: (c) => c.append(h("div", { class: "ext-banner" }, "Hercules extension: this task is not in the operations guides."),
         h("div", { class: "listbox sunken", style: { height: "130px", marginTop: "6px" } }, h("table", { class: "details" },
           h("thead", {}, h("tr", {}, ...["Name", "Library", "Library ID", "Tape library console", "CHPIDs", "Host attachment", "Scratch volumes", "Mounted here", "Status"].map((t) => h("th", {}, t)))), libBody)),
         h("p", { style: { margin: "8px 0 4px" } }, drvTitle),
         h("div", { class: "listbox sunken", style: { flex: 1 } }, h("table", { class: "details" },
           h("thead", {}, h("tr", {}, ...["Partition", "Device", "Virtual drive", "Device file", "Volume", "Mounted since"].map((t) => h("th", {}, t)))), drvBody)),
-        h("div", { class: "buttons right" }, mountB, unloadB, reqB, autoB, addB, chgB, rmB, h("button", { onclick: fill }, "Refresh"), h("button", { class: "default", onclick: () => win.close() }, "OK"))),
+        h("div", { class: "buttons right" }, mountB, unloadB, reqB, autoB, impB, expB, addB, chgB, rmB, h("button", { onclick: fill }, "Refresh"), h("button", { class: "default", onclick: () => win.close() }, "OK"))),
     });
     const handler = (ev) => { if (ev.type === "tape_libraries" || ev.type === "media") fill(); };
     S.listeners.add(handler);
@@ -5634,7 +5725,8 @@ function mountWindow(o) {
       try {
         const r = await api("POST", `/api/cpcs/${encodeURIComponent(o.cpc.id)}/tape-libraries-mount`,
           { image: o.image.name, devnum: sel.devnum, ...(k === "scratch" ? { scratch: v } : { volser: v }) });
-        messageBox("Mount Media", `Volume ${r.volser} of tape library ${r.library} is mounted on ${sel.devnum} (${r.drive}).`);
+        messageBox("Mount Media", r.pending ? `The mount request for ${r.volser} on ${sel.devnum} (${r.drive}) waits for the operator of tape library ${r.library}.`
+          : `Volume ${r.volser} of tape library ${r.library} is mounted on ${sel.devnum} (${r.drive}).`);
         setTimeout(reload, 600);
       } catch (e) { showError(e.message, "Mount Media"); }
       return;
@@ -6273,6 +6365,8 @@ function consoleActions() {
   if (!se && can("backup_console")) a.push(["Backup Critical Console Data", ICONS.backup, () => backupWindow(null, false)]);
   if (!se && can("shared_dasd") && !hiddenTask("shared_dasd")) a.push(["Shared DASD Server", ICONS.sharedDasd, sharedDasdServer]);
   if (!se && can("ctc_connections")) a.push(["CTC Connections", ICONS.ctc, ctcConnections]);
+  if (!se && (can("storage_systems") || can("tape_libraries")) && !(hiddenTask("storage_systems") && hiddenTask("tape_libraries")))
+    a.push(["I/O Subsystems", ICONS.storageSys, ioSubsystems]);
   if (!se && !S.session.soo && can("emulators")) a.push(["Configure 3270 Emulators", ICONS.console3270, configureEmulators]);
   a.push(["Logoff", ICONS.logoff, logoff]);
   return sortActions(a);

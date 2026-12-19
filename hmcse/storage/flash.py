@@ -18,6 +18,12 @@ The copy is complete when the command ends, so a FlashCopy without
 copy completes; with -persist or -record the relationship is kept until
 rmflash, for resyncflash and reverseflash.  -nocp relationships are kept
 too, as on a real DS8000.
+
+mkflash -freeze makes a FlashCopy consistency group across commands: the
+sources stay frozen after the copy (their hosts' I/O is held, as in a
+DS8000's extended long busy) until unfreezeflash for their LSS, or until
+the LSS's extended long busy timeout (60 seconds) ends it.  Several mkflash
+-freeze commands, on any LSSs, then hold copies of one point in time.
 """
 
 import asyncio
@@ -27,6 +33,7 @@ import time
 from .model import DSError
 
 MAX_RELATIONSHIPS = 12          # per source volume
+FREEZE_TIMEOUT = 60             # seconds: the LSS's extended long busy timeout (showlss xtndlbztimout)
 
 
 class FlashCopy:
@@ -75,9 +82,10 @@ class FlashCopy:
 
     # ------------------------------------------------------------ copying
 
-    async def _freeze_and_shadow(self, sources: list) -> tuple[list, list]:
+    async def _freeze_and_shadow(self, sources: list, hold: bool = False) -> tuple[list, list]:
         """Freeze the sources, add a shadow file to each attached one: (the
-        volumes whose base files are frozen by a shadow file, problems)."""
+        volumes whose base files are frozen by a shadow file, problems).
+        hold: they stay frozen after this (mkflash -freeze)."""
         shadowed, problems = [], []
         self.devices.freeze(sources)
         try:
@@ -91,6 +99,8 @@ class FlashCopy:
                 else:
                     problems.append(f"volume {vid}: {why}")
                     break
+            if hold and not problems:
+                self.devices.hold(sources, "flash", FREEZE_TIMEOUT)
         finally:
             self.devices.thaw()
         return shadowed, problems
@@ -118,11 +128,11 @@ class FlashCopy:
         finally:
             st.notify("volume", t)          # attached again by its device server
 
-    async def establish(self, pairs: list, cmd: str) -> list:
+    async def establish(self, pairs: list, cmd: str, hold: bool = False) -> list:
         """Copy each source to its target at one point in time; problems."""
         async with self.lock:
             sources = sorted({s for s, _ in pairs})
-            shadowed, problems = await self._freeze_and_shadow(sources)
+            shadowed, problems = await self._freeze_and_shadow(sources, hold)
             if not problems:
                 for s, t in pairs:
                     try:
@@ -145,8 +155,9 @@ class FlashCopy:
     async def mkflash(self, pairs: list, opts: dict, seq: str = "") -> list:
         self.storage.need_copy("mkflash")
         self.check(pairs, "mkflash", True)
-        problems = await self.establish(pairs, "mkflash")
+        problems = await self.establish(pairs, "mkflash", bool(opts.get("freeze")))
         if problems:
+            self.devices.release(sorted({s for s, _ in pairs}), "flash")
             raise DSError("CMUN03110E", "mkflash: The FlashCopy was not made: " + "; ".join(problems))
         msgs = []
         for s, t in pairs:
@@ -199,6 +210,20 @@ class FlashCopy:
             self.rel[f"{t}:{s}"] = r
         self.storage.save()
         return [f"CMUC00169I reverseflash: FlashCopy volume pair {s}:{t} successfully reversed." for s, t in pairs]
+
+    def unfreezeflash(self, lsss: list) -> list:
+        """End the FlashCopy consistency group of each LSS: its volumes held
+        by mkflash -freeze get their hosts' I/O again."""
+        msgs = []
+        for lss in lsss:
+            lss = lss.upper()
+            if not (lss in self.storage.d.get("lcus", {}) or lss in self.storage.d.get("lss_fb", {})):
+                raise DSError("CMUN03114E", f"unfreezeflash: LSS {lss} does not exist.")
+            vols = [v for v, (o, _) in self.devices.held.items() if o == "flash" and v[:2] == lss]
+            self.devices.release(vols, "flash")
+            msgs.append(f"CMUC00172I unfreezeflash: FlashCopy consistency group for logical subsystem {lss}: "
+                        "successfully reset.")
+        return msgs
 
     def rmflash(self, pairs: list) -> list:
         self._existing(pairs, "rmflash")

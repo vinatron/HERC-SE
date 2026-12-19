@@ -1,6 +1,7 @@
 """dscli: the DS command-line interface program for the DS8884 storage console.
 
-    dscli [-cfg profile] [-hmc1 host[:port]] [-user name] [-passwd pw | -pwfile file]
+    dscli [-cfg profile] [-hmc1 host[:port] | -hmc1 https://host:port [-fingerprint fp]]
+          [-user name] [-passwd pw | -pwfile file]
           [-fmt default|delim|xml|stanza] [-delim c] [-hdr on|off] [-bnr on|off]
           [-script file | command ...]
 
@@ -11,17 +12,25 @@ Modes, as with IBM's DSCLI:
 
 The profile (-cfg, $DSCLI_PROFILE, or ~/dscli/profile/dscli.profile) holds
 "name: value" lines: hmc1, username, pwfile, devid, format, delim, header,
-banner, echo (echo each script command).  A password file holds the password
-on its first line and must be readable by its owner only.
+banner, echo (echo each script command), fingerprint.  A password file holds
+the password on its first line and must be readable by its owner only.
+
+An https:// console (storage.sh --tls) is trusted by its certificate's
+SHA-256 fingerprint (-fingerprint, or fingerprint in the profile), the one
+the console printed when it started: without it, dscli says which
+fingerprint the console shows and stops.
 
 Return codes: 0 success, 2 syntax error, 3 connection error, 5 authentication
 error, 6 application error (the storage system refused the request).
 """
 
 import getpass
+import hashlib
+import http.client
 import json
 import os
 import shlex
+import ssl
 import stat
 import sys
 import urllib.error
@@ -29,7 +38,48 @@ import urllib.request
 
 RC_OK, RC_SYNTAX, RC_CONN, RC_AUTH, RC_APP = 0, 2, 3, 5, 6
 DEFAULT_PORT = 9970
-OPTS = {"cfg", "hmc1", "hmc2", "user", "passwd", "pwfile", "script", "fmt", "delim", "hdr", "bnr", "port"}
+OPTS = {"cfg", "hmc1", "hmc2", "user", "passwd", "pwfile", "script", "fmt", "delim", "hdr", "bnr", "port", "fingerprint"}
+
+
+def _fp(hexdigest: str) -> str:
+    h = hexdigest.replace(":", "").replace(" ", "").upper()
+    return ":".join(h[i:i + 2] for i in range(0, len(h), 2))
+
+
+class PinnedHTTPS(urllib.request.HTTPSHandler):
+    """HTTPS to a console with a self-signed certificate: the certificate
+    must have the given SHA-256 fingerprint, on every connection."""
+
+    def __init__(self, fingerprint: str):
+        ctx = ssl.create_default_context()
+        ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE      # trusted by the fingerprint below
+        super().__init__(context=ctx)
+        self.want = _fp(fingerprint)
+        self.ctx = ctx
+
+    def https_open(self, req):
+        want = self.want
+
+        class Conn(http.client.HTTPSConnection):
+            def connect(self):
+                super().connect()
+                seen = _fp(hashlib.sha256(self.sock.getpeercert(binary_form=True)).hexdigest())
+                if seen != want:
+                    self.close()
+                    raise ssl.SSLError(f"the console's certificate has fingerprint {seen}, not {want}")
+        return self.do_open(Conn, req, context=self.ctx)
+
+
+def server_fingerprint(base: str) -> str:
+    """The SHA-256 fingerprint of the certificate an https:// console shows."""
+    import socket
+    from urllib.parse import urlparse
+    u = urlparse(base)
+    ctx = ssl.create_default_context()
+    ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
+    with socket.create_connection((u.hostname, u.port or 443), timeout=10) as raw:
+        with ctx.wrap_socket(raw, server_hostname=u.hostname) as tls:
+            return _fp(hashlib.sha256(tls.getpeercert(binary_form=True)).hexdigest())
 
 
 class Fail(Exception):
@@ -53,16 +103,17 @@ def read_profile(path: str) -> dict:
 
 
 class Client:
-    def __init__(self, base: str):
+    def __init__(self, base: str, fingerprint: str = ""):
         self.base = base
         self.token = ""
+        self.open = urllib.request.build_opener(PinnedHTTPS(fingerprint)).open if fingerprint else urllib.request.urlopen
 
     def call(self, path: str, body: dict):
         req = urllib.request.Request(self.base + path, data=json.dumps(body).encode(), method="POST",
                                      headers={"Content-Type": "application/json",
                                               **({"Authorization": f"Bearer {self.token}"} if self.token else {})})
         try:
-            with urllib.request.urlopen(req, timeout=600) as r:
+            with self.open(req, timeout=600) as r:
                 return r.status, json.loads(r.read() or b"{}")
         except urllib.error.HTTPError as e:
             try:
@@ -163,7 +214,16 @@ def _main(argv) -> int:
         if not sys.stdin.isatty() and not interactive:
             raise Fail("CMUN00011E dscli: give -passwd or -pwfile.", RC_SYNTAX)
         pw = getpass.getpass("Enter your password: ")
-    client = Client(base.rstrip("/"))
+    fingerprint = opts.get("fingerprint") or prof.get("fingerprint") or ""
+    if base.startswith("https://") and not fingerprint:
+        try:
+            seen = server_fingerprint(base)
+        except OSError as e:
+            raise Fail(f"CMUN00034E Unable to connect to the storage management console server {base}: {e}", RC_CONN)
+        raise Fail(f"CMUN00036E The storage console at {base} shows a certificate with SHA-256 fingerprint {seen}. "
+                   "If it is the one the console printed when it started, give it with -fingerprint (or fingerprint: "
+                   "in the profile).", RC_CONN)
+    client = Client(base.rstrip("/"), fingerprint)
     client.login(user, pw, interactive or bool(cmd))
     settings = []
     for k, flag in (("format", "fmt"), ("delim", "delim"), ("header", "hdr"), ("banner", "bnr")):

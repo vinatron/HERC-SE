@@ -37,7 +37,11 @@ grep -q 'while (rc < 0 && errno == EINTR)' tuntap.c
 sed -i 's/sscanf (rmtnum, "%hx%c", \&dev->rmtnum, \&c) != 0)/sscanf (rmtnum, "%hx%c", \&dev->rmtnum, \&c) != 1)/' shared.c
 ! grep -q 'sscanf (rmtnum, "%hx%c", &dev->rmtnum, &c) != 0)' shared.c
 ./autogen.sh
-./configure --prefix=/opt/hercules
+# Portable code: Hyperion's automatic optimization adds -march=native, and a
+# build made on one machine (a CI cache, a container image) then stops with
+# "Illegal instruction" on a machine with an older processor. No -march: the
+# compiler's default target runs on any x86-64 (or ARM64) machine.
+./configure --prefix=/opt/hercules --enable-optimization="-O3 -fomit-frame-pointer"     # as container/Dockerfile
 make -j"$(nproc)"
 sudo make install
 /opt/hercules/bin/hercules --help=version || true

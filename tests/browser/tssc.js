@@ -58,9 +58,12 @@ run(async (keep) => {
   await p.fill("[name=company]", "Lab"); await p.fill("[name=contact]", "Ops"); await p.fill("[name=phone]", "555-0100");
   await p.fill("[name=country]", "usa"); await p.click("#save"); await p.waitForTimeout(300);
   check("a refused save keeps what was typed", /TL0911E/.test(await msg("ch")) && (await p.inputValue("[name=company]")) === "Lab");
-  await p.fill("[name=country]", "US"); await p.click("#save"); await p.waitForTimeout(300);
-  await p.click("#test"); await p.waitForTimeout(300);
-  check("call home test", /nothing was sent/.test(await msg("ch")));
+  await p.fill("[name=country]", "US"); await p.click("#save");
+  // the page is drawn again once saved: Test Call Home is enabled then
+  await p.waitForFunction(() => /Saved/.test(document.querySelector("#msg-ch")?.textContent || "") && !document.querySelector("#test")?.disabled, null, { timeout: 15000 });
+  await p.click("#test");
+  await p.waitForFunction(() => /nothing was sent|TL09/.test(document.querySelector("#msg-ch")?.textContent || ""), null, { timeout: 15000 }).catch(() => {});
+  check("call home test", /nothing was sent/.test(await msg("ch")), await msg("ch"));
   await nav("remote"); await p.click("#allow"); await p.waitForTimeout(300);
   check("remote support allowed", (await p.textContent("#rs")) === "Allowed");
 

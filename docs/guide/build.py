@@ -50,6 +50,7 @@ CONSOLE_ACTIONS = [
     ("Configure 3270 Emulators", "emulators", "HMC", "3270 sessions to hosts, opened in the browser."),
     ("Shared DASD Server", "shared_dasd", "HMC", "Hercules extension: volumes the HMC shares among partitions of several CPCs (changes: System Programmer)."),
     ("CTC Connections", "ctc_connections", "HMC", "Hercules extension: CTC connections between partitions of different CPCs (changes: System Programmer)."),
+    ("I/O Subsystems", "storage_systems", "HMC", "Hercules extension: the storage systems and tape libraries of all CPCs, each with the CPCs attached to it, and their state."),
     ("Logoff", None, "SE, HMC", "End the session."),
 ]
 
@@ -182,6 +183,7 @@ def main():
     out = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(ROOT, "docs", "HERC-SE-Guide.pdf")
     parts = [open(os.path.join(HERE, "intro.md")).read(), readme_md(),
              open(os.path.join(HERE, "storage.md")).read(), open(os.path.join(HERE, "tape.md")).read(),
+             open(os.path.join(HERE, "lab.md")).read(),
              task_reference(), console_reference(),
              open(os.path.join(HERE, "appendix.md")).read()]
     md = markdown.Markdown(extensions=["tables", "fenced_code", "toc"])

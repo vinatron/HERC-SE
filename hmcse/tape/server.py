@@ -34,14 +34,17 @@ import asyncio
 import json
 import os
 import secrets
+import sys
 import tempfile
 import time
 
 from aiohttp import web
 
-from .. import common
+from .. import backup, common
 from ..common import BrowserWebSocket, ConfigFile, Hub
-from .model import CONSTRUCTS, DRIVES, MTM, ROLE_CAN, ROLES, Library, TLError, drive_name
+from .model import CONSTRUCTS, MODELS, ROLE_CAN, ROLES, Library, TLError, drive_name
+from .grid import Grid
+from .restapi import RestAPI
 from .service import Service
 
 WEB = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "web")
@@ -52,15 +55,18 @@ def _err(e: TLError, status: int = 400):
 
 
 class TapeConsole:
-    def __init__(self, config_path: str, data_dir: str):
+    def __init__(self, config_path: str, data_dir: str, model: str | None = None):
         self.config = ConfigFile(config_path, {})
         os.makedirs(data_dir, exist_ok=True)
-        self.lib = Library(self.config, data_dir)
+        self.lib = Library(self.config, data_dir, model)
         self.hub = Hub()
         self.sessions: dict[str, dict] = {}
         self.attach_streams: dict[str, set] = {}        # host ID -> websockets
         self.lib.listeners.append(self._changed)
         self.service = Service(self.lib)
+        self.rest = RestAPI(self)
+        self.grid = Grid(self.lib)
+        self.lib.grid = self.grid                   # LIBRARY REQUEST STATUS,GRID
 
     @property
     def d(self) -> dict:
@@ -148,7 +154,10 @@ class TapeConsole:
 
     async def info(self, request):
         s = self._session(request)
-        return web.json_response({"name": self.d["name"], "mtm": MTM, "serial": self.d["serial"],
+        m = self.lib.m
+        return web.json_response({"name": self.d["name"], "mtm": m["mtm"], "serial": self.d["serial"],
+                                  "model": self.lib.model, "label": m["label"], "product": m["product"],
+                                  "features": sorted(m["features"]),
                                   "library_id": self.d["library_id"], "login_message": self.d.get("login_message", ""),
                                   "setup_key_needed": not self.d.get("admin_changed"),
                                   "session": {"user": s["user"], "groups": s["groups"], "must_change": s["must_change"]}
@@ -166,9 +175,11 @@ class TapeConsole:
                           "mounted": sum(1 for r in d["drives"].values() if r.get("host") == hid),
                           "attached": len(self.attach_streams.get(hid, ()))})
         return web.json_response({
-            "system": {"name": d["name"], "desc": d.get("desc", ""), "serial": d["serial"], "mtm": MTM,
+            "system": {"name": d["name"], "desc": d.get("desc", ""), "serial": d["serial"], "mtm": lib.m["mtm"],
+                       "model": lib.model, "label": lib.m["label"], "product": lib.m["product"], "device": lib.m["device"],
+                       "automated": lib.m["automated"], "features": sorted(lib.m["features"]),
                        "library_id": d["library_id"], "composite_id": d["composite_id"], "installed": d.get("installed"),
-                       "cache": lib.cache_dir, "drives": DRIVES, "login_message": d.get("login_message", ""),
+                       "cache": lib.cache_dir, "drives": lib.drives, "login_message": d.get("login_message", ""),
                        "logout_minutes": d.get("logout_minutes", 30), "state": d.get("cluster_state", "online"),
                        "refreshed": time.time()},
             "summary": lib.summary(),
@@ -177,6 +188,8 @@ class TapeConsole:
                      "partition_mib": lib.back.d["settings"]["partition_mib"]},
             "volumes": [lib.vol_row(v) for v in sorted(d["volumes"])],
             "drives": lib.drive_rows(),
+            "requests": lib.request_rows(),
+            "grid": self.grid.view() if lib.has("grid") else None,
             "categories": [{"id": c, **x, "volumes": lib.summary()["by_category"].get(c, 0)} for c, x in sorted(d["categories"].items())],
             "constructs": {k: [{"name": n, **x} for n, x in sorted(d["constructs"][k].items())] for k in CONSTRUCTS},
             "construct_names": CONSTRUCTS,
@@ -236,7 +249,8 @@ class TapeConsole:
     async def cat_put(self, request):
         cat = request.match_info["cat"]
         return await self._op(request, "categories", lambda s, b: self.lib.set_category_def(
-            cat, str(b.get("name", "")), bool(b.get("scratch")), str(b.get("private", "") or "")))
+            cat, str(b.get("name", "")), bool(b.get("scratch")), str(b.get("private", "") or ""),
+            b.get("expire_hours") or 0, bool(b.get("expire_hold"))))
 
     async def cat_delete(self, request):
         cat = request.match_info["cat"]
@@ -245,7 +259,8 @@ class TapeConsole:
     async def con_put(self, request):
         kind, name = request.match_info["kind"], request.match_info["name"]
         return await self._op(request, "constructs", lambda s, b: self.lib.set_construct(
-            kind, name, str(b.get("desc", "")), str(b.get("partition", "") or "")))
+            kind, name, str(b.get("desc", "")), str(b.get("partition", "") or ""), bool(b.get("worm")),
+            str(b.get("copy", "") or "")))
 
     async def con_delete(self, request):
         kind, name = request.match_info["kind"], request.match_info["name"]
@@ -283,8 +298,113 @@ class TapeConsole:
         """A mount at the library's console, for a host (TS7700: none; HERC-SE:
         for operating systems that cannot ask for one)."""
         drive = request.match_info["drive"]
-        return await self._op(request, "drives", lambda s, b: self.lib.mount(
-            str(b["host"]), drive, str(b.get("volser", "") or ""), str(b.get("scratch", "") or ""), s["user"]))
+        s = self.require(request, "drives")
+        b = await request.json()
+        try:
+            await self.grid.prepare_mount(str(b.get("volser", "") or ""), str(b.get("scratch", "") or ""))
+            out = self.lib.mount(str(b["host"]), drive, str(b.get("volser", "") or ""), str(b.get("scratch", "") or ""), s["user"])
+        except TLError as e:
+            return _err(e)
+        except (KeyError, TypeError, ValueError) as e:
+            return web.json_response({"error": f"TL0010E Incomplete request: {e}"}, status=400)
+        return web.json_response({"ok": True, "result": out})
+
+    # ------------------------------------------------------------------ grid
+
+    def _grid_peer(self, request):
+        import hmac
+        auth = request.headers.get("Authorization", "")
+        if not self.lib.has("grid") or not hmac.compare_digest(auth[7:].strip() if auth.startswith("Bearer ") else "",
+                                                               self.grid.g["key"]):
+            raise web.HTTPUnauthorized(text=json.dumps({"error": "The grid key is not correct"}), content_type="application/json")
+
+    async def grid_hello(self, request):
+        self._grid_peer(request)
+        return web.json_response({"cluster_id": self.grid.me, "name": self.d["name"], "library_id": self.d["library_id"],
+                                  "composite_id": self.d["composite_id"], "state": self.d.get("cluster_state", "online")})
+
+    async def grid_join(self, request):
+        self._grid_peer(request)
+        try:
+            return web.json_response(await self.grid.accept(await request.json(), f"{request.scheme}://{request.host}"))
+        except TLError as e:
+            return _err(e, 409)
+
+    async def grid_peers(self, request):
+        self._grid_peer(request)
+        self.grid.set_peers((await request.json()).get("clusters") or [])
+        return web.json_response({"ok": True})
+
+    async def grid_defs(self, request):
+        self._grid_peer(request)
+        self.grid.apply_defs(await request.json(), request.headers.get("X-Grid-From"))
+        self.lib.notify("construct", "")
+        return web.json_response({"ok": True})
+
+    async def grid_volume_put(self, request):
+        self._grid_peer(request)
+        v = request.match_info["volser"].upper()
+        meta = json.loads(request.headers.get("X-Grid-Meta") or "{}")
+        tmp = None
+        if request.headers.get("X-Grid-Data") == "1":
+            fd, tmp = tempfile.mkstemp(dir=self.lib.cache_dir, prefix=".grid.", suffix=".in")
+            with os.fdopen(fd, "wb") as f:
+                async for chunk in request.content.iter_chunked(1 << 20):
+                    f.write(chunk)
+        try:
+            self.grid.apply(v, meta, tmp, request.headers.get("X-Grid-From"))
+        finally:
+            if tmp and os.path.exists(tmp):
+                os.remove(tmp)
+        self.lib.notify("volume", v)
+        return web.json_response({"ok": True})
+
+    async def grid_volume_get(self, request):
+        self._grid_peer(request)
+        v = request.match_info["volser"].upper()
+        r = self.d["volumes"].get(v)
+        if not r or not os.path.exists(self.lib.vol_file(v)):
+            return web.json_response({"error": f"No copy of {v} here"}, status=404)
+        self.grid.mark_versions()
+        return web.FileResponse(self.lib.vol_file(v), headers={"X-Grid-Have": str(r.get("have", 0)),
+                                                                "Content-Type": "application/octet-stream"})
+
+    async def grid_takeover(self, request):
+        self._grid_peer(request)
+        b = await request.json()
+        try:
+            m = self.grid.give(str(b.get("volser", "")).upper(), int(b.get("cluster")))
+        except TLError as e:
+            return _err(e, 409)
+        self.lib.event("info", f"Grid: ownership of {b.get('volser')} given to cluster {b.get('cluster')}")
+        self.lib.notify("volume", str(b.get("volser", "")).upper())
+        return web.json_response(m)
+
+    async def grid_mi_join(self, request):
+        s = self.require(request, "settings")
+        b = await request.json()
+        try:
+            self.lib.need("grid")
+            await self.grid.join(str(b.get("url", "")), str(b.get("key", "")), str(b.get("my_url", "")),
+                                 str(b.get("fingerprint", "") or ""))
+        except TLError as e:
+            return _err(e, 409)
+        self.lib.event("info", f"Grid joined by {s['user']}", s["user"])
+        self.lib.notify("cluster", "grid")
+        return web.json_response({"ok": True, "grid": self.grid.view()})
+
+    async def grid_mi_key(self, request):
+        self.require(request, "settings")
+        return web.json_response({"key": self.grid.g["key"], "cluster_id": self.grid.me})
+
+    async def grid_mi_takeover(self, request):
+        return await self._op(request, "settings", lambda s, b: self.grid.set_takeover(str(b.get("cluster")), bool(b.get("on")),
+                                                                                      s["user"]) or self.grid.view())
+
+    async def request_cancel(self, request):
+        """A manual subsystem: the operator cancels a host's mount request."""
+        rid = request.match_info["id"]
+        return await self._op(request, "drives", lambda s, b: self.lib.cancel_request(rid, s["user"]))
 
     async def drive_demount(self, request):
         """Force a demount (the host's copy is not taken back)."""
@@ -297,13 +417,46 @@ class TapeConsole:
     async def cluster_state(self, request):
         return await self._op(request, "settings", lambda s, b: self.lib.set_cluster_state(str(b.get("state", "")), s["user"]))
 
+    async def copy_export(self, request):
+        """Copy Export of virtual volumes: an archive to take to another library."""
+        s = self.require(request, "volumes")
+        body = await request.json()
+        try:
+            name, blob = self.lib.copy_export(body.get("volsers") or [], s["user"])
+        except TLError as e:
+            return _err(e)
+        return web.Response(body=blob, content_type="application/gzip",
+                            headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+    async def copy_import(self, request):
+        """The volumes of a Copy Export archive (the request's body)."""
+        s = self.require(request, "volumes")
+        blob = await request.content.read(1 << 34)
+        try:
+            out = self.lib.copy_import(blob, s["user"])
+        except TLError as e:
+            return _err(e)
+        return web.json_response({"ok": True, **out})
+
+    async def backup(self, request):
+        """The console's configuration as a backup (users, hosts and their
+        keys, categories, constructs, volume definitions, the physical
+        library; not the volumes' contents): restored with
+        tape.sh --restore FILE while the console is stopped."""
+        s = self.require(request, "settings")
+        blob, _ = backup.make("tape", self.config.data, None, {"by": s["user"], "console_name": self.d["name"]})
+        self.lib.event("info", f"Configuration backed up by {s['user']}", s["user"])
+        self.lib.save()
+        return web.Response(body=blob, content_type="application/gzip", headers={
+            "Content-Disposition": f'attachment; filename="{self.d["name"]}-{time.strftime("%Y%m%d-%H%M%S")}.tar.gz"'})
+
     async def cluster_csv(self, request):
         """Cluster Summary: the cluster's information as a CSV file."""
         self.require(request)
         d, sm = self.d, self.lib.summary()
         rows = [("Distributed library", d["library_id"]), ("Composite library", d["composite_id"]), ("Cluster name", d["name"]),
-                ("Description", d.get("desc", "")), ("Machine type-model", MTM), ("Serial number", d["serial"]),
-                ("Cluster state", d.get("cluster_state", "online")), ("Virtual drives", DRIVES),
+                ("Description", d.get("desc", "")), ("Machine type-model", self.lib.m["mtm"]), ("Serial number", d["serial"]),
+                ("Cluster state", d.get("cluster_state", "online")), ("Virtual drives", self.lib.drives),
                 ("Virtual volumes", sm["volumes"]), ("Cache used (bytes)", sm["cache_used"]), ("Cache size (bytes)", sm["cache_size"]),
                 ("Host attachments", sm["hosts"])]
         text = "\n".join(",".join('"' + str(x).replace('"', '""') + '"' for x in r) for r in rows) + "\n"
@@ -387,6 +540,7 @@ class TapeConsole:
 
     def _request_reply(self, keywords, who: str):
         try:
+            self.lib.need("lireq")
             lines = self.lib.request(keywords)
         except TLError as e:
             return _err(e)
@@ -427,6 +581,9 @@ class TapeConsole:
         hid, _ = self._host(request)
         b = await request.json()
         try:
+            if not self.lib.m["automated"]:     # a manual subsystem: the operator mounts it
+                return web.json_response({"ok": True, **self.lib.mount_request(hid, b.get("drive"), str(b.get("volser", "") or ""))})
+            await self.grid.prepare_mount(str(b.get("volser", "") or ""), str(b.get("scratch", "") or ""))
             row = self.lib.mount(hid, b.get("drive"), str(b.get("volser", "") or ""), str(b.get("scratch", "") or ""))
         except TLError as e:
             return _err(e, 409 if e.code in ("TL0502E", "TL0505E") else 400)
@@ -457,17 +614,50 @@ class TapeConsole:
                 async for chunk in request.content.iter_chunked(1 << 20):
                     f.write(chunk)
                     size += len(chunk)
-            self.lib.written(hid, volser, tmp)
+            kept = self.lib.written(hid, volser, tmp)
         except TLError as e:
             os.path.exists(tmp) and os.remove(tmp)
             return _err(e, 409)
         except Exception:
             os.path.exists(tmp) and os.remove(tmp)
             raise
+        if kept is False:
+            # logical WORM refused the write; the SE gives the volume back all the same
+            self.lib.notify("volume", volser)
+            return web.json_response({"ok": True, "bytes": size, "worm_refused": True})
         self.lib.event("info", f"Volume {volser} written by {h['name']} ({size} bytes)")
         self.lib.save()
         self.lib.notify("volume", volser)
+        await self.grid.run_copies(volser)          # a RUN copy mode: on the other clusters before the demount
         return web.json_response({"ok": True, "bytes": size})
+
+    async def attach_import(self, request):
+        """A host gives the library a tape file (from its Media Library) as a
+        new virtual volume: ?volser= (else its VOL1 label) &category="""
+        hid, h = self._host(request)
+        q = request.query
+        fd, tmp = tempfile.mkstemp(dir=self.lib.cache_dir, prefix=".import.", suffix=".in")
+        try:
+            with os.fdopen(fd, "wb") as f:
+                async for chunk in request.content.iter_chunked(1 << 20):
+                    f.write(chunk)
+            v = self.lib.import_volume(tmp, q.get("volser", ""), q.get("category", "") or "FF00", user=h["name"],
+                                       source=q.get("source", "")[:100])
+        except TLError as e:
+            return _err(e, 400)
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        return web.json_response({"ok": True, "volume": self.lib.vol_row(v)})
+
+    async def attach_export(self, request):
+        """A copy of a virtual volume, for a host's Media Library."""
+        hid, _ = self._host(request)
+        try:
+            path = self.lib.export_file(request.match_info["volser"], hid)
+        except TLError as e:
+            return _err(e, 409 if e.code == "TL0505E" else 400)
+        return web.FileResponse(path, headers={"Content-Type": "application/octet-stream"})
 
     async def attach_demount(self, request):
         hid, _ = self._host(request)
@@ -535,6 +725,7 @@ class TapeConsole:
             await asyncio.sleep(2)
             try:
                 self.lib.back.tick()
+                self.lib.expire_tick()
             except Exception as e:      # noqa: BLE001 - the clock keeps going
                 print(f"tape back end: {e}", flush=True)
 
@@ -589,8 +780,9 @@ class TapeConsole:
 
     async def startup(self, app):
         self.clock = asyncio.get_event_loop().create_task(self._clock())
+        await self.grid.start()
         if not self.d.get("admin_changed"):
-            print(f"\n  TS7760 tape library console: log on as admin (password admin) and enter setup key "
+            print(f"\n  {self.lib.m['label']} tape library console: log on as admin (password admin) and enter setup key "
                   f"{common.SETUP_KEY}\n", flush=True)
 
     def build_app(self) -> web.Application:
@@ -639,6 +831,23 @@ class TapeConsole:
         r.add_post("/api/drives/assign", self.drive_assign)
         r.add_put("/api/cluster/state", self.cluster_state)
         r.add_get("/api/cluster/csv", self.cluster_csv)
+        r.add_get("/api/backup", self.backup)
+        r.add_post("/api/copyexport", self.copy_export)
+        r.add_post("/api/copyexport/import", self.copy_import)
+        if self.lib.has("rest"):
+            self.rest.add_routes(r)
+        r.add_delete("/api/requests/{id}", self.request_cancel)
+        if self.lib.has("grid"):
+            r.add_get("/api/grid/hello", self.grid_hello)
+            r.add_post("/api/grid/join", self.grid_join)
+            r.add_post("/api/grid/peers", self.grid_peers)
+            r.add_post("/api/grid/defs", self.grid_defs)
+            r.add_put("/api/grid/volume/{volser}", self.grid_volume_put)
+            r.add_get("/api/grid/volume/{volser}", self.grid_volume_get)
+            r.add_post("/api/grid/takeover", self.grid_takeover)
+            r.add_post("/api/grid/mi/join", self.grid_mi_join)
+            r.add_get("/api/grid/mi/key", self.grid_mi_key)
+            r.add_put("/api/grid/mi/takeover", self.grid_mi_takeover)
         r.add_post("/api/drives/{drive}/mount", self.drive_mount)
         r.add_post("/api/drives/{drive}/demount", self.drive_demount)
         r.add_post("/api/users", self.user_add)
@@ -654,26 +863,39 @@ class TapeConsole:
         r.add_get("/api/attach/volume/{volser}", self.attach_volume_get)
         r.add_put("/api/attach/volume/{volser}", self.attach_volume_put)
         r.add_post("/api/attach/demount", self.attach_demount)
+        r.add_put("/api/attach/import", self.attach_import)
+        r.add_get("/api/attach/export/{volser}", self.attach_export)
         r.add_post("/api/attach/release", self.attach_release)
         app.on_startup.append(self.startup)
 
         async def cleanup(app):
             if getattr(self, "clock", None):
                 self.clock.cancel()
+            await self.grid.stop()
         app.on_cleanup.append(cleanup)
         return app
 
 
 def main():
-    ap = argparse.ArgumentParser(description="TS7760-style virtual tape library console for HERC-SE")
+    ap = argparse.ArgumentParser(description="Virtual tape library console for HERC-SE (TS7760, 3494 VTS or 3480)")
     ap.add_argument("--config", default=os.path.expanduser("~/.hmcse/tape_config.json"))
     ap.add_argument("--data", default=os.path.expanduser("~/.hmcse/tape_data"),
                     help="the library's data directory (the tape volume cache is <data>/cache)")
     ap.add_argument("--host", default="0.0.0.0")
     ap.add_argument("--port", type=int, default=9980)
+    ap.add_argument("--model", choices=sorted(MODELS), help="ts7760 (default), vts (IBM 3494 with a Virtual Tape Server "
+                    "B20, S/390 era) or 3480 (a manual IBM 3480 tape subsystem, S/370 era); kept once chosen")
+    common.add_tls_args(ap)
+    ap.add_argument("--restore", metavar="FILE", help="restore a backup of the console's configuration (Cluster "
+                    "Settings > Backup) and exit; then start it as usual")
     args = ap.parse_args()
-    tc = TapeConsole(args.config, args.data)
-    common.run(tc.build_app(), args.host, args.port)
+    if args.restore:
+        sys.exit(backup.restore_cli(args.restore, "tape", args.config, None))
+    try:
+        tc = TapeConsole(args.config, args.data, args.model)
+    except ValueError as e:
+        sys.exit(str(e))
+    common.run(tc.build_app(), args.host, args.port, common.tls_from_args(args, args.data, "Tape library console"))
 
 
 if __name__ == "__main__":

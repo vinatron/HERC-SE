@@ -7,7 +7,7 @@ const { URL, PASSWORD } = process.env;
 
 run(async (keep) => {
   const b = keep(await browser());
-  const ctx = await b.newContext({ viewport: { width: 1440, height: 900 } });
+  const ctx = await b.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
   const p = watch(await ctx.newPage(), "MI");
   await p.goto(URL + "/");
   await p.waitForSelector(".card [name=user]");
@@ -69,6 +69,34 @@ run(async (keep) => {
   check("event bell opens Events", (await p.textContent(".page h3")).trim() === "Events");
   await p.click('#top .crumb a[data-p="grid"]'); await p.waitForTimeout(300);
   check("Grid Summary", /Online/.test(await p.$eval("#gr0", (x) => x.innerText)));
+  await menu("Grid Key");
+  check("grid key shown", /[A-Za-z0-9_-]{30,}/.test(await p.textContent("#veil .bd")));
+  await btn("Close");
+  await menu("Join Grid"); await p.fill("#veil [name=u]", "http://127.0.0.1:1"); await p.fill("#veil [name=k]", "x"); await btn("Join");
+  check("Join Grid refused while this cluster has volumes", /TL0605E/.test(await err()), await err()); await btn("Cancel");
+
+  await go("settings", "clusterset");
+  const [dl] = await Promise.all([p.waitForEvent("download"), p.click("#bk")]);
+  check("Download Backup", /\.tar\.gz$/.test(dl.suggestedFilename()), dl.suggestedFilename());
+
+  // R10: expire hold, logical WORM, Copy Export
+  await go("virtual", "categories"); await p.click("#add");
+  await p.fill("#veil [name=id]", "0012"); await p.fill("#veil [name=n]", "HELD"); await p.check("#veil [name=s]");
+  await p.fill("#veil [name=eh]", "24"); await p.check("#veil [name=hold]"); await btn("Add");
+  check("category with an expire hold", /24 h, hold/.test(await p.textContent("#ct")));
+  await go("constructs", "dc"); await p.click("#add");
+  await p.fill("#veil [name=n]", "WORMDC"); await p.check("#veil [name=w]"); await btn("Add");
+  check("data class with logical WORM", /WORMDC[\s\S]*Yes/.test(await p.textContent("#cn")));
+  await go("virtual", "volumes");
+  await p.click('#vt tr[data-v="P00000"]'); await p.click('#vt tr[data-v="P00001"]', { modifiers: ["Control"] });
+  await menu("Copy Export"); 
+  const [ce] = await Promise.all([p.waitForEvent("download"), btn("Export")]);
+  check("Copy Export download", /-export-.*\.tar\.gz$/.test(ce.suggestedFilename()), ce.suggestedFilename());
+  const cePath = require("path").join(require("os").tmpdir(), `ce-${process.pid}.tar.gz`); await ce.saveAs(cePath);
+  await p.click("#cimp"); await p.setInputFiles("#veil [name=f]", cePath); await btn("Import"); await p.waitForTimeout(500);
+  check("Copy Export Import skips volumes it has", /Skipped 2/.test(await p.textContent("#veil .bd")), await p.textContent("#veil .bd"));
+  await p.click("#veil .ft button"); await p.waitForTimeout(300);
+  require("fs").unlinkSync(cePath);
 
   // a read-only user may look, not change
   await go("access", "users");

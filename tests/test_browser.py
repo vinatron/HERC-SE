@@ -20,7 +20,7 @@ pytestmark = pytest.mark.browser
 def test_tape_management_interface(consoles):
     c = consoles("tape")
     c.setup_admin()
-    checked(run_node("tape_mi.js", env={"URL": c.url, "PASSWORD": PASSWORD}), 19)
+    checked(run_node("tape_mi.js", env={"URL": c.url, "PASSWORD": PASSWORD}), 25)
 
 
 def test_tape_service_console(consoles):
@@ -52,4 +52,31 @@ def test_se_and_hmc_windows(consoles):
                                                          "devices": ["0009 3215", "0580 3490 tl:TL01/VTD000"]})
     hmc.logon("ACSADMIN").post("/api/se-definitions", {"url": se.url, "token": se.config()["api_token"], "name": "CPC3"})
     assert until(lambda: [c for c in hmc.api.get("/api/cpcs") if c["se"]["reachable"]], 30)
-    checked(run_node("consoles.js", env={"SE": se.url, "HMC": hmc.url}), 6)
+    checked(run_node("consoles.js", env={"SE": se.url, "HMC": hmc.url}), 8)
+
+
+def test_ds_gui_import_volume(consoles):
+    import os
+    from tests.test_import import cckd
+    from pathlib import Path
+    st = consoles("storage")
+    api = st.setup_admin()
+    for line in ["mkextpool -rankgrp 0 -stgtype ckd ckd0", "mkextpool -rankgrp 0 -stgtype fb fb0", "mkarray -arsite S1",
+                 "mkarray -arsite S2", "mkrank -array A0 -stgtype ckd -extpool P0", "mkrank -array A1 -stgtype fb -extpool P2",
+                 "mklcu -qty 1 -id 80 -ss 8080"]:
+        assert api.post("/api/dscli", {"command": line, "confirmed": True})["rc"] == 0, line
+    imp = Path(st.dir) / "data" / "import"
+    os.makedirs(imp)
+    cckd(imp / "sysres.cckd", 0x90, 50)
+    (imp / "broken.img").write_bytes(b"not a volume")
+    checked(run_node("ds_import.js", env={"URL": st.url, "PASSWORD": PASSWORD}), 8)
+
+
+def test_tape_console_as_a_3480_subsystem(consoles):
+    from tests.helpers import Client
+    c = consoles("tape", "--model", "3480")
+    api = c.setup_admin()
+    hid = api.post("/api/hosts", {"name": "CPC370"})["result"]
+    api.post("/api/volumes/insert", {"first": "T00000", "count": 3})
+    Client(c.url, api.get(f"/api/hosts/{hid}/key")["key"]).post("/api/attach/mount", {"drive": 2, "volser": "T00001"})
+    checked(run_node("tape_models.js", env={"URL": c.url, "PASSWORD": PASSWORD}), 9)

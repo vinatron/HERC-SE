@@ -172,6 +172,7 @@ class Storage:
         self.listeners = []         # fn(kind, ident) after volumes, LSSs and pools change
         self.copy = None            # the copy services (flash.FlashCopy), when the device servers run
         self.pprc = None            # remote mirror and copy (pprc.RemoteMirror)
+        self.gmir = None            # Global Mirror (gmir.GlobalMirror)
         d = config.data.setdefault("ds", {})
         model = (model or "").lower() or None
         if model and model not in MODELS:
@@ -605,11 +606,25 @@ class Storage:
         return os.path.join(self.pool_dir(base["pool"]), f"{v['id']}.{'cckd' if v['kind'] == 'ckd' else 'cfba'}")
 
     def vol_extents(self, v: dict) -> int:
+        """The extents a volume takes from its pool: all of its size for a
+        standard volume; for a space-efficient (ESE) one, what its image
+        file holds now (thin provisioning), up to its size."""
         if v["kind"] == "alias":
             return 0
-        if v["kind"] == "ckd":
-            return math.ceil(v["cyl"] / CKD_EXTENT_CYL)
-        return math.ceil(v["blocks"] * 512 / FB_EXTENT_BYTES)
+        full = math.ceil(v["cyl"] / CKD_EXTENT_CYL) if v["kind"] == "ckd" else math.ceil(v["blocks"] * 512 / FB_EXTENT_BYTES)
+        if v.get("sam") == "ese":
+            try:
+                size = os.path.getsize(self.vol_file(v))
+            except OSError:
+                size = 0
+            return min(full, math.ceil(size / (CKD_EXTENT_BYTES if v["kind"] == "ckd" else FB_EXTENT_BYTES)))
+        return full
+
+    def vol_capacity_extents(self, v: dict) -> int:
+        """The extents a volume would take fully allocated."""
+        if v["kind"] == "alias":
+            return 0
+        return math.ceil(v["cyl"] / CKD_EXTENT_CYL) if v["kind"] == "ckd" else math.ceil(v["blocks"] * 512 / FB_EXTENT_BYTES)
 
     def vol_row(self, v: dict) -> dict:
         r = dict(v)
@@ -710,7 +725,8 @@ class Storage:
         pid = extpool.upper().split("/")[-1] if extpool else ""
         pool = self._pool(pid, "ckd", "mkckdvol")
         ids = [volid(i) for i in id_list(ids)]
-        need = math.ceil(cyl / CKD_EXTENT_CYL) * len(ids)
+        # a space-efficient (ESE) volume takes extents as it is written, not now
+        need = 0 if (sam or "standard").lower() == "ese" else math.ceil(cyl / CKD_EXTENT_CYL) * len(ids)
         avail = self.pool_extents(pid) - self.pool_used(pid)
         if need > avail:
             raise DSError("CMUN02210E", f"mkckdvol: Extent pool {pid} has {avail} available extents; "
@@ -730,7 +746,116 @@ class Storage:
             self.save()
             msgs.append(f"CMUC00021I mkckdvol: CKD volume {vid} successfully created.")
             self.notify("volume", vid)
+        self.check_pools()
         return msgs
+
+    # ------------------------------------------------- importing images (HERC-SE)
+
+    @property
+    def import_dir(self) -> str:
+        """Where DASD images to import are put (copied there by the
+        administrator): importvol takes files from here only."""
+        return os.path.join(self.data_dir, "import")
+
+    def import_files(self) -> list:
+        """The files in the import directory, with what each holds (or why it
+        cannot be imported)."""
+        from .imagefile import describe
+        out = []
+        d = self.import_dir
+        for f in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+            path = os.path.join(d, f)
+            if not os.path.isfile(path) or f.startswith("."):
+                continue
+            try:
+                out.append(dict(describe(path), file=f, error=""))
+            except (ValueError, OSError) as e:
+                out.append({"file": f, "size": os.path.getsize(path), "error": str(e)})
+        return out
+
+    def importvol(self, vid: str, extpool: str, file: str, volser: str = "", name: str = "", move: bool = False) -> list:
+        """A volume made of an existing DASD image in the import directory:
+        CKD (3390, 3380) or FBA (9336), compressed or not. Its size and type
+        come from the image; it is checked as mkckdvol and mkfbvol check, and
+        stored compressed in the extent pool (converted with ckd2cckd or
+        fba2cfba, or copied; moved with move)."""
+        from .imagefile import describe
+        if not file or os.path.basename(file) != file or file.startswith("."):
+            raise DSError("CMUN00012E", "importvol: -file is the name of a file in the import directory.")
+        src = os.path.join(self.import_dir, file)
+        if not os.path.isfile(src):
+            raise DSError("CMUN02250E", f"importvol: There is no file {file} in the import directory ({self.import_dir}).")
+        try:
+            img = describe(src)
+        except (ValueError, OSError) as e:
+            raise DSError("CMUN02251E", f"importvol: {file}: {e}.")
+        vid = volid(vid)
+        pid = extpool.upper().split("/")[-1] if extpool else ""
+        pool = self._pool(pid, img["kind"], "importvol")
+        if volser and not re.match(r"^[A-Z0-9#@$]{1,6}$", volser.upper()):
+            raise DSError("CMUN00012E", "importvol: -volser is 1-6 letters or digits.")
+        if img["kind"] == "ckd":
+            if img["devtype"] not in self.m["ckd_types"]:
+                raise DSError("CMUN02252E", f"importvol: {file} is a {img['devtype']} image; the {self.m['label']} has "
+                                            f"{', '.join(self.m['ckd_types'])} volumes.")
+            if img["devtype"] == "3380" and img["cyl"] not in self.m["cyl3380"]:
+                raise DSError("CMUN02208E", f"importvol: a 3380 volume has {', '.join(map(str, self.m['cyl3380']))} "
+                                            f"cylinders; {file} has {img['cyl']}.")
+            if img["cyl"] > self.m["max_cyl"]:
+                raise DSError("CMUN02209E", f"importvol: {file} has {img['cyl']} cylinders; volumes have at most "
+                                            f"{self.m['max_cyl']}.")
+            need = math.ceil(img["cyl"] / CKD_EXTENT_CYL)
+            v = {"id": vid, "kind": "ckd", "pool": pid, "cyl": img["cyl"], "datatype": img["devtype"],
+                 "name": self._name(name, vid, 0), "volser": volser.upper(), "sam": "standard"}
+        else:
+            if self.m["fb_max_blocks"] and img["blocks"] > self.m["fb_max_blocks"]:
+                raise DSError("CMUN02213E", f"importvol: {file} has {img['blocks']} blocks; FB volumes have at most "
+                                            f"{self.m['fb_max_blocks']}.")
+            need = math.ceil(img["blocks"] * 512 / FB_EXTENT_BYTES)
+            v = {"id": vid, "kind": "fb", "pool": pid, "blocks": img["blocks"], "captype": "blocks",
+                 "name": self._name(name, vid, 0), "sam": "standard"}
+        avail = self.pool_extents(pid) - self.pool_used(pid)
+        if need > avail:
+            raise DSError("CMUN02210E", f"importvol: Extent pool {pid} has {avail} available extents; {file} needs {need}.")
+        self._check_new_volume(vid, img["kind"], pool, pid, "importvol")
+        dst = self.vol_file(v)
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        tmp = dst + ".import"
+        try:
+            if img["compressed"]:
+                if move:
+                    os.replace(src, tmp)
+                else:
+                    shutil.copyfile(src, tmp)
+            else:
+                tool = ("ckd2cckd" if img["kind"] == "ckd" else "fba2cfba") + ("64" if img["size"] > (4 << 30) - 1 else "")
+                try:
+                    cmd = [utility(tool), "-q", src, tmp]
+                except RuntimeError:
+                    raise DSError("CMUN02206E", f"importvol: The Hercules utility {tool} is not installed on the storage server.")
+                p = subprocess.run(cmd, capture_output=True, text=True, timeout=3600, cwd=os.path.dirname(dst))
+                if p.returncode != 0 or not os.path.exists(tmp):
+                    msgs = [l for l in (p.stdout + p.stderr).splitlines() if re.search(r"HHC\d{5}[EWS]", l)]
+                    raise DSError("CMUN02253E", f"importvol: {file} could not be converted: " + (" ".join(msgs[-2:]) or f"{tool} ended with {p.returncode}"))
+                if move:
+                    os.remove(src)
+            os.replace(tmp, dst)
+        except BaseException:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+            raise
+        v.update(created=time.time(), imported=file)
+        if img["kind"] == "fb":
+            new_lss = vid[:2] not in self.d["lss_fb"]
+            self.d["lss_fb"].setdefault(vid[:2], {"ss": f"FF{vid[:2]}"})
+        self.d["volumes"][vid] = v
+        self.save()
+        if img["kind"] == "fb" and new_lss:
+            self.notify("lss", vid[:2])
+        self.notify("volume", vid)
+        what = f"{img['devtype']}, {img['cyl']} cylinders" if img["kind"] == "ckd" else f"9336, {img['blocks']} blocks"
+        return [f"CMUC00260I importvol: {'CKD' if img['kind'] == 'ckd' else 'FB'} volume {vid} successfully imported "
+                f"from {file} ({what})."]
 
     @staticmethod
     def _name(pattern: str, vid: str, n: int) -> str:
@@ -851,6 +976,59 @@ class Storage:
             tgt["volser"] = src.get("volser", "")       # the copy has the source's label
         self.save()
 
+    def releasespace(self, ids: list, kind: str, cmd: str) -> list:
+        """initckdvol / initfbvol -action releasespace: a space-efficient
+        volume gives its extents back to the pool. As on a DS8000, its data
+        is erased: the volume is empty afterwards (a new image file; a CKD
+        volume keeps its volume serial)."""
+        ids = [volid(i) for i in id_list(ids)]
+        for vid in ids:
+            v = self.d["volumes"].get(vid)
+            if not v or (kind == "ckd" and v["kind"] != "ckd") or (kind == "fb" and v["kind"] != "fb"):
+                raise DSError("CMUN02214E", f"{cmd}: {'CKD' if kind == 'ckd' else 'FB'} volume {vid} does not exist.")
+            if v.get("sam") != "ese":
+                raise DSError("CMUN02260E", f"{cmd}: Volume {vid} is a standard volume: only the space of an "
+                                            "extent space-efficient (ESE) volume can be released.")
+            if self.flash_pairs_of(vid) or any(vid in k.split(":") for k in self.d.get("pprc", {})) \
+                    or vid in self.d.get("pprc_secondary", {}):
+                raise DSError("CMUN02261E", f"{cmd}: Volume {vid} is in a copy services relationship.")
+        msgs = []
+        for vid in ids:
+            v = self.d["volumes"][vid]
+            before = self.vol_extents(v)
+            self.notify("volume-offline", vid)        # detached, so Hercules closes the file first
+            self._make_file(v, cmd)
+            self.notify("volume", vid)
+            self.event("info", f"{cmd}: space of volume {vid} released ({before} extent(s) back to pool {v['pool']})")
+            msgs.append(f"CMUC00340I {cmd}: Space of volume {vid} successfully released.")
+        self.save()
+        self.check_pools()
+        return msgs
+
+    def check_pools(self):
+        """The pools' alerts: an event when a pool's use crosses its
+        threshold (the pool's %threshold of free extents) and when it is full
+        (space-efficient volumes cannot get more extents). Called after
+        changes and by the device servers' sampler (written ESE volumes)."""
+        for pid, p in self.d["pools"].items():
+            ext, used = self.pool_extents(pid), self.pool_used(pid)
+            if not ext:
+                continue
+            pct = 100 * used / ext
+            level = "full" if used >= ext else "threshold" if pct >= 100 - p.get("threshold", 15) else ""
+            if level == p.get("alert", ""):
+                continue
+            p["alert"] = level
+            if level == "full":
+                self.event("error", f"CMUN02263E Extent pool {pid} ({p['name']}) is full: {used} of {ext} extents are "
+                                    "allocated; space-efficient volumes cannot get more extents.")
+            elif level == "threshold":
+                self.event("warning", f"CMUN02262W Extent pool {pid} ({p['name']}) is {pct:.0f}% allocated: less than its "
+                                      f"threshold of {p.get('threshold', 15)}% of its extents is free.")
+            else:
+                self.event("info", f"Extent pool {pid} ({p['name']}) is {pct:.0f}% allocated, below its threshold again.")
+            self.save()
+
     def rmvol(self, ids: list, kind: str, cmd: str) -> list:
         ids = [volid(i) for i in id_list(ids)]
         for vid in ids:
@@ -919,7 +1097,7 @@ class Storage:
         pid = extpool.upper().split("/")[-1] if extpool else ""
         pool = self._pool(pid, "fb", "mkfbvol")
         ids = [volid(i) for i in id_list(ids)]
-        need = math.ceil(blocks * 512 / FB_EXTENT_BYTES) * len(ids)
+        need = 0 if (sam or "standard").lower() == "ese" else math.ceil(blocks * 512 / FB_EXTENT_BYTES) * len(ids)
         avail = self.pool_extents(pid) - self.pool_used(pid)
         if need > avail:
             raise DSError("CMUN02210E", f"mkfbvol: Extent pool {pid} has {avail} available extents; "
@@ -943,6 +1121,7 @@ class Storage:
                 self.notify("lss", vid[:2])
             msgs.append(f"CMUC00025I mkfbvol: FB volume {vid} successfully created.")
             self.notify("volume", vid)
+        self.check_pools()
         return msgs
 
     def chfbvol(self, ids: list, name: str | None = None, cap=None) -> list:

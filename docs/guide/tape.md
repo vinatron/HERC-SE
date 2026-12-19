@@ -32,6 +32,15 @@ into its own cache (`<se data>/tapecache`) when it is mounted and gives it back
 when the drive is unloaded, the partition is deactivated or the SE stops; the
 library keeps the copy that was written last.
 
+**A Support Element that stops without shutting down** (a crash, a kill)
+gives back, when it starts again, every volume its partitions held: uploaded
+when it was written, demounted at the library either way, also a volume
+whose download was not finished. Copies in its cache that no mount names
+are deleted. The Hercules processes of its partitions outlive such a stop
+(nothing can control them any more): the SE ends them when it starts, and
+says so in View Console Events. The storage console does the same with its
+device servers, and the HMC with its Shared DASD Server.
+
 ## Starting the tape library console
 
 ```sh
@@ -52,6 +61,45 @@ The console has three pages, all with the same user IDs:
 | `/` | The **Management Interface** (MI) |
 | `/tssc` | The **service console**, after a TS3000 System Console (TSSC) |
 | `/library` | The **physical library** (a TS4500-style GUI) |
+
+### Older models
+
+`--model` makes the console an older tape system. The model is chosen when
+the console is first started and kept: a library with volumes or host
+attachments keeps its model.
+
+```sh
+./tape.sh --model vts  --port 9980 --config ~/.hmcse/vts.json  --data ~/.hmcse/vts
+./tape.sh --model 3480 --port 9980 --config ~/.hmcse/3480.json --data ~/.hmcse/3480
+```
+
+| | TS7760 (`ts7760`, default) | 3494 VTS B20 (`vts`) | 3480 Tape Subsystem (`3480`) |
+|---|---|---|---|
+| Era | z/OS | S/390 (OS/390, MVS/ESA) | S/370 (MVS 3.8, VM/370) |
+| Machine type-model | 3957-VEC | 3494-B20 | 3480-A22 |
+| Drives | 256 virtual 3490E, 16 control units | 128 virtual 3490E, 8 control units | 8 3480 drives, one control unit (IOCP `UNIT=3480`) |
+| Media | ECCST | ECCST | CST |
+| Mounts | automated, from the hosts' requests | automated | **manual**: the operator mounts each cartridge |
+| Categories, constructs | yes | yes (Advanced Policy Management) | no |
+| Physical library (back end) | optional | optional (the 3494's 3590 drives) | no |
+| LIBRARY REQUEST, RESTful API, logical WORM, expire hold, Copy Export | yes | no | no |
+
+The Management Interface shows the model's name and only the pages it has. A
+request for what a model does not have is refused with **TL0013E**.
+
+**A manual 3480 subsystem** has no library: when a host asks for a mount (the
+SE's Automatic Mounts, or a Mount from the SE), the request waits on the
+console's **Tape Drives** page under **Mount requests**, as the operator's
+console message would. **Mount** opens the mount dialog with the drive, the
+host and the VOLSER asked for filled in (for SCRTCH, give any free
+cartridge's VOLSER); once mounted, the SE loads it on the guest's drive as it
+does any stand-alone mount. **Cancel** drops a request. The SE tells the
+partition **SE0092I** (the request waits for the operator).
+
+On the SE, a library's drives must have the model's device type: 3480
+devices (a `CNTLUNIT UNIT=3480` in IOCP Mode, or `0480 3480 tl:TL01/VTD000`)
+for a 3480 subsystem, 3490 for the others, and only as many drives as the
+model has.
 
 ## The Management Interface
 
@@ -132,7 +180,8 @@ the partition's console from the library: IEF233A and IEF233D (z/OS), IEC501A
 and IEC501E, `M devnum,volser`. A request for SCRTCH or PRIVAT takes a scratch
 volume of the category chosen in Tape Libraries > **Automatic Mounts...**
 (0002 unless changed); a VOLSER is mounted by name. The result is a hardware
-message: **SE0090I** (mounted) or **SE0091W** (not mounted, with the reason).
+message: **SE0090I** (mounted), **SE0091W** (not mounted, with the reason) or
+**SE0092I** (a manual 3480 subsystem: the request waits for its operator).
 Automatic Mounts can be turned off.
 
 **Unloading.** When the guest unloads the drive (Hercules HHC00201I, tape
@@ -140,6 +189,131 @@ closed), the SE gives the volume back, uploading it when it was written. An
 unload leaves an interrupt pending on the device: until the guest takes it,
 Hercules refuses a new mount on that drive (HHC02231E), and the SE says so and
 gives the volume back. A System Reset clears it.
+
+## Tapes from and to the Media Library
+
+The Tape Libraries window moves tapes between the CPC's Media Library and the
+library (System Programmer):
+
+* **Import...** copies a Media Library tape file (AWS or HET) into the library
+  as a new virtual volume. Its VOLSER is its VOL1 label's, or the one given (a
+  given one must match the label, when there is one). The file is checked to
+  be a whole tape: its block headers must chain from the first byte to the
+  last. It goes to the category given: FF00 (insert) unless another is chosen.
+* **Export...** copies a virtual volume into the Media Library as a new file
+  (VOLSER.het unless named); the volume stays in the library. A volume that
+  another CPC has mounted is refused until it is given back (what that CPC
+  writes is not in the library yet); a migrated volume is copied from its
+  cartridge.
+
+## Retention: logical WORM, expire hold, Copy Export
+
+* **Logical WORM** is an attribute of a data class (Constructs > Data Classes,
+  Logical WORM). A volume scratch-mounted with that data class becomes a WORM
+  volume with a new WORM identifier. Its first write is kept; a later write
+  that changes any of the data already on it is refused (the volume keeps its
+  old data, an error event TL0130E opens a TSSC service event) and the SE
+  reports the refusal. A write that keeps all the data and adds blocks after
+  it (an append) is accepted. A WORM volume is written again only after a new
+  scratch mount, which gives it a new identifier.
+* **Expire time** of a scratch category (Categories, Expire time in hours):
+  a volume returned to the category keeps its data that long; then the data is
+  deleted and the volume is an empty, standard-labelled one again. Without an
+  expire time the data stays until the volume is scratch-mounted.
+* **Expire hold**: until the expire time passes, the volume is not taken for a
+  scratch mount, moved to another category or deleted (TL0131E): its data
+  cannot be lost or brought back before then. The hold ends on its own when
+  the expire time passes. The Virtual Volumes page shows it (column Expire
+  Hold Until, and Details).
+* **Copy Export** (Virtual Volumes > Actions > Copy Export...) writes the
+  selected volumes, with their categories, constructs and WORM attribute, into
+  one archive (manifest.json and VOLSER.het each) that the browser downloads.
+  The volumes stay in this library. **Copy Export Import...** on another
+  library inserts the archive's volumes: categories and constructs that
+  library does not have are left out (the volume goes to FF00 Insert, or has no
+  construct), volumes it has already, or that are not whole tapes, are
+  skipped. A file that is not such an archive is refused (TL0140E).
+
+## Grid
+
+Two or more tape library consoles (TS7760 model) can form a **grid**, as
+TS7700 clusters do: each holds a copy of the grid's volumes, and a host
+attached to any of them can mount any volume.
+
+**Joining.** A cluster joins with no virtual volumes. On the cluster that is
+in the grid already, **Grid Summary > Actions > Grid Key** shows its key. On
+the joining cluster, **Grid Summary > Actions > Join Grid...** takes that
+cluster's address and key, and the joining cluster's own address as the
+others reach it (for https://, the other cluster's certificate is pinned: the
+fingerprint given, or the one it shows). The joining cluster gets the next
+cluster number (0-7), the grid's composite library ID, categories and
+constructs, and copies of the volumes. Every cluster learns of the others.
+
+**Copies.** Every second each cluster sends the others what changed:
+categories and constructs (the newest wins), each volume's metadata
+(category, constructs, WORM, owner), and its data according to its
+management class's **copy mode** (Constructs > Management Classes):
+
+| Copy mode | The volume's data on the other clusters |
+|---|---|
+| DEFERRED (default) | Copied from a queue, a moment after the host gave the volume back |
+| RUN | Copied before the host's demount completes (if a cluster cannot be reached then, the copy is deferred) |
+| NOCOPY | Not copied: the other clusters keep the metadata only |
+
+**Ownership.** Each volume has an owning cluster, the only one that mounts
+it. A cluster asked to mount a volume it does not own takes ownership from
+the owner first (refused while the volume is mounted there, TL0505E) and, if
+its copy is older or it has none (NOCOPY), gets the latest copy from a
+cluster that has it. A scratch mount takes a free scratch volume this
+cluster owns, or takes over a free one of another cluster.
+
+**A cluster is gone.** Grid Summary shows the clusters and whether they can
+be reached. A volume owned by a cluster that cannot be reached is not
+mounted (TL0602E) until the operator puts this cluster in **Ownership
+Takeover Mode** for that cluster (Grid Summary > Actions). Then this cluster
+takes ownership of such volumes when they are mounted, with the latest copy
+the reachable clusters have (TL0604E if none has it). Enable it only when
+the other cluster is really down, or both could write the same volume.
+
+`LI REQ,STATUS,GRID` lists the clusters, and the RESTful API's `clusters`
+endpoint returns all of them. The Virtual Volumes page has the columns
+**Owner Cluster** and **Copy** (Customize Columns).
+
+## RESTful API
+
+The console serves the TS7700 RESTful API (IBM TS7700 Release 6.0 Guide,
+SG24-8464, chapter 17), for automation. As on a TS7700 it reads: changes are
+made in the Management Interface, by the hosts or with LIBRARY REQUEST.
+
+Get a token with a console user ID and password (any role; a user who must
+change the password is refused until it is changed in the MI). It is valid for
+the MI's session timeout (Cluster Settings); a POST with a token that is still
+valid renews it:
+
+```
+$ url=https://tapelib:9980
+$ tok=$(curl -s -k -X POST -H "Content-Type: application/json" \
+    -d '{"username":"admin","password":"..."}' $url/api/v1/token | jq -r '.data[0].token')
+$ curl -s -k -H "Authorization: Bearer $tok" "$url/api/v1/categories?type=scratch" | jq
+```
+
+A response is `{"metadata": {...}, "data": [...]}`. The endpoints, under
+`/api/v1/` and `/api/v2/`: `clusters`, `categories` (with `expireTime`,
+`expireHold` and the volume counts), `virtualVolumes`, `virtualDrives`,
+`storageGroups`, `managementClasses`, `storageClasses`, `dataClasses` (with
+`logicalWorm`) and `events`. A query takes:
+
+* filters: `attribute=value`, joined with `&`; a nested attribute as
+  `parent.child` (`owningClusters.virtualVolumes=5`);
+* `sort=attribute`, or `sort=-attribute` for descending;
+* `limit=x&offset=y` (both, offset counting from 0).
+
+With `Content-Type: text/csv` the answer is CSV. `GET /api/docs` gives the API
+description document (OpenAPI, YAML). Errors are
+`{"message": ..., "statusCode": n}`: 401 for a missing or expired token or a
+bad password, 400 for an unknown attribute or bad pagination, 405 for any
+method but GET. The console logs each token it gives out and each failed
+logon in its events.
 
 ## LIBRARY REQUEST
 
@@ -232,6 +406,11 @@ library requests and Automatic Mounts. It sends them to the CPC's SE, with the
 SE's task checks: Tape Libraries for System Programmers, Mount Media for
 operators too.
 
+**I/O Subsystems** (HMC Console Actions, System Programmer) lists the storage
+systems and tape libraries of all CPCs: one row per subsystem (by its
+console's address) with the CPCs attached to it, its volumes or scratch
+volumes and mounts, and whether every CPC communicates with it.
+
 ![Tape Libraries on the HMC](screenshots/126-hmc-tape-libraries.png)
 
 ## Checking it end to end
@@ -250,19 +429,52 @@ deactivation.
 HERCULES_BIN=/opt/hercules/bin/hercules python3 examples/tape-library-test/e2e.py
 ```
 
+## HTTPS
+
+`--tls` serves the console over HTTPS, with a self-signed certificate it makes
+in its data directory (`https-cert.pem`, `https-key.pem`), or with your own:
+`--tls-cert FILE --tls-key FILE`. When it starts it prints the certificate's
+SHA-256 fingerprint. On the SE, give the console's address as `https://host:port`:
+the SE pins the certificate. Leave **Certificate (SHA-256)** blank to take the
+one the console shows (compare it with the one it printed), or give it to have
+any other certificate refused at once. The SE checks the fingerprint on every
+connection; if the console's certificate changes, the SE cannot connect until
+the definition is changed with the new fingerprint. Over HTTPS the attachment
+keys, the logon passwords and the volumes' data are encrypted.
+
+## Backing up the console
+
+**Cluster Settings > Download Backup** (Administrator), or `GET /api/backup`,
+gives a `.tar.gz` of the console's configuration: users, hosts and their
+attachment keys, categories, constructs, the volume definitions and the
+physical library (not the volumes' contents, which are in the cache and
+cartridge directories). To restore it, stop the console and run
+
+```sh
+./tape.sh --restore BACKUP.tar.gz --config ~/.hmcse/tape_config.json
+```
+
+then start it as usual. Keep the backup as safely as the console: it holds
+password hashes and attachment keys. A CPC's tape library definitions are in
+the SE's own Backup Critical Data; the volumes its partitions hold at the time
+are not (they are state, not configuration), and a restore keeps the SE's
+current ones.
+
 ## Messages
 
 The tape library console's messages are **TLnnnnE**; the SE's automatic mounts
-give **SE0090I** and **SE0091W**.
+give **SE0090I**, **SE0091W** and **SE0092I**.
 
 | Range | About |
 |---|---|
-| TL0001E-TL0011E | Logon, passwords, users and roles, settings |
+| TL0001E-TL0013E | Logon, passwords, users and roles, settings; TL0013E: the model has no such function |
 | TL0101E-TL0112E | Virtual volumes (VOLSERs, ranges, insert, delete) |
-| TL0201E-TL0206E | Categories |
-| TL0301E-TL0303E | Constructs, the storage class's tape partition |
+| TL0120E-TL0140E | Imported tapes (TL0120E-TL0122E), logical WORM (TL0130E write refused), expire hold (TL0131E), Copy Export (TL0140E) |
+| TL0201E-TL0208E | Categories (TL0207E-TL0208E expire time and hold) |
+| TL0301E-TL0305E | Constructs, the storage class's tape partition, logical WORM (data classes only), copy mode (management classes only) |
 | TL0401E-TL0404E | Host attachments |
-| TL0501E-TL0512E | Virtual drives and mounts (TL0502E drive in use, TL0504E no scratch volume, TL0505E volume mounted elsewhere, TL0512E volume file missing) |
+| TL0501E-TL0513E | Virtual drives and mounts (TL0502E drive in use, TL0504E no scratch volume, TL0505E volume mounted elsewhere, TL0512E volume file missing, TL0513E no such mount request) |
+| TL0601E-TL0609E | Grid: ownership (TL0601E owned by another cluster, TL0602E its owner cannot be reached), copies (TL0603E a cluster's answer, TL0604E no latest copy), joining (TL0605E-TL0609E) |
 | TL0701E-TL0702E | Library requests |
 | TL0801E-TL0802E | Cluster state (TL0801E: Service Prep, no new mounts) |
 | TL0901E-TL0913E | Service console (service events, call home) |
