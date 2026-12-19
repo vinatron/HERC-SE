@@ -7,15 +7,16 @@ storage system (docs/storage-progress.md, steps 1-16), on 2026-12-10.
 ## Where to pick up
 
 **T1-T11 done; released**: PR #7 (dev to main) was merged on 2026-12-18.
-Next: the recommended additions R1-R15 in `docs/todo.md` (not started, except
-R15's tape chapter, done in T11).
+The recommended additions R1-R15 in `docs/todo.md` are done too (released
+with PRs #9, #10 and #11, 2026-12-18 and 2026-12-19). Nothing is pending
+here; what the tests do not cover yet is listed in `tests/README.md`.
 Done during the pause, at the user's request: Console Default User Settings,
 I/O Menus page (the subsystem menus and the original distributed menus can
 each be hidden; `val_iomenus.py` in the scratchpad).
 
 **T1-T4 done.** The user asked (2026-12-10) for the real TS7700 consoles too:
 the faithful MI, the host LI REQ console, the TSSC service console and the
-physical tape library (T6-T9 below). **Next: T5**, mounts from the operating system's side: Mount
+physical tape library (T6-T9 below). (Then T5 came next; done since:) mounts from the operating system's side: Mount
 Media listing library volumes, and mount message automation (IEF233A,
 IEC501A, ...) on the integrated console.
 

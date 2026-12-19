@@ -80,3 +80,17 @@ def test_tape_console_as_a_3480_subsystem(consoles):
     api.post("/api/volumes/insert", {"first": "T00000", "count": 3})
     Client(c.url, api.get(f"/api/hosts/{hid}/key")["key"]).post("/api/attach/mount", {"drive": 2, "volser": "T00001"})
     checked(run_node("tape_models.js", env={"URL": c.url, "PASSWORD": PASSWORD}), 9)
+
+
+def test_ess_and_ramac_consoles(consoles):
+    urls = {}
+    for model, ss, cyl in (("ess2105", "2100", 3339), ("ramac2", "0100", 3339)):
+        c = consoles("storage", "--model", model)
+        api = c.setup_admin()
+        for line in ["mkextpool -rankgrp 0 -stgtype ckd ckd_0", "mkarray -raidtype 5 -arsite S1",
+                     "mkrank -array A0 -stgtype ckd -extpool P0", f"mklcu -qty 1 -id 00 -ss {ss}",
+                     f"mkckdvol -extpool P0 -cap {cyl} -volser LB 0000-0001"]:
+            r = api.post("/api/dscli", {"command": line, "confirmed": True})
+            assert r["rc"] == 0, (model, line, r["output"])
+        urls[model] = c.url
+    checked(run_node("storage_models.js", env={"ESS_URL": urls["ess2105"], "RAMAC_URL": urls["ramac2"], "PASSWORD": PASSWORD}), 7)
