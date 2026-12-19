@@ -116,7 +116,13 @@ Log on to the HMC as **SYSPROG**.
 
 1. Groups > CPC Images, select LINUX01 (03E5DE), Daily > **Activate**.
 2. Recovery > **Load** (the load address is filled in), then
-   **Operating System Messages** to drive the installer.
+   **Operating System Messages** to answer the installer's network questions
+   (qeth, device 0400, address 192.168.200.2/24, gateway 192.168.200.1, a name
+   server such as 8.8.8.8, a remote installation password). It then goes on
+   over SSH: `docker compose -f container/compose.yaml exec se1 ssh
+   installer@192.168.200.2` (the SE container has an SSH client, and passes
+   the partition's traffic on to other networks, `GUEST_NAT`, so the
+   installer reaches its package mirror).
 3. Recovery > **Integrated 3270 Console** or **Integrated ASCII Console**.
 4. Select 03E5DE in Defined CPCs, Recovery > **Single Object Operations**.
 5. Right-click LINUX01 > **CHPIDs**. It has two OSA channels:

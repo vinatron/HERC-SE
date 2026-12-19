@@ -47,6 +47,7 @@ services:
     command: ["se"]
     environment:
       BACKGROUND: s390
+      GUEST_NAT: 192.168.200.0/24     # LINUX01's OSA network reaches out through the container (installers)
     # OSA channels (QETH, LCS) make tap interfaces: they need /dev/net/tun
     # and the NET_ADMIN capability (used by Hercules' setuid hercifc helper,
     # and by the SE for shared OSA-Express ports: host bridges). IP forwarding
@@ -68,6 +69,7 @@ services:
     command: ["se"]
     environment:
       BACKGROUND: zseries
+      GUEST_NAT: 192.168.200.0/24
     # OSA channels (QETH, LCS) make tap interfaces: they need /dev/net/tun
     # and the NET_ADMIN capability (used by Hercules' setuid hercifc helper,
     # and by the SE for shared OSA-Express ports: host bridges). IP forwarding
