@@ -41,7 +41,7 @@ browser tiers with them.
 | `test_ferrite.py` | (needs a Ferrite SE) | The HMC with a Ferrite SE (`examples/ferrite-test/e2e.py`): runs when `FERRITE_SE_URL` (and `FERRITE_SE_TOKEN`) are set, skipped otherwise |
 | `test_tape_recovery.py` | fast, hercules | A killed SE gives back its tape volumes when it starts again (written data uploaded; unfinished mounts; stale copies), and ends the Hercules processes the last run left |
 | `test_backup.py` | fast | Backups: an SE's storage and tape definitions (without its tape mounts) restored and connected at once; the tape and storage consoles' own backups and --restore |
-| `test_tls.py` | fast, hercules | HTTPS consoles (--tls): the SE pins their certificates, refuses a wrong or changed one, takes a new one when given; a guest's DASD I/O through an HTTPS storage console |
+| `test_tls.py` | fast, hercules | HTTPS consoles (--tls): the SE pins their certificates, refuses a wrong or changed one, takes a new one when given; the dscli program's certificate pinning; a guest's DASD I/O through an HTTPS storage console |
 | `test_import.py` | fast | DASD images as volumes: headers, lsimportfile, importvol and its refusals |
 | `test_tape_media.py` | fast, hercules | Tapes between the Media Library and the tape library: import (VOL1 label, refusals) and export; guests read the exported copy and the re-imported volume |
 | `test_tape_grid.py` | fast | Two tape consoles as a grid: joining, DEFERRED / RUN / NOCOPY copies, ownership between clusters, Ownership Takeover Mode once a cluster is killed, LI REQ and REST |

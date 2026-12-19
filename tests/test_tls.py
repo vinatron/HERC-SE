@@ -81,6 +81,23 @@ def test_se_attaches_to_an_https_storage_console(consoles):
     assert until(lambda: "8002" in [v["id"] for v in se.api.get(C + "/storage-systems")[0]["volumes"]], 15)
 
 
+def test_dscli_pins_the_storage_console_certificate(consoles, capsys):
+    """dscli to an https:// console: refused without -fingerprint (it says
+    which one the console shows), runs with the right one, refuses another."""
+    from hmcse.storage import dscli_client
+    st = consoles("storage", "--tls")
+    st.setup_admin()
+    fp = printed_fingerprint(st)
+    args = ["-hmc1", st.url, "-user", "admin", "-passwd", "Passw0rd1"]
+    assert dscli_client.main(args + ["lssi"]) == dscli_client.RC_CONN
+    assert f"CMUN00036E" in capsys.readouterr().err and fp in open(st.log).read()
+    assert dscli_client.main(args + ["-fingerprint", fp, "lssi"]) == 0
+    assert "IBM.2107" in capsys.readouterr().out
+    wrong = fp[:-2] + ("00" if not fp.endswith("00") else "11")
+    assert dscli_client.main(args + ["-fingerprint", wrong, "lssi"]) == dscli_client.RC_CONN
+    assert "not " + wrong in capsys.readouterr().err
+
+
 @pytest.mark.hercules
 def test_guest_dasd_io_through_an_https_storage_console(consoles, tmp_path):
     """A partition writes and reads a storage system volume: its I/O goes

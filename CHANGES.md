@@ -74,6 +74,8 @@ their own version under Console Actions → What's New.
 - Volumes made of existing DASD images (HERC-SE extension): `lsimportfile` and `importvol -extpool P -file NAME [-volser V] [-move] ID`, and Volumes > Import volume... in the DS8884 GUI. CKD (3390, 3380) and FBA images, compressed or not, from the storage server's import directory; type and size from the image's header; stored compressed.
 
 ### HTTPS
+- The `dscli` program connects to an https:// storage console by the certificate's SHA-256 fingerprint (`-fingerprint`, or `fingerprint:` in the profile); without one it shows the console's fingerprint and stops.
+- Docker lab: `x-tls: "1"` in `container/compose.yaml` makes the storage and tape library consoles serve HTTPS, and the setup service defines them on the SEs at https:// addresses (the SEs pin the certificates); `x-tape-model` chooses the tape library's model.
 - The storage and tape library consoles serve HTTPS with `--tls` (a self-signed certificate made in the data directory) or `--tls-cert` / `--tls-key`, and print the certificate's SHA-256 fingerprint. An SE attaching to them at an https:// address pins the certificate (given in the new Certificate field, or the one the console shows) and refuses another one; the storage volumes' tunnels use wss://.
 
 ### Backups
