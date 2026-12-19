@@ -157,6 +157,8 @@ class Back:
                 raise TLError("TL1011E", "Cartridges are in the frames to be removed: eject them first.")
             p["frames"] = val
         if "enabled" in b:
+            if b["enabled"]:
+                self.lib.need("physical")
             if not b["enabled"] and any(r.get("migrated") for r in self.lib.d["volumes"].values()):
                 raise TLError("TL1012E", "Virtual volumes are only on tape (migrated): recall them before the back end is turned off.")
             p["enabled"] = bool(b["enabled"])

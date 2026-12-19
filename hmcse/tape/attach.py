@@ -236,8 +236,10 @@ class TapeLibraries:
             if name not in self.cfg:
                 problems.append(f"Device {devnum}: there is no tape library {name} (Tape Libraries task); the device is not defined")
                 continue
-            if devtype not in TAPE_TYPES or drive > 0xFF:
-                problems.append(f"Device {devnum}: a tape library drive is a 3490 device, VTD000-VTD0FF; the device is not defined")
+            dev, drives = self.drive_type(name)
+            if devtype not in TAPE_TYPES or (dev and devtype != dev) or drive >= drives:
+                problems.append(f"Device {devnum}: a drive of tape library {name} is a {dev or '3490'} device, "
+                                f"{vtd(0)}-{vtd(drives - 1)}; the device is not defined")
                 continue
             binds[devnum.zfill(4)] = (name, drive, "file")
             if not self.state.get(name, {}).get("connected"):
@@ -255,13 +257,20 @@ class TapeLibraries:
         anyc = [n for n, c in sorted(self.cfg.items()) if not c.get("chpids")]
         return anyc[0] if len(anyc) == 1 else None
 
+    def drive_type(self, name: str) -> tuple:
+        """A library's drive device type (3490, or 3480 for a 3480 subsystem)
+        and number of drives, as its console says (none known yet: any
+        tape type, 256 drives)."""
+        i = self.state.get(name, {}).get("info") or {}
+        return i.get("device"), int(i.get("drives") or 256)
+
     def iocp_resolver(self, cfg: dict, image: str):
-        """For iocp.partition_devices: a tape device on a 3490 control unit of a tape library."""
+        """For iocp.partition_devices: a tape device on a 3490 (or 3480) control unit of a tape library."""
         self.bindings.setdefault(image, {})
 
         def resolve(d, devtype):
             cu = cfg["cus"].get(d["cus"][0], {})
-            if cu.get("unit") != "3490":
+            if cu.get("unit") not in ("3490", "3480"):
                 return None
             name = None
             for key in cu["paths"]:
@@ -270,13 +279,17 @@ class TapeLibraries:
                     break
             if not name:
                 return None         # an ordinary 3490 drive (device map file, or no tape)
+            dev, drives = self.drive_type(name)
+            if dev and cu.get("unit") != dev:
+                return None, (f"Device {d['devnum']}: tape library {name} has {dev} drives, not {cu.get('unit')}; "
+                              "the device is not defined")
             try:
                 drive = int(cu.get("cuadd") or "0", 16) * 16 + int(d["unitadd"], 16)
             except ValueError:
                 return None, f"Device {d['devnum']}: CUADD/UNITADD do not name a virtual drive"
-            if drive > 0xFF:
-                return None, (f"Device {d['devnum']}: CUADD {cu.get('cuadd')} UNITADD {d['unitadd']} is past VTD0FF; "
-                              "the device is not defined")
+            if drive >= drives:
+                return None, (f"Device {d['devnum']}: CUADD {cu.get('cuadd')} UNITADD {d['unitadd']} is past "
+                              f"{vtd(drives - 1)}, the last drive of tape library {name}; the device is not defined")
             self.bindings[image][d["devnum"]] = (name, drive, "iocp")
             return self._statement(image, d["devnum"], devtype, name, drive), None
         return resolve
@@ -307,6 +320,13 @@ class TapeLibraries:
             try:
                 r = await self._call(name, "POST", "/api/attach/mount",
                                      json={"drive": drive, **({"volser": volser.upper()} if volser else {"scratch": scratch or "0002"})})
+                if r.get("pending"):
+                    # a manual tape subsystem: the request waits for its operator;
+                    # the mount made at its console is loaded then (_on_event)
+                    self.mounts.pop(key, None)
+                    self.se.config.save()
+                    return {"pending": True, "volser": r.get("volser") or volser.upper() or "SCRTCH", "drive": vtd(drive),
+                            "library": name}
                 v = r["volume"]["volser"]
                 self.mounts[key]["volser"] = v
                 await self._load(img, devnum, name, drive, v, user, scratch=bool(not volser))
@@ -485,6 +505,10 @@ class TapeLibraries:
             try:
                 r = await self.mount(img, devnum, "" if scratch else volser, self.automount["scratch"] if scratch else "",
                                      "Automatic mount")
+                if r.get("pending"):
+                    await img._hw("SE0092I", f"Tape library {r['library']}: the {msgid} mount request for {r['volser']} on "
+                                             f"{devnum} ({r['drive']}) waits for the operator at the library's console")
+                    return
                 await img._hw("SE0090I", f"Tape library {r['library']}: volume {r['volser']} mounted on {devnum} "
                                          f"({r['drive']}) for the operating system's {msgid} request"
                                          + (f" (scratch, category {self.automount['scratch']})" if scratch else ""))

@@ -21,7 +21,7 @@ import time
 
 from .. import __version__
 from ..media import utility
-from .model import DRIVES, MTM, TLError
+from .model import TLError
 
 COUNTRY_RE = r"^[A-Z]{2}$"
 
@@ -70,9 +70,9 @@ class Service:
         d, sm = self.d, self.lib.summary()
         pl = problems(self.lib)
         return {
-            "system": {"name": d["name"], "mtm": MTM, "serial": d["serial"], "library_id": d["library_id"],
+            "system": {"name": d["name"], "mtm": self.lib.m["mtm"], "label": self.lib.m["label"], "serial": d["serial"], "library_id": d["library_id"],
                        "composite_id": d["composite_id"], "state": d.get("cluster_state", "online"),
-                       "heartbeat": time.time(), "installed": d.get("installed"), "drives": DRIVES,
+                       "heartbeat": time.time(), "installed": d.get("installed"), "drives": self.lib.drives,
                        "drives_in_use": sm["drives_in_use"], "volumes": sm["volumes"], "hosts": sm["hosts"],
                        "cache_used": sm["cache_used"], "cache_size": sm["cache_size"],
                        "open_problems": sum(1 for p in pl if p["status"] == "open")},
@@ -86,7 +86,7 @@ class Service:
         }
 
     def levels(self) -> list:
-        rows = [("Cluster code", f"HERC-SE {__version__}"), ("Machine type-model", MTM),
+        rows = [("Cluster code", f"HERC-SE {__version__}"), ("Machine type-model", self.lib.m["mtm"]),
                 ("Python", ".".join(map(str, __import__("sys").version_info[:3])))]
         for tool in ("hetinit", "hetmap"):
             try:

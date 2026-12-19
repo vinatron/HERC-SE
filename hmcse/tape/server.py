@@ -42,7 +42,7 @@ from aiohttp import web
 
 from .. import backup, common
 from ..common import BrowserWebSocket, ConfigFile, Hub
-from .model import CONSTRUCTS, DRIVES, MTM, ROLE_CAN, ROLES, Library, TLError, drive_name
+from .model import CONSTRUCTS, MODELS, ROLE_CAN, ROLES, Library, TLError, drive_name
 from .restapi import RestAPI
 from .service import Service
 
@@ -54,10 +54,10 @@ def _err(e: TLError, status: int = 400):
 
 
 class TapeConsole:
-    def __init__(self, config_path: str, data_dir: str):
+    def __init__(self, config_path: str, data_dir: str, model: str | None = None):
         self.config = ConfigFile(config_path, {})
         os.makedirs(data_dir, exist_ok=True)
-        self.lib = Library(self.config, data_dir)
+        self.lib = Library(self.config, data_dir, model)
         self.hub = Hub()
         self.sessions: dict[str, dict] = {}
         self.attach_streams: dict[str, set] = {}        # host ID -> websockets
@@ -151,7 +151,10 @@ class TapeConsole:
 
     async def info(self, request):
         s = self._session(request)
-        return web.json_response({"name": self.d["name"], "mtm": MTM, "serial": self.d["serial"],
+        m = self.lib.m
+        return web.json_response({"name": self.d["name"], "mtm": m["mtm"], "serial": self.d["serial"],
+                                  "model": self.lib.model, "label": m["label"], "product": m["product"],
+                                  "features": sorted(m["features"]),
                                   "library_id": self.d["library_id"], "login_message": self.d.get("login_message", ""),
                                   "setup_key_needed": not self.d.get("admin_changed"),
                                   "session": {"user": s["user"], "groups": s["groups"], "must_change": s["must_change"]}
@@ -169,9 +172,11 @@ class TapeConsole:
                           "mounted": sum(1 for r in d["drives"].values() if r.get("host") == hid),
                           "attached": len(self.attach_streams.get(hid, ()))})
         return web.json_response({
-            "system": {"name": d["name"], "desc": d.get("desc", ""), "serial": d["serial"], "mtm": MTM,
+            "system": {"name": d["name"], "desc": d.get("desc", ""), "serial": d["serial"], "mtm": lib.m["mtm"],
+                       "model": lib.model, "label": lib.m["label"], "product": lib.m["product"], "device": lib.m["device"],
+                       "automated": lib.m["automated"], "features": sorted(lib.m["features"]),
                        "library_id": d["library_id"], "composite_id": d["composite_id"], "installed": d.get("installed"),
-                       "cache": lib.cache_dir, "drives": DRIVES, "login_message": d.get("login_message", ""),
+                       "cache": lib.cache_dir, "drives": lib.drives, "login_message": d.get("login_message", ""),
                        "logout_minutes": d.get("logout_minutes", 30), "state": d.get("cluster_state", "online"),
                        "refreshed": time.time()},
             "summary": lib.summary(),
@@ -180,6 +185,7 @@ class TapeConsole:
                      "partition_mib": lib.back.d["settings"]["partition_mib"]},
             "volumes": [lib.vol_row(v) for v in sorted(d["volumes"])],
             "drives": lib.drive_rows(),
+            "requests": lib.request_rows(),
             "categories": [{"id": c, **x, "volumes": lib.summary()["by_category"].get(c, 0)} for c, x in sorted(d["categories"].items())],
             "constructs": {k: [{"name": n, **x} for n, x in sorted(d["constructs"][k].items())] for k in CONSTRUCTS},
             "construct_names": CONSTRUCTS,
@@ -290,6 +296,11 @@ class TapeConsole:
         return await self._op(request, "drives", lambda s, b: self.lib.mount(
             str(b["host"]), drive, str(b.get("volser", "") or ""), str(b.get("scratch", "") or ""), s["user"]))
 
+    async def request_cancel(self, request):
+        """A manual subsystem: the operator cancels a host's mount request."""
+        rid = request.match_info["id"]
+        return await self._op(request, "drives", lambda s, b: self.lib.cancel_request(rid, s["user"]))
+
     async def drive_demount(self, request):
         """Force a demount (the host's copy is not taken back)."""
         drive = request.match_info["drive"]
@@ -339,8 +350,8 @@ class TapeConsole:
         self.require(request)
         d, sm = self.d, self.lib.summary()
         rows = [("Distributed library", d["library_id"]), ("Composite library", d["composite_id"]), ("Cluster name", d["name"]),
-                ("Description", d.get("desc", "")), ("Machine type-model", MTM), ("Serial number", d["serial"]),
-                ("Cluster state", d.get("cluster_state", "online")), ("Virtual drives", DRIVES),
+                ("Description", d.get("desc", "")), ("Machine type-model", self.lib.m["mtm"]), ("Serial number", d["serial"]),
+                ("Cluster state", d.get("cluster_state", "online")), ("Virtual drives", self.lib.drives),
                 ("Virtual volumes", sm["volumes"]), ("Cache used (bytes)", sm["cache_used"]), ("Cache size (bytes)", sm["cache_size"]),
                 ("Host attachments", sm["hosts"])]
         text = "\n".join(",".join('"' + str(x).replace('"', '""') + '"' for x in r) for r in rows) + "\n"
@@ -424,6 +435,7 @@ class TapeConsole:
 
     def _request_reply(self, keywords, who: str):
         try:
+            self.lib.need("lireq")
             lines = self.lib.request(keywords)
         except TLError as e:
             return _err(e)
@@ -464,6 +476,8 @@ class TapeConsole:
         hid, _ = self._host(request)
         b = await request.json()
         try:
+            if not self.lib.m["automated"]:     # a manual subsystem: the operator mounts it
+                return web.json_response({"ok": True, **self.lib.mount_request(hid, b.get("drive"), str(b.get("volser", "") or ""))})
             row = self.lib.mount(hid, b.get("drive"), str(b.get("volser", "") or ""), str(b.get("scratch", "") or ""))
         except TLError as e:
             return _err(e, 409 if e.code in ("TL0502E", "TL0505E") else 400)
@@ -660,7 +674,7 @@ class TapeConsole:
     async def startup(self, app):
         self.clock = asyncio.get_event_loop().create_task(self._clock())
         if not self.d.get("admin_changed"):
-            print(f"\n  TS7760 tape library console: log on as admin (password admin) and enter setup key "
+            print(f"\n  {self.lib.m['label']} tape library console: log on as admin (password admin) and enter setup key "
                   f"{common.SETUP_KEY}\n", flush=True)
 
     def build_app(self) -> web.Application:
@@ -712,7 +726,9 @@ class TapeConsole:
         r.add_get("/api/backup", self.backup)
         r.add_post("/api/copyexport", self.copy_export)
         r.add_post("/api/copyexport/import", self.copy_import)
-        self.rest.add_routes(r)
+        if self.lib.has("rest"):
+            self.rest.add_routes(r)
+        r.add_delete("/api/requests/{id}", self.request_cancel)
         r.add_post("/api/drives/{drive}/mount", self.drive_mount)
         r.add_post("/api/drives/{drive}/demount", self.drive_demount)
         r.add_post("/api/users", self.user_add)
@@ -741,19 +757,24 @@ class TapeConsole:
 
 
 def main():
-    ap = argparse.ArgumentParser(description="TS7760-style virtual tape library console for HERC-SE")
+    ap = argparse.ArgumentParser(description="Virtual tape library console for HERC-SE (TS7760, 3494 VTS or 3480)")
     ap.add_argument("--config", default=os.path.expanduser("~/.hmcse/tape_config.json"))
     ap.add_argument("--data", default=os.path.expanduser("~/.hmcse/tape_data"),
                     help="the library's data directory (the tape volume cache is <data>/cache)")
     ap.add_argument("--host", default="0.0.0.0")
     ap.add_argument("--port", type=int, default=9980)
+    ap.add_argument("--model", choices=sorted(MODELS), help="ts7760 (default), vts (IBM 3494 with a Virtual Tape Server "
+                    "B20, S/390 era) or 3480 (a manual IBM 3480 tape subsystem, S/370 era); kept once chosen")
     common.add_tls_args(ap)
     ap.add_argument("--restore", metavar="FILE", help="restore a backup of the console's configuration (Cluster "
                     "Settings > Backup) and exit; then start it as usual")
     args = ap.parse_args()
     if args.restore:
         sys.exit(backup.restore_cli(args.restore, "tape", args.config, None))
-    tc = TapeConsole(args.config, args.data)
+    try:
+        tc = TapeConsole(args.config, args.data, args.model)
+    except ValueError as e:
+        sys.exit(str(e))
     common.run(tc.build_app(), args.host, args.port, common.tls_from_args(args, args.data, "Tape library console"))
 
 

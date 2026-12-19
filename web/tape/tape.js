@@ -83,7 +83,7 @@ async function act(body, path, opts) {
 
 async function start() {
   INFO = await api("/api/info", { anon: true });
-  document.title = `${INFO.name} - TS7700 Management Interface`;
+  document.title = `${INFO.name} - ${brand()[1]}`;
   if (INFO.session && !INFO.session.must_change) return enter();
   logon();
 }
@@ -92,7 +92,7 @@ function logon(message = "", ctx = null) {
   $("#shell").classList.add("hidden");
   const L = $("#logon");
   L.classList.remove("hidden");
-  L.innerHTML = `<div class="card"><div><h1>TS7700</h1><h2>Management Interface &middot; ${esc(INFO.name)}</h2>
+  L.innerHTML = `<div class="card"><div><h1>${brand()[0]}</h1><h2>${esc(brand()[1].replace(/^\S+ /, ""))} &middot; ${esc(INFO.name)}</h2>
     <form autocomplete="off">${ctx ? `<div style="font-size:12px;color:#b28600">Your password has expired. Choose a new password.</div>
         <label>New password</label><input type="password" name="new">
         <label>Confirm new password</label><input type="password" name="confirm">
@@ -148,13 +148,21 @@ const MENU = [
   ["service", "Service", [["libreq", "Library Request"], ["tssc", "Service Console (TSSC)"]]],
 ];
 const TITLE = Object.fromEntries(MENU.flatMap(([k, t, o]) => o.map(([p, n]) => [p, [k, t, n]])));
+/* The model (tape.sh --model): a TS7760, a 3494 with a VTS B20 or a manual
+   3480 subsystem have different pages. */
+const NEED = { library: "physical", categories: "categories", sg: "constructs", mc: "constructs", sc: "constructs", dc: "constructs", libreq: "lireq" };
+const feat = (f) => (S ? S.system.features : INFO.features || []).includes(f);
+const BRAND = { ts7760: ["TS7700", "TS7700 Management Interface"], vts: ["3494 VTS", "TotalStorage ETL Specialist"],
+  3480: ["3480", "3480 Tape Subsystem Console"] };
+const brand = () => BRAND[(S ? S.system.model : INFO.model) || "ts7760"] || BRAND.ts7760;
+const menu = () => MENU.map(([k, t, o]) => [k, t, o.filter(([p]) => !NEED[p] || feat(NEED[p]))]).filter(([, , o]) => o.length);
 
 /* The banner after the TS7700 MI's: the composite library and cluster as a
    breadcrumb, the product name, the event bell, help and the user menu. The
    bottom bar: the LI REQ Command panel and the cluster's gauges. */
 function chrome() {
   const role = S.roles.find((r) => r.id === S.me.groups[0])?.name || S.me.groups[0];
-  $("#top").innerHTML = `<span class="brand">TS7700</span><span class="crumb"></span><span class="product">TS7700 Management Interface</span><span class="sp"></span>
+  $("#top").innerHTML = `<span class="brand">${brand()[0]}</span><span class="crumb"></span><span class="product">${brand()[1]}</span><span class="sp"></span>
     <span class="mono ident" style="color:#a8a8a8"></span>
     <span class="bell" title="Events">&#x1F514;<b class="hidden"></b></span><span class="help" title="Help">?</span>
     <span class="user">${esc(S.me.user)} (${esc(role)}) &#x25BE;</span>`;
@@ -164,18 +172,19 @@ function chrome() {
     <p>The icons on the left open the pages. <b>LI REQ Command</b> at the bottom issues LIBRARY REQUEST commands as a host would.
     The gauges show the tape volume cache, the copy queue (a one-cluster grid copies nothing) and the cluster's health.</p>
     <p>Messages: TL0xxxE are this console's errors; hosts get CBR1280I for LI REQ.</p>
-    <p><b>RESTful API</b>: POST <span class="mono">/api/v1/token</span> with a user ID and password gives a token (valid for the session
+    ${feat("rest") ? `<p><b>RESTful API</b>: POST <span class="mono">/api/v1/token</span> with a user ID and password gives a token (valid for the session
     timeout); then GET <span class="mono">/api/v1/clusters</span>, <span class="mono">categories</span>, <span class="mono">virtualVolumes</span>,
     <span class="mono">virtualDrives</span>, <span class="mono">storageGroups</span>, <span class="mono">managementClasses</span>,
     <span class="mono">storageClasses</span>, <span class="mono">dataClasses</span> and <span class="mono">events</span> with the token as a
-    bearer token, and <span class="mono">/api/docs</span> for the description document.</p>`);
-  $("#rail").innerHTML = MENU.map(([k, t]) => `<div class="ic" data-k="${k}" title="${t}">${ICONS[k]}</div>`).join("");
+    bearer token, and <span class="mono">/api/docs</span> for the description document.</p>` : ""}`);
+  $("#rail").innerHTML = menu().map(([k, t]) => `<div class="ic" data-k="${k}" title="${t}">${ICONS[k]}</div>`).join("");
   $$("#rail .ic").forEach((el) => { el.onmouseenter = () => fly(el); el.onclick = () => fly(el); });
   $("#status").innerHTML = `<span class="lireq-b" id="lireq-b">LI REQ Command &#x25B4;</span><span class="sp" style="flex:1"></span>
     <span class="gauge" id="g-cache" title="Physical Cache"><i></i><span></span></span>
     <span class="gauge blue" id="g-copy" title="Copy Queue"><i></i><span></span></span>
     <span class="gauge" id="g-health" title="Health"><i style="width:100%"></i><span></span></span>`;
   $("#lireq-b").onclick = () => { $("#lireq").classList.toggle("hidden"); drawLireq(); };
+  if (!feat("lireq")) $("#lireq-b").classList.add("hidden");
   $("#g-cache").onclick = () => show("cluster");
   $("#g-health").onclick = () => show("cluster");
 }
@@ -233,7 +242,7 @@ function drawLireq() {
 function fly(el) {
   $$(".fly").forEach((f) => f.remove());
   $$("#rail .ic").forEach((x) => x.classList.remove("open"));
-  const [, t, opts] = MENU.find(([k]) => k === el.dataset.k);
+  const [, t, opts] = menu().find(([k]) => k === el.dataset.k);
   el.classList.add("open");
   const f = document.createElement("div");
   f.className = "fly";
@@ -335,7 +344,7 @@ function clusterArt(w = 180, parts = false) {
   let d = "";
   for (let i = 0; i < 4; i++) d += `<rect ${P("exp")} x="24" y="${108 + i * 20}" width="112" height="15" fill="#3a3d42" stroke="#111"/><circle cx="128" cy="${115 + i * 20}" r="2" fill="#42be65"/>`;
   return `<svg viewBox="0 0 160 240" width="${w}"><rect x="14" y="6" width="132" height="228" rx="4" fill="#1f2124" stroke="#000"/>
-    <rect x="24" y="14" width="112" height="18" fill="#0f62fe"/><text x="80" y="27" fill="#fff" font-size="10" text-anchor="middle" font-family="Helvetica">TS7760</text>
+    <rect x="24" y="14" width="112" height="18" fill="#0f62fe"/><text x="80" y="27" fill="#fff" font-size="10" text-anchor="middle" font-family="Helvetica">${esc(S ? S.system.label : INFO.label || "TS7760")}</text>
     <rect ${P("sw")} x="24" y="38" width="112" height="10" fill="#2d3035" stroke="#111"/>${[0, 1, 2, 3, 4, 5, 6, 7].map((i) => `<rect x="${30 + i * 12}" y="41" width="7" height="4" fill="#8d8d8d"/>`).join("")}
     <rect ${P("node")} x="24" y="54" width="112" height="22" fill="#33373c" stroke="#111"/><circle cx="128" cy="65" r="2.2" fill="${S && S.system.state === "service" ? "#f1c21b" : "#42be65"}"/>
     <rect ${P("tssc")} x="24" y="80" width="112" height="8" fill="#2a2c30" stroke="#111"/>
@@ -424,12 +433,25 @@ const DRIVE_COLS = [
 PAGES.drives = () => {
   const f = SEL.filter.toLowerCase();
   const rows = S.drives.filter((d) => !f || JSON.stringify(d).toLowerCase().includes(f));
-  $("#work").innerHTML = page("Virtual Tape Drives", `${S.drives.length} virtual 3490E drives in 16 virtual control units. VTD000-VTD00F are CUADD=0, VTD010-VTD01F CUADD=1, and so on.`,
-    `<div class="bar"><button class="btn" id="acts">Actions &#x25BE;</button><input class="filter" placeholder="Filter" value="${esc(SEL.filter)}">
+  const manual = !S.system.automated, reqs = S.requests || [];
+  $("#work").innerHTML = page(manual ? "Tape Drives" : "Virtual Tape Drives", manual
+    ? `${S.drives.length} ${S.system.device} drives (control unit ${S.system.mtm}). There is no library: a host's mount request waits here until you mount a cartridge on the drive (Mount).`
+    : `${S.drives.length} virtual 3490E drives in ${S.drives.length / 16} virtual control units. VTD000-VTD00F are CUADD=0, VTD010-VTD01F CUADD=1, and so on.`,
+    (manual ? `<h4>Mount requests</h4><table class="grid" id="rq" style="max-width:820px"><thead><tr><th>Drive</th><th>Host</th><th>Volume</th><th>Since</th><th></th></tr></thead><tbody>
+      ${reqs.map((r) => `<tr><td class="mono">${r.drive_name}</td><td>${esc(r.host_name || "?")}</td><td class="mono">${esc(r.volser)}</td><td>${when(r.time)}</td>
+        <td><a data-m="${r.id}">Mount</a> &nbsp; <a data-c="${r.id}">Cancel</a></td></tr>`).join("") || `<tr><td colspan="5">No mount requests.</td></tr>`}</tbody></table>` : "")
+    + `<div class="bar"><button class="btn" id="acts">Actions &#x25BE;</button><input class="filter" placeholder="Filter" value="${esc(SEL.filter)}">
       <span class="count">${S.drives.filter((d) => d.volume).length} mounted</span>${lastRefresh()}</div>
     ${table("dt", DRIVE_COLS, rows, { sel: SEL.drives, key: (d) => d.id, attr: "data-i", total: S.drives.length, empty: "No drives match the filter." })}`);
   tableSelect("#dt", SEL.drives, (tr) => +tr.dataset.i);
   tableWire("dt", DRIVE_COLS);
+  $$("#rq a[data-m]").forEach((a) => { a.onclick = () => { const r = reqs.find((x) => x.id === a.dataset.m); can("drives") ? standaloneMount(S.drives[r.drive], r) : denied(); }; });
+  $$("#rq a[data-c]").forEach((a) => {
+    a.onclick = async () => {
+      if (!can("drives")) return denied();
+      try { await api(`/api/requests/${a.dataset.c}`, { method: "DELETE" }); await refresh(); show(PAGE); } catch (e) { dialog("Cancel", `<p>${esc(e.message)}</p>`); }
+    };
+  });
   refreshWire();
   filterBox();
   $("#acts").onclick = (e) => {
@@ -444,7 +466,7 @@ PAGES.drives = () => {
 function driveProps(d) {
   dialog(`Properties - ${d.name}`, `<div class="kv">
     <span class="k">Address</span><span class="mono">${d.name}</span><span class="k">Virtual control unit</span><span>CUADD=${d.cuadd}, unit address ${d.unitadd}</span>
-    <span class="k">Device type</span><span>3490E (IOCP UNIT=3490)</span><span class="k">Host device number</span><span class="mono">${esc(d.devnum || "-")}</span>
+    <span class="k">Device type</span><span>${S.system.device === "3480" ? "3480 (IOCP UNIT=3480)" : "3490E (IOCP UNIT=3490)"}</span><span class="k">Host device number</span><span class="mono">${esc(d.devnum || "-")}</span>
     <span class="k">State</span><span>${d.state}</span><span class="k">Mounted volume</span><span class="mono">${esc(d.volume || "-")}</span>
     <span class="k">Host</span><span>${esc(d.host_name || "-")}</span><span class="k">Mounted since</span><span>${d.since ? when(d.since) : "-"}</span>
     <span class="k">Time on drive</span><span>${d.since ? dur(S.system.refreshed - d.since) : "-"}</span><span class="k">Mount type</span><span>${d.volume ? (d.scratch ? "Scratch" : "Specific") : "-"}</span>
@@ -545,15 +567,19 @@ function filterBox() {
   f.oninput = () => { SEL.filter = f.value; const p = f.selectionStart; show(PAGE); const g = $(".bar .filter"); g.focus(); g.setSelectionRange(p, p); };
 }
 
-async function standaloneMount(d) {
+async function standaloneMount(d, req) {
   if (!S.hosts.length) return dialog("Stand-alone Mount", "<p>Define a host attachment first (Settings > Host Attachments): the mounted volume goes to that host's Support Element.</p>");
-  const scratchCats = S.categories.filter((c) => c.scratch);
-  await dialog(`Stand-alone Mount - ${d.name}`, `<p>Mounts a virtual volume on ${d.name} for a host, for example to IPL stand-alone services from it. The host's Support Element takes the volume for the device it defines on this drive.</p>
-    ${field("Host", `<select name="h">${S.hosts.map((h) => `<option value="${h.id}">${esc(h.name)}</option>`).join("")}</select>`)}
-    ${field("Volume (VOLSER)", `<input type="text" name="v" maxlength="6" placeholder="or leave blank for a scratch volume">`)}
-    ${field("Scratch category (when no VOLSER)", `<select name="c">${scratchCats.map((c) => `<option>${c.id}</option>`).join("")}</select>`)}<div class="err"></div>`,
+  const scratchCats = S.categories.filter((c) => c.scratch), manual = !S.system.automated;
+  const want = req && req.volser !== "SCRTCH" ? req.volser : "";
+  await dialog(`${manual ? "Mount" : "Stand-alone Mount"} - ${d.name}`, (manual
+    ? `<p>Mounts a cartridge on ${d.name} for a host${req ? `, which asked for ${esc(req.volser)}${req.volser === "SCRTCH" ? " (any scratch cartridge: give its VOLSER)" : ""}` : ""}.</p>`
+    : `<p>Mounts a virtual volume on ${d.name} for a host, for example to IPL stand-alone services from it. The host's Support Element takes the volume for the device it defines on this drive.</p>`)
+    + `${field("Host", `<select name="h">${S.hosts.map((h) => `<option value="${h.id}" ${req && req.host === h.id ? "selected" : ""}>${esc(h.name)}</option>`).join("")}</select>`)}
+    ${field("Volume (VOLSER)", `<input type="text" name="v" maxlength="6" value="${esc(want)}" placeholder="${manual ? "the cartridge's VOLSER" : "or leave blank for a scratch volume"}">`)}
+    ${manual ? "" : field("Scratch category (when no VOLSER)", `<select name="c">${scratchCats.map((c) => `<option>${c.id}</option>`).join("")}</select>`)}<div class="err"></div>`,
   [["Cancel"], ["Mount", (b) => {
     const v = $("[name=v]", b).value.trim().toUpperCase();
+    if (manual && !v) { $(".err", b).textContent = "Give the cartridge's VOLSER."; return false; }
     return act(b, `/api/drives/${d.id.toString(16).padStart(2, "0")}/mount`, { body: { host: $("[name=h]", b).value, ...(v ? { volser: v } : { scratch: $("[name=c]", b).value }) } });
   }]]);
 }
@@ -596,7 +622,7 @@ PAGES.volumes = () => {
   const rows = S.volumes.filter((v) => !f || `${v.volser} ${v.category} ${v.category_name} ${v.state} ${v.host_name || ""} ${v.sg} ${v.mc} ${v.sc} ${v.dc}`.toLowerCase().includes(f));
   for (const v of [...SEL.vols]) if (!S.volumes.find((x) => x.volser === v)) SEL.vols.delete(v);
   $("#work").innerHTML = page("Virtual Volumes", "The virtual volumes in the tape volume cache.",
-    `<div class="bar"><button class="btn pri" id="ins">Insert Virtual Volumes</button><button class="btn" id="acts">Actions &#x25BE;</button><button class="btn" id="cimp">Copy Export Import...</button>
+    `<div class="bar"><button class="btn pri" id="ins">Insert Virtual Volumes</button><button class="btn" id="acts">Actions &#x25BE;</button>${feat("copyexport") ? `<button class="btn" id="cimp">Copy Export Import...</button>` : ""}
       <input class="filter" placeholder="Filter (VOLSER, category, host...)" value="${esc(SEL.filter)}">
       <span class="count">${rows.length} of ${S.volumes.length} volumes &middot; ${SEL.vols.size} selected</span>${lastRefresh()}</div>
     ${table("vt", VOL_COLS, rows, { sel: SEL.vols, key: (v) => v.volser, attr: "data-v", total: S.volumes.length, empty: S.volumes.length ? "No volumes match the filter." : "No virtual volumes. Insert a range of them." })}`);
@@ -605,13 +631,13 @@ PAGES.volumes = () => {
   refreshWire();
   filterBox();
   $("#ins").onclick = () => (can("volumes") ? insertVolumes() : denied());
-  $("#cimp").onclick = () => (can("volumes") ? copyImport() : denied());
+  if ($("#cimp")) $("#cimp").onclick = () => (can("volumes") ? copyImport() : denied());
   $("#acts").onclick = (e) => {
     const sel = [...SEL.vols], none = !sel.length || !can("volumes");
     popMenu(e, [["Modify Category...", () => modifyCategory(sel), none], ["Modify Constructs...", () => modifyConstructs(sel), none],
       ["Delete Virtual Volumes...", () => deleteVolumes(sel), none], ["Virtual Volume Details", () => details(sel[0]), sel.length !== 1],
       ["Remove from Cache...", () => removeFromCache(sel), none || !S.back.enabled],
-      ["Copy Export...", () => copyExport(sel), none],
+      ...(feat("copyexport") ? [["Copy Export...", () => copyExport(sel), none]] : []),
       ["Customize Columns...", () => customizeColumns(e, "vt", VOL_COLS)]]);
   };
 };
@@ -732,11 +758,11 @@ PAGES.categories = () => {
       ${field("Name", `<input type="text" name="n" maxlength="16" value="${esc(c ? c.name : "")}">`)}</div>
     <label><input type="checkbox" name="s" ${c && c.scratch ? "checked" : ""}> Scratch category</label>
     ${field("Private category after a scratch mount", `<input type="text" name="p" maxlength="4" value="${esc(c ? c.private || "" : "000F")}">`)}
-    ${field("Expire time in hours (scratch category; 0: the data is not kept)", `<input type="number" name="eh" min="0" max="32767" value="${c ? c.expire_hours || 0 : 0}">`)}
-    <label><input type="checkbox" name="hold" ${c && c.expire_hold ? "checked" : ""}> Expire hold: until the expire time passes, the volume is not mounted, moved or deleted</label><div class="err"></div>`,
+    ${feat("expire") ? `${field("Expire time in hours (scratch category; 0: the data is not kept)", `<input type="number" name="eh" min="0" max="32767" value="${c ? c.expire_hours || 0 : 0}">`)}
+    <label><input type="checkbox" name="hold" ${c && c.expire_hold ? "checked" : ""}> Expire hold: until the expire time passes, the volume is not mounted, moved or deleted</label>` : ""}<div class="err"></div>`,
     [["Cancel"], [c ? "Modify" : "Add", (b) => act(b, `/api/categories/${(c ? c.id : $("[name=id]", b).value.trim()).toUpperCase()}`,
       { method: "PUT", body: { name: $("[name=n]", b).value, scratch: $("[name=s]", b).checked, private: $("[name=p]", b).value.trim(),
-        expire_hours: +$("[name=eh]", b).value || 0, expire_hold: $("[name=hold]", b).checked } })]]) : denied());
+        ...(feat("expire") ? { expire_hours: +$("[name=eh]", b).value || 0, expire_hold: $("[name=hold]", b).checked } : {}) } })]]) : denied());
   $("#add").onclick = () => editCat(null);
   $$("#ct a[data-m]").forEach((a) => { a.onclick = () => editCat(S.categories.find((c) => c.id === a.dataset.m)); });
   $$("#ct a[data-d]").forEach((a) => {
@@ -759,8 +785,8 @@ for (const k of ["sg", "mc", "sc", "dc"]) {
     const edit = (c) => (can("constructs") ? dialog(c ? `Modify ${n} ${c.name}` : `Add ${n}`,
       field("Name", `<input type="text" name="n" maxlength="8" value="${esc(c ? c.name : "")}" ${c ? "disabled" : ""}>`) + field("Description", `<input type="text" name="d" maxlength="70" value="${esc(c ? c.desc : "")}">`)
       + (k === "sc" ? field("Tape partition", `<select name="p">${["CP0", "CP1", "CP2", "CP3", "CP4", "CP5", "CP6", "CP7"].map((x) => `<option value="${x}" ${(c?.partition || "CP1") === x ? "selected" : ""}>${x}${x === "CP0" ? " (cache only)" : " (premigrated to tape)"}</option>`).join("")}</select>`) : "")
-      + (k === "dc" ? `<label><input type="checkbox" name="w" ${c && c.worm ? "checked" : ""}> Logical WORM: a volume scratch-mounted with this data class is written once; its data cannot be overwritten, only appended to</label>` : "") + `<div class="err"></div>`,
-      [["Cancel"], [c ? "Modify" : "Add", (b) => act(b, `/api/constructs/${k}/${encodeURIComponent(c ? c.name : $("[name=n]", b).value.trim())}`, { method: "PUT", body: { desc: $("[name=d]", b).value, ...(k === "sc" ? { partition: $("[name=p]", b).value } : {}), ...(k === "dc" ? { worm: $("[name=w]", b).checked } : {}) } })]]) : denied());
+      + (k === "dc" && feat("worm") ? `<label><input type="checkbox" name="w" ${c && c.worm ? "checked" : ""}> Logical WORM: a volume scratch-mounted with this data class is written once; its data cannot be overwritten, only appended to</label>` : "") + `<div class="err"></div>`,
+      [["Cancel"], [c ? "Modify" : "Add", (b) => act(b, `/api/constructs/${k}/${encodeURIComponent(c ? c.name : $("[name=n]", b).value.trim())}`, { method: "PUT", body: { desc: $("[name=d]", b).value, ...(k === "sc" ? { partition: $("[name=p]", b).value } : {}), ...(k === "dc" && feat("worm") ? { worm: $("[name=w]", b).checked } : {}) } })]]) : denied());
     $("#add").onclick = () => edit(null);
     $$("#cn a[data-m]").forEach((a) => { a.onclick = () => edit(list.find((c) => c.name === a.dataset.m)); });
     $$("#cn a[data-d]").forEach((a) => {

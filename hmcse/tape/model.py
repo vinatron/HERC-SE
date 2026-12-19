@@ -7,6 +7,13 @@ tape volume cache, here a directory of Hercules HET files (one per VOLSER);
 categories (0001-EFFF user, FF00 insert, FF20 damaged), which the hosts use
 for scratch and private volumes.
 
+Older models (tape.sh --model, kept once chosen): an IBM 3494 Tape Library
+with a Virtual Tape Server B20 (S/390 era: 128 virtual 3490E drives in 8
+control units, categories and constructs, no LIBRARY REQUEST, logical WORM,
+expire hold, Copy Export or RESTful API), and a manual IBM 3480 Magnetic
+Tape Subsystem (S/370 era: 8 drives, no library: a host's mount request
+waits for the operator, who mounts the cartridge at the console).
+
 A volume is mounted on one drive of one host (CPC) at a time. The host's
 Support Element takes a copy into its own cache at mount and gives it back at
 demount (only when it was written), because Hercules cannot share a tape
@@ -26,6 +33,22 @@ from ..media import utility
 
 MTM = "3957-VEC"                # TS7760 cluster
 DRIVES = 256                    # 16 virtual control units x 16 virtual 3490E drives
+# What only a TS7700 has: LIBRARY REQUEST, the RESTful API, logical WORM,
+# expire time and hold, Copy Export
+TS7700_ONLY = {"lireq", "rest", "worm", "expire", "copyexport"}
+MODELS = {
+    "ts7760": {"label": "TS7760", "product": "IBM TS7760", "mtm": MTM, "prefix": "TS7760", "drives": 256,
+               "device": "3490", "media": "ECCST", "automated": True,
+               "features": TS7700_ONLY | {"categories", "constructs", "physical"}},
+    "vts": {"label": "3494 VTS B20", "product": "IBM TotalStorage Virtual Tape Server", "mtm": "3494-B20", "prefix": "VTS",
+            "drives": 128, "device": "3490", "media": "ECCST", "automated": True,
+            "features": {"categories", "constructs", "physical"}},     # Advanced Policy Management: constructs
+    "3480": {"label": "3480 Tape Subsystem", "product": "IBM 3480 Magnetic Tape Subsystem", "mtm": "3480-A22",
+             "prefix": "3480", "drives": 8, "device": "3480", "media": "CST", "automated": False, "features": set()},
+}
+FEATURE_NAMES = {"lireq": "LIBRARY REQUEST", "rest": "RESTful API", "worm": "logical WORM", "expire": "expire time or hold",
+                 "copyexport": "Copy Export", "categories": "user categories", "constructs": "constructs",
+                 "physical": "back-end physical library"}
 VOLSER_RE = re.compile(r"^[A-Z0-9]{6}$")
 NAME_RE = re.compile(r"^[A-Za-z0-9_.@#$-]{1,8}$")      # construct names (host: 1-8 characters)
 HOST_RE = re.compile(r"^[\x21-\x7e][\x20-\x7e]{0,15}$")
@@ -97,24 +120,34 @@ def volser_range(first: str, last: str = "", count: int = 0) -> list:
 class Library:
     """The tape library, kept in the console's configuration ("tl")."""
 
-    def __init__(self, config, data_dir: str):
+    def __init__(self, config, data_dir: str, model: str | None = None):
         self.config = config
         self.data_dir = data_dir
         self.listeners = []         # fn(kind, ident) after volumes, drives and hosts change
         d = config.data.setdefault("tl", {})
+        model = (model or "").lower() or None
+        if model and model not in MODELS:
+            raise ValueError(f"The model is one of {', '.join(MODELS)}.")
         if not d.get("serial"):
-            self._factory(d)
+            self._factory(d, model or "ts7760")
+        elif model and model != d.get("model", "ts7760"):
+            if d.get("volumes") or d.get("hosts"):
+                raise ValueError(f"This tape library is a {MODELS[d.get('model', 'ts7760')]['label']} with volumes or hosts: "
+                                 "it keeps its model.")
+            d["model"] = model
+            d["name"] = f"{MODELS[model]['prefix']}-{d['serial'][2:]}"
+            config.save()
         os.makedirs(self.cache_dir, exist_ok=True)
         from .physical import Back
         self.back = Back(self)      # the physical library behind the cluster (TS7700T)
 
     # ------------------------------------------------------------ factory
 
-    def _factory(self, d: dict):
+    def _factory(self, d: dict, model: str = "ts7760"):
         serial = "78" + "".join(secrets.choice("0123456789ABCDEF") for _ in range(5))
         seq = _h(serial, 5)
         d.update({
-            "serial": serial, "name": f"TS7760-{serial[2:]}", "desc": "",
+            "serial": serial, "name": f"{MODELS[model]['prefix']}-{serial[2:]}", "desc": "", "model": model,
             # the library sequence numbers (distributed and composite library IDs)
             "library_id": seq, "composite_id": _h(serial + "C", 5),
             "installed": time.time(), "cache": "", "cache_gib": 1024,
@@ -133,6 +166,25 @@ class Library:
     @property
     def d(self) -> dict:
         return self.config.data["tl"]
+
+    @property
+    def model(self) -> str:
+        return self.d.get("model", "ts7760")
+
+    @property
+    def m(self) -> dict:
+        return MODELS[self.model]
+
+    @property
+    def drives(self) -> int:
+        return self.m["drives"]
+
+    def has(self, feature: str) -> bool:
+        return feature in self.m["features"]
+
+    def need(self, feature: str):
+        if not self.has(feature):
+            raise TLError("TL0013E", f"The {self.m['label']} has no {FEATURE_NAMES.get(feature, feature)}.")
 
     @property
     def cache_dir(self) -> str:
@@ -185,7 +237,7 @@ class Library:
             raise TLError("TL0106E", f"Volume {exist[0]} already exists" + (f" (and {len(exist) - 1} more)" if len(exist) > 1 else "") + ".")
         for v in vols:
             self._init_file(v)
-            self.d["volumes"][v] = {"category": category, "media": "ECCST", "created": time.time(), "mounts": 0,
+            self.d["volumes"][v] = {"category": category, "media": self.m["media"], "created": time.time(), "mounts": 0,
                                     "last_mounted": None, "written": None, "host": None, "drive": None,
                                     **{k: (constructs or {}).get(k, "") for k in CONSTRUCTS}}
         self.event("info", f"Inserted {len(vols)} virtual volume(s) {vols[0]}" + (f"-{vols[-1]}" if len(vols) > 1 else "")
@@ -224,6 +276,7 @@ class Library:
         import io
         import json
         import tarfile
+        self.need("copyexport")
         vols = self._vols(volsers, "Copy Export")
         files = [(v, self.export_file(v)) for v in vols]
         manifest = {"format": "HERC-SE copy export", "library": self.d["name"], "library_id": self.d["library_id"],
@@ -250,6 +303,7 @@ class Library:
         import io
         import json
         import tarfile
+        self.need("copyexport")
         try:
             tar = tarfile.open(fileobj=io.BytesIO(blob), mode="r:gz")
             manifest = json.loads(tar.extractfile("manifest.json").read())
@@ -310,7 +364,7 @@ class Library:
         category = (category or INSERT).upper()
         self._category(category, "insert")
         os.replace(path, self.vol_file(volser))
-        self.d["volumes"][volser] = {"category": category, "media": "ECCST", "created": time.time(), "mounts": 0,
+        self.d["volumes"][volser] = {"category": category, "media": self.m["media"], "created": time.time(), "mounts": 0,
                                      "last_mounted": None, "written": time.time(), "host": None, "drive": None,
                                      "imported": source or True, **{k: (constructs or {}).get(k, "") for k in CONSTRUCTS}}
         self.event("info", f"Imported virtual volume {volser} ({t['blocks']} blocks"
@@ -460,6 +514,9 @@ class Library:
             assert 0 <= hours <= 32767
         except (TypeError, ValueError, AssertionError):
             raise TLError("TL0207E", "The expire time is 0-32767 hours.")
+        self.need("categories")
+        if hours or expire_hold:
+            self.need("expire")
         if (hours or expire_hold) and not scratch:
             raise TLError("TL0208E", "An expire time and expire hold are for a scratch category.")
         if expire_hold and not hours:
@@ -490,6 +547,9 @@ class Library:
         (CP0: cache only; CP1-CP7: premigrated to the physical library)."""
         if kind not in CONSTRUCTS:
             raise TLError("TL0109E", f"{kind} is not a construct (sg, mc, sc, dc).")
+        self.need("constructs")
+        if worm:
+            self.need("worm")
         name = (name or "").upper()
         if not NAME_RE.match(name):
             raise TLError("TL0301E", "A construct name is 1-8 letters, digits and _ . @ # $ -.")
@@ -559,7 +619,7 @@ class Library:
 
     def drive_rows(self) -> list:
         out = []
-        for i in range(DRIVES):
+        for i in range(self.drives):
             r = self.d["drives"].get(str(i)) or {}
             out.append({"id": i, "name": drive_name(i), "cuadd": f"{i >> 4:X}", "unitadd": f"{i & 15:02X}",
                         "devnum": self.d.get("devnums", {}).get(str(i), ""),
@@ -586,8 +646,9 @@ class Library:
                 i = int(cu, 16) * 16 + int(ua, 16)
             except ValueError:
                 i = -1
-        if not 0 <= i < DRIVES:
-            raise TLError("TL0501E", f"{drive} is not a virtual drive (VTD000-VTD0FF, 00-FF, or CU/UA such as 0/03).")
+        if not 0 <= i < self.drives:
+            raise TLError("TL0501E", f"{drive} is not a drive of this library (VTD000-{drive_name(self.drives - 1)}, "
+                                     f"00-{self.drives - 1:02X}, or CU/UA such as 0/03).")
         return i
 
     def set_cluster_state(self, state: str, user: str = "") -> str:
@@ -625,6 +686,45 @@ class Library:
         self.save()
         self.notify("drive", str(idx[0]))
         return [drive_name(i) for i in idx]
+
+    # ----------------------------------------- manual library (3480): requests
+
+    @property
+    def requests(self) -> list:
+        return self.d.setdefault("mount_requests", [])
+
+    def mount_request(self, hid: str, drive, volser: str = "", scratch: str = "") -> dict:
+        """A host's mount request on a manual tape subsystem: it waits for the
+        operator, who mounts a cartridge on the drive at the console."""
+        h = self.d["hosts"].get(hid)
+        if not h:
+            raise TLError("TL0403E", f"There is no host {hid}.")
+        i = self._drive(drive)
+        want = (volser or "").upper() or "SCRTCH"
+        for r in self.requests:
+            if r["drive"] == i and r["host"] == hid:
+                r.update(volser=want, time=time.time())
+                break
+        else:
+            self.requests.append({"id": secrets.token_hex(4), "host": hid, "drive": i, "volser": want, "time": time.time()})
+        self.event("info", f"Mount request from {h['name']}: {want} on {drive_name(i)} (for the operator)")
+        self.save()
+        self.notify("request", str(i))
+        return {"pending": True, "drive": drive_name(i), "volser": want}
+
+    def request_rows(self) -> list:
+        return [dict(r, drive_name=drive_name(r["drive"]), host_name=self.d["hosts"].get(r["host"], {}).get("name"))
+                for r in self.requests]
+
+    def cancel_request(self, rid: str, user: str = "") -> list:
+        before = len(self.requests)
+        self.d["mount_requests"] = [r for r in self.requests if r["id"] != rid]
+        if len(self.requests) == before:
+            raise TLError("TL0513E", f"There is no mount request {rid}.")
+        self.event("info", "A mount request was cancelled by the operator", user)
+        self.save()
+        self.notify("request", "")
+        return self.request_rows()
 
     def mount(self, hid: str, drive, volser: str = "", scratch: str = "", user: str = "") -> dict:
         """Mount a volume on a drive of a host: a specific VOLSER, or a scratch
@@ -684,6 +784,8 @@ class Library:
                 raise
         r.update(host=hid, drive=i, mounts=r.get("mounts", 0) + 1, last_mounted=time.time())
         self.d["drives"][str(i)] = {"volume": volser, "host": hid, "since": time.time(), "scratch": fresh}
+        if self.d.get("mount_requests"):        # a manual subsystem: the operator answered the host's request
+            self.d["mount_requests"] = [q for q in self.requests if not (q["drive"] == i and q["host"] == hid)]
         self.event("info", f"Volume {volser} mounted on drive {drive_name(i)} for {h['name']}"
                    + (" (scratch mount)" if fresh else ""), user or h["name"])
         self.save()
@@ -755,8 +857,9 @@ class Library:
                 for c, x in self.d["categories"].items()}
         return {"cluster_state": self.d.get("cluster_state", "online"),
                 "library": self.d["name"], "library_id": self.d["library_id"], "composite_id": self.d["composite_id"],
-                "mtm": MTM, "serial": self.d["serial"],
-                "host": {"id": hid, "name": h["name"]}, "drives": DRIVES, "mounted": mounted, "categories": cats,
+                "mtm": self.m["mtm"], "serial": self.d["serial"], "model": self.model, "product": self.m["product"],
+                "device": self.m["device"], "automated": self.m["automated"],
+                "host": {"id": hid, "name": h["name"]}, "drives": self.drives, "mounted": mounted, "categories": cats,
                 "volumes": len(self.d["volumes"])}
 
     # ------------------------------------------------------------- users
@@ -897,7 +1000,7 @@ def _request(lib: "Library", keywords: list, host: str | None = None) -> list:
         return head + [
             f"CLUSTER STATE: {'ONLINE' if d.get('cluster_state', 'online') == 'online' else 'SERVICE PREP'}"
             + ("        GRID: ONE CLUSTER" if len(kw) > 1 and kw[1] == "GRID" else ""),
-            f"VIRTUAL DRIVES: {DRIVES:>4}  IN USE: {mounted:>4}  HOSTS ATTACHED: {s['hosts']:>3}",
+            f"VIRTUAL DRIVES: {lib.drives:>4}  IN USE: {mounted:>4}  HOSTS ATTACHED: {s['hosts']:>3}",
             f"VIRTUAL VOLUMES: {s['volumes']:>7}  SCRATCH: {s['scratch']:>7}  MOUNTED: {s['mounted']:>4}",
             f"CACHE USED: {s['cache_used'] / (1 << 30):10.2f} GIB OF {s['cache_size'] / (1 << 30):10.2f} GIB",
             "COPY QUEUE: 0  RECALL QUEUE: 0  BACK-END TAPE: " + (f"{lib.back.d['name']} PREMIGRATION QUEUE: "

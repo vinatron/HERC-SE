@@ -62,6 +62,45 @@ The console has three pages, all with the same user IDs:
 | `/tssc` | The **service console**, after a TS3000 System Console (TSSC) |
 | `/library` | The **physical library** (a TS4500-style GUI) |
 
+### Older models
+
+`--model` makes the console an older tape system. The model is chosen when
+the console is first started and kept: a library with volumes or host
+attachments keeps its model.
+
+```sh
+./tape.sh --model vts  --port 9980 --config ~/.hmcse/vts.json  --data ~/.hmcse/vts
+./tape.sh --model 3480 --port 9980 --config ~/.hmcse/3480.json --data ~/.hmcse/3480
+```
+
+| | TS7760 (`ts7760`, default) | 3494 VTS B20 (`vts`) | 3480 Tape Subsystem (`3480`) |
+|---|---|---|---|
+| Era | z/OS | S/390 (OS/390, MVS/ESA) | S/370 (MVS 3.8, VM/370) |
+| Machine type-model | 3957-VEC | 3494-B20 | 3480-A22 |
+| Drives | 256 virtual 3490E, 16 control units | 128 virtual 3490E, 8 control units | 8 3480 drives, one control unit (IOCP `UNIT=3480`) |
+| Media | ECCST | ECCST | CST |
+| Mounts | automated, from the hosts' requests | automated | **manual**: the operator mounts each cartridge |
+| Categories, constructs | yes | yes (Advanced Policy Management) | no |
+| Physical library (back end) | optional | optional (the 3494's 3590 drives) | no |
+| LIBRARY REQUEST, RESTful API, logical WORM, expire hold, Copy Export | yes | no | no |
+
+The Management Interface shows the model's name and only the pages it has. A
+request for what a model does not have is refused with **TL0013E**.
+
+**A manual 3480 subsystem** has no library: when a host asks for a mount (the
+SE's Automatic Mounts, or a Mount from the SE), the request waits on the
+console's **Tape Drives** page under **Mount requests**, as the operator's
+console message would. **Mount** opens the mount dialog with the drive, the
+host and the VOLSER asked for filled in (for SCRTCH, give any free
+cartridge's VOLSER); once mounted, the SE loads it on the guest's drive as it
+does any stand-alone mount. **Cancel** drops a request. The SE tells the
+partition **SE0092I** (the request waits for the operator).
+
+On the SE, a library's drives must have the model's device type: 3480
+devices (a `CNTLUNIT UNIT=3480` in IOCP Mode, or `0480 3480 tl:TL01/VTD000`)
+for a 3480 subsystem, 3490 for the others, and only as many drives as the
+model has.
+
 ## The Management Interface
 
 The MI follows the TS7700's. The icons on the left open the pages; the banner
@@ -141,7 +180,8 @@ the partition's console from the library: IEF233A and IEF233D (z/OS), IEC501A
 and IEC501E, `M devnum,volser`. A request for SCRTCH or PRIVAT takes a scratch
 volume of the category chosen in Tape Libraries > **Automatic Mounts...**
 (0002 unless changed); a VOLSER is mounted by name. The result is a hardware
-message: **SE0090I** (mounted) or **SE0091W** (not mounted, with the reason).
+message: **SE0090I** (mounted), **SE0091W** (not mounted, with the reason) or
+**SE0092I** (a manual 3480 subsystem: the request waits for its operator).
 Automatic Mounts can be turned off.
 
 **Unloading.** When the guest unloads the drive (Hercules HHC00201I, tape
@@ -378,17 +418,17 @@ current ones.
 ## Messages
 
 The tape library console's messages are **TLnnnnE**; the SE's automatic mounts
-give **SE0090I** and **SE0091W**.
+give **SE0090I**, **SE0091W** and **SE0092I**.
 
 | Range | About |
 |---|---|
-| TL0001E-TL0011E | Logon, passwords, users and roles, settings |
+| TL0001E-TL0013E | Logon, passwords, users and roles, settings; TL0013E: the model has no such function |
 | TL0101E-TL0112E | Virtual volumes (VOLSERs, ranges, insert, delete) |
 | TL0120E-TL0140E | Imported tapes (TL0120E-TL0122E), logical WORM (TL0130E write refused), expire hold (TL0131E), Copy Export (TL0140E) |
 | TL0201E-TL0208E | Categories (TL0207E-TL0208E expire time and hold) |
 | TL0301E-TL0304E | Constructs, the storage class's tape partition, logical WORM (data classes only) |
 | TL0401E-TL0404E | Host attachments |
-| TL0501E-TL0512E | Virtual drives and mounts (TL0502E drive in use, TL0504E no scratch volume, TL0505E volume mounted elsewhere, TL0512E volume file missing) |
+| TL0501E-TL0513E | Virtual drives and mounts (TL0502E drive in use, TL0504E no scratch volume, TL0505E volume mounted elsewhere, TL0512E volume file missing, TL0513E no such mount request) |
 | TL0701E-TL0702E | Library requests |
 | TL0801E-TL0802E | Cluster state (TL0801E: Service Prep, no new mounts) |
 | TL0901E-TL0913E | Service console (service events, call home) |

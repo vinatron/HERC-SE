@@ -37,13 +37,14 @@ browser tiers with them.
 | `test_storage.py` | fast | Storage console: DSCLI configuration on DS8884 and ESS 2105, model rules, errors and roles, password redaction, I/O port topologies, the console's API and a host's attachment |
 | `test_hmc.py` | fast | HMC with an SE: object definitions, a storage system and a tape library defined and used through the HMC, OPERATOR's task checks; Ferrite links left out of the Shared DASD Server and CTC Connections |
 | `test_web.py` | fast | Every JavaScript file parses; the tape console's pages are served |
-| `test_browser.py` | browser | Tape Management Interface, service console, physical library GUI, and the SE's and HMC's Tape Libraries windows (`tests/browser/*.js`) |
+| `test_browser.py` | browser | Tape Management Interface (also as a 3480 subsystem), service console, physical library GUI, the SE's and HMC's Tape Libraries windows, the DS GUI's import and thin volumes (`tests/browser/*.js`) |
 | `test_ferrite.py` | (needs a Ferrite SE) | The HMC with a Ferrite SE (`examples/ferrite-test/e2e.py`): runs when `FERRITE_SE_URL` (and `FERRITE_SE_TOKEN`) are set, skipped otherwise |
 | `test_tape_recovery.py` | fast, hercules | A killed SE gives back its tape volumes when it starts again (written data uploaded; unfinished mounts; stale copies), and ends the Hercules processes the last run left |
 | `test_backup.py` | fast | Backups: an SE's storage and tape definitions (without its tape mounts) restored and connected at once; the tape and storage consoles' own backups and --restore |
 | `test_tls.py` | fast, hercules | HTTPS consoles (--tls): the SE pins their certificates, refuses a wrong or changed one, takes a new one when given; a guest's DASD I/O through an HTTPS storage console |
 | `test_import.py` | fast | DASD images as volumes: headers, lsimportfile, importvol and its refusals |
 | `test_tape_media.py` | fast, hercules | Tapes between the Media Library and the tape library: import (VOL1 label, refusals) and export; guests read the exported copy and the re-imported volume |
+| `test_tape_models.py` | fast | The 3494 VTS B20 and manual 3480 models: drives, media, what they refuse, the model kept; mount requests and the operator's mount; the SE's drive type and count checks |
 | `test_tape_restapi.py` | fast | The TS7700 RESTful API: tokens (bad password, must change, renew, expiry, locked user), endpoints, filters (nested too), sort, pagination, CSV, /api/docs, GET only |
 | `test_tape_retention.py` | fast | Logical WORM (overwrite refused, append accepted), expire time and expire hold of scratch categories, Copy Export / Import between two tape consoles |
 | `test_consistency.py` | fast, hercules | FlashCopy consistency groups (mkflash -freeze, unfreezeflash, timeout); Global Mirror sessions and consistency groups (drain, stop, journal refresh, failures); the secondary's journal refresh; a guest's write through Global Mirror to the journal, and not after pausegmir (hercules) |

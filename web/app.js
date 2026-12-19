@@ -4338,7 +4338,8 @@ async function tapeLibrariesWindow(sel) {
         try {
           const r = await api("POST", `/api/cpcs/${encodeURIComponent(cpc.id)}/tape-libraries-mount`, { image: drive.image, devnum: drive.devnum, ...(v ? { volser: v } : { scratch: cat.value }) });
           w.close();
-          messageBox(T, `Volume ${r.volser} is mounted on ${r.drive} (${drive.image} ${drive.devnum}).`);
+          messageBox(T, r.pending ? `The mount request for ${r.volser} on ${r.drive} (${drive.image} ${drive.devnum}) waits for the operator at the tape subsystem's console.`
+            : `Volume ${r.volser} is mounted on ${r.drive} (${drive.image} ${drive.devnum}).`);
           fill();
         } catch (e) { err.textContent = e.message; }
       }
@@ -5724,7 +5725,8 @@ function mountWindow(o) {
       try {
         const r = await api("POST", `/api/cpcs/${encodeURIComponent(o.cpc.id)}/tape-libraries-mount`,
           { image: o.image.name, devnum: sel.devnum, ...(k === "scratch" ? { scratch: v } : { volser: v }) });
-        messageBox("Mount Media", `Volume ${r.volser} of tape library ${r.library} is mounted on ${sel.devnum} (${r.drive}).`);
+        messageBox("Mount Media", r.pending ? `The mount request for ${r.volser} on ${sel.devnum} (${r.drive}) waits for the operator of tape library ${r.library}.`
+          : `Volume ${r.volser} of tape library ${r.library} is mounted on ${sel.devnum} (${r.drive}).`);
         setTimeout(reload, 600);
       } catch (e) { showError(e.message, "Mount Media"); }
       return;

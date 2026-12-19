@@ -70,3 +70,13 @@ def test_ds_gui_import_volume(consoles):
     cckd(imp / "sysres.cckd", 0x90, 50)
     (imp / "broken.img").write_bytes(b"not a volume")
     checked(run_node("ds_import.js", env={"URL": st.url, "PASSWORD": PASSWORD}), 8)
+
+
+def test_tape_console_as_a_3480_subsystem(consoles):
+    from tests.helpers import Client
+    c = consoles("tape", "--model", "3480")
+    api = c.setup_admin()
+    hid = api.post("/api/hosts", {"name": "CPC370"})["result"]
+    api.post("/api/volumes/insert", {"first": "T00000", "count": 3})
+    Client(c.url, api.get(f"/api/hosts/{hid}/key")["key"]).post("/api/attach/mount", {"drive": 2, "volser": "T00001"})
+    checked(run_node("tape_models.js", env={"URL": c.url, "PASSWORD": PASSWORD}), 9)
