@@ -13,6 +13,14 @@ set -e
 if [ "$(id -u)" = 0 ]; then
   if [ -c /dev/net/tun ]; then chgrp hercules /dev/net/tun && chmod 660 /dev/net/tun || true; fi
   bnd=$(awk '/^CapBnd:/ {print $2}' /proc/self/status)
+  # GUEST_NAT (compose.yaml: the guests' OSA network, 192.168.200.0/24): their
+  # traffic to other networks leaves with the container's address, so an
+  # installer in a partition reaches its package mirror
+  if [ -n "${GUEST_NAT:-}" ] && [ $(( 0x${bnd:-0} >> 12 & 1 )) = 1 ] && command -v iptables >/dev/null; then
+    iptables -t nat -C POSTROUTING -s "$GUEST_NAT" ! -d "$GUEST_NAT" -j MASQUERADE 2>/dev/null \
+      || iptables -t nat -A POSTROUTING -s "$GUEST_NAT" ! -d "$GUEST_NAT" -j MASQUERADE \
+      || echo "entrypoint: no NAT for $GUEST_NAT (iptables failed)"
+  fi
   if [ $(( 0x${bnd:-0} >> 12 & 1 )) = 1 ]; then
     exec setpriv --reuid=hercules --regid=hercules --init-groups --inh-caps=+net_admin --ambient-caps=+net_admin "$0" "$@"
   fi
