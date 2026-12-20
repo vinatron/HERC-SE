@@ -51,6 +51,7 @@ TASK_ROLES = {
     "start_all": _ADV, "stop_all": _ADV, "psw_restart": _ADV, "interrupt": _ADV,
     "start_cp": _ADV, "stop_cp": _ADV,
     "store_status": _SYS, "display": _SYS, "hercules": _SYS,
+    "dumps": _SYS,                          # Dumps (Ferrite CPCs): storage, keys and CPUs, kept by the SE
     "lp_add": _SYS,                         # Logical Processor Add
     "load_media": _SYS,                     # Load from Removable Media or Server
     "change_media": _SYS,                   # Change Removable Media: swap the media assigned for the OS (sclproot)
@@ -110,7 +111,7 @@ ACTION_TASK = {
     "start_all": "start_all", "stop_all": "stop_all",
     "reset_normal": "reset_normal", "reset_clear": "reset_clear",
     "psw_restart": "psw_restart", "interrupt": "interrupt", "store_status": "store_status",
-    "os_command": "osmsg", "hercules_command": "hercules", "display": "display",
+    "os_command": "osmsg", "hercules_command": "hercules", "display": "display", "alter_storage": "display",
     "start_cp": "start_cp", "stop_cp": "stop_cp",
     "mount": "mount_media",
     "lp_add": "lp_add",

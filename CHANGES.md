@@ -20,6 +20,9 @@ their own version under Console Actions → What's New.
 ### CPCs and images
 - `examples/ctc-test/mkctcprog.py`: a test program pair for a CTC connection between partitions (one sends a block, the other receives it).
 - Ferrite CPCs (HMC): Add Object Definition takes the Support Element of a Ferrite CPC, an S/370 emulator; CPC tasks, Load, messages, display, the integrated consoles, media and mounts, activation profiles, profile data, backups and the I/O configuration analyzer work as for the other CPCs; tasks such a CPC does not have are dimmed, and the Shared DASD Server and CTC Connections leave its CPC out.
+- Ferrite CPCs (HMC): Input/Output (I/O) Configuration (the IOCDS slots: source files, Check, Build Data Set, Copy Configuration, Erase Data Set, write protection, the views), Stop on CP Address Match (an address compare of the SE, for an instruction or a storage reference), altering storage, Dumps, and Customize Scheduled Operations and Automatic Activation, which the HMC keeps and runs for the CPC.
+- HMC: a CP Toolbox task list (Start, Stop, Alter/Display, Store Status, PSW Restart, Interrupt, Stop on CP Address Match, Dumps), and Input/Output (I/O) Configuration in the Configuration list.
+- Alter/Display alters storage: bytes at a real or virtual address.
 - Reset profiles, Power-on Reset, and Activate / Deactivate of a whole CPC.
 - Processor types in the image profile: CPs, zAAPs, zIIPs, IFLs and ICFs, by partition mode.
 - Automatic Activation and Customize Scheduled Operations.

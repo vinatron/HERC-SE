@@ -980,7 +980,8 @@ const TASK_LISTS = {
     chpid: { name: "CHPID Operations", tasks: [...MSG, "configure_chpid", "chpid_pd", "osa_facilities", "details"] },
     change: { name: "Change Management", tasks: [...MSG, "system_info"] },
     objdef: { name: "Object Definition", tasks: [...MSG, "add_object", "change_object", "remove_object"] },
-    config: { name: "Configuration", tasks: [...MSG, "sioc", "storage_systems", "tape_libraries"] },
+    config: { name: "Configuration", tasks: [...MSG, "sioc", "io_config", "storage_systems", "tape_libraries"] },
+    toolbox: { name: "CP Toolbox", tasks: [...MSG, "start_cp", "stop_cp", "display", "store_status", "psw_restart", "interrupt", "address_match", "dumps"] },
     monitor: { name: "Monitor", tasks: [...MSG, "monitors_dashboard", "activity", "activity_profiles"] },
     service: { name: "Service", tasks: [...MSG, "backup_critical", "restore_critical"] },
   },
@@ -1038,7 +1039,8 @@ const TASKS = {
   profiles: { label: "Customize Activation Profiles", icon: ICONS.profile, target: "both", help: "For a CPC, its reset and image profiles, and which reset profile is assigned as its activation profile; for an image, its image profile: processors, storage, load, I/O" },
   new_profile: { label: "New Image Profile", icon: ICONS.addobj, target: "cpc", help: "Define a new image on the selected CPC" },
   address_match: { label: "Stop on CP Address Match", icon: ICONS.addrMatch, target: ["image", "cp"], help: "Stop all CPs of the image when a CP is about to run an instruction at a given main storage address (or range); Reset removes the condition" },
-  display: { label: "Alter/Display", icon: ICONS.display, target: ["image", "cp"], help: "Display PSW, registers and storage" },
+  display: { label: "Alter/Display", icon: ICONS.display, target: ["image", "cp"], help: "Display PSW, registers and storage, and alter storage" },
+  dumps: { label: "Dumps", icon: ICONS.dump, target: "image", help: "Ferrite: dump the image's storage, storage keys and CPUs to the Support Element, list the dumps it keeps, and download their parts" },
   hercules: { label: "Hercules Command", icon: ICONS.command, target: "image", help: "Enter a Hercules panel command (system programmer)" },
 };
 
@@ -1046,15 +1048,18 @@ const TASKS = {
 const isFerrite = (cpc) => cpc?.se?.kind === "ferrite";
 const FERRITE_BASIC = "a Ferrite CPC runs one S/370 image in basic mode, without partitions. Its processors and storage are in the CPC's cpc.toml.";
 const FERRITE_NOT_YET = "the Support Element of a Ferrite CPC has no function for it yet.";
+const FERRITE_ONLY = "it is a task of a Ferrite Support Element. HERC-SE's Support Element has no dumps: use the Hercules command, or the operating system's stand-alone dump.";
 const FERRITE_HERC = "it belongs to HERC-SE's own Support Element.";
 const FERRITE_S370 = "a System/370 does not have it.";
 for (const [id, why] of Object.entries({
   new_profile: FERRITE_BASIC, lp_add: FERRITE_BASIC,
   osa_facilities: FERRITE_S370, load_media: FERRITE_S370, change_media: FERRITE_S370,
   storage_systems: FERRITE_HERC, tape_libraries: FERRITE_HERC, single_object: FERRITE_HERC, activity_profiles: FERRITE_HERC,
-  configure_chpid: FERRITE_NOT_YET, shadow_files: FERRITE_NOT_YET, auto_activation: FERRITE_NOT_YET, scheduled_operations: FERRITE_NOT_YET,
+  configure_chpid: FERRITE_NOT_YET, shadow_files: FERRITE_NOT_YET,
 })) TASKS[id].notFerrite = why;
-const ferriteRefusal = (t, sel) => (t.notFerrite && sel.some((o) => isFerrite(o.cpc)) ? `Not available for a Ferrite CPC: ${t.notFerrite}` : "");
+TASKS.dumps.onlyFerrite = FERRITE_ONLY;
+const ferriteRefusal = (t, sel) => (t.notFerrite && sel.some((o) => isFerrite(o.cpc)) ? `Not available for a Ferrite CPC: ${t.notFerrite}`
+  : t.onlyFerrite && sel.some((o) => o.cpc && !isFerrite(o.cpc)) ? `Not available for a CPC of HERC-SE: ${t.onlyFerrite}` : "");
 
 // Images that tasks act on: a CPC stands for its images; a CP stands for its
 // image (with .cp naming the CP).
@@ -1114,7 +1119,7 @@ async function runTask(id, sel = selected()) {
      configure_chpid: configureChpids, osa_facilities: (s) => osaFacilities(s), chpid_pd: (s) => s.forEach((o) => chpidDetails(o, true)), system_info: systemInfo, storage_info: storageInfo, shared_io: sharedIoWindow, storage_systems: storageSystemsWindow, tape_libraries: tapeLibrariesWindow, io_config: ioConfigWindow, global_osa: globalOsaStatus, shadow_files: (sel) => sel.filter((o) => o.kind === "image").forEach((o) => shadowFiles(o.cpc, o.image.name)), activity: openActivity, activity_profiles: (sel) => sel.filter((o) => o.kind === "cpc").forEach((o) => activityProfiles(o.cpc)), monitors_dashboard: monitorsDashboard, sioc: (sel) => sel.forEach((o) => siocAnalyzer(o.cpc)),
      power_on_reset: porWindow, auto_activation: autoActivation, scheduled_operations: scheduledOperations, profile_data: (sel) => sel.filter((o) => o.kind === "cpc").forEach((o) => profileData(o.cpc)),
      backup_critical: (sel) => sel.filter((o) => o.kind === "cpc").forEach((o) => backupWindow(o.cpc, false)),
-     restore_critical: (sel) => sel.filter((o) => o.kind === "cpc").forEach((o) => backupWindow(o.cpc, true)), profiles: openProfiles, new_profile: newProfile, display: openDisplay, address_match: addressMatch, hercules: openHercules })[id](sel);
+     restore_critical: (sel) => sel.filter((o) => o.kind === "cpc").forEach((o) => backupWindow(o.cpc, true)), profiles: openProfiles, new_profile: newProfile, display: openDisplay, address_match: addressMatch, dumps: openDumps, hercules: openHercules })[id](sel);
 }
 
 // How many times the user has opened each task (Tasks Index, tree style).
@@ -4626,6 +4631,7 @@ function iocpMessages(msgs) {
 async function ioConfigWindow(sel) {
   for (const cpc of uniqueCpcs(sel)) {
     const T = `Input/Output Configuration - ${cpc.name}`;
+    const ferrite = isFerrite(cpc);     // an S/370 in basic mode: no partitions, no dynamic I/O
     let data = null, chosen = "A0";
     const body = h("tbody"), status = h("div", { class: "hint", style: { marginTop: "4px" } });
     async function fill() {
@@ -4639,7 +4645,9 @@ async function ioConfigWindow(sel) {
           h("td", {}, s.partitions.join(", ")), h("td", {}, s.description));
         return tr;
       }));
-      status.textContent = data.active ? `Active IOCDS: ${data.active} (power-on reset with a reset profile that names it). The image profiles' I/O pages are not used while it is active.`
+      status.textContent = ferrite ? (data.active ? `Active IOCDS: ${data.active}, of the last power-on reset. ` : "")
+        + "A power-on reset uses the IOCDS its reset profile names, built from its source file where it has none. The disks' files are in the CPC's device map (emio.toml)."
+        : data.active ? `Active IOCDS: ${data.active} (power-on reset with a reset profile that names it). The image profiles' I/O pages are not used while it is active.`
         : "No IOCDS is active: the image profiles' I/O pages define each partition's devices. Choose an IOCDS on a reset profile's General page to use IOCP Mode.";
     }
     const row = () => data?.slots.find((s) => s.slot === chosen);
@@ -4712,8 +4720,8 @@ async function ioConfigWindow(sel) {
       title: T, width: 860, height: 400, icon: ICONS.ioConfig,
       menu: [
         ["Options", [["Open Source File", () => openSource(chosen)], ["Import Source File...", importSource], ["Export Source File", exportSource],
-          ["Delete Source File", () => confirmDo(`Delete the source file of IOCDS ${chosen}? Its data set is kept.`, () => act("DELETE", "/source"))],
-          null, ["Build Data Set", buildDataSet], ["Activate Dynamically...", activateDynamic], ["Copy Configuration...", copyTo],
+          ...(ferrite ? [] : [["Delete Source File", () => confirmDo(`Delete the source file of IOCDS ${chosen}? Its data set is kept.`, () => act("DELETE", "/source"))]]),
+          null, ["Build Data Set", buildDataSet], ...(ferrite ? [] : [["Activate Dynamically...", activateDynamic]]), ["Copy Configuration...", copyTo],
           ["Erase Data Set", () => confirmDo(`Erase the data set of IOCDS ${chosen}?`, () => act("POST", "/erase"))],
           null, ["Enable Write Protection", () => act("POST", "/protect", { on: true })], ["Disable Write Protection", () => act("POST", "/protect", { on: false })],
           null, ["Exit", () => win.close()]]],
@@ -4721,8 +4729,8 @@ async function ioConfigWindow(sel) {
           ["Devices", () => iocdsView(cpc, chosen, "devices")], ["Build Messages", async () => {
             try { const r = await api("GET", iocdsPath(cpc, `/${chosen}`)); buildResult(chosen, { ok: r.status === "Valid", written: r.status === "Valid", messages: r.messages }); } catch (e) { showError(e.message, T); }
           }]]],
-        ["Device Map", [["Edit Device Map...", () => iocpDeviceMap(cpc, chosen)]]],
-      ],
+        ferrite ? null : ["Device Map", [["Edit Device Map...", () => iocpDeviceMap(cpc, chosen)]]],
+      ].filter(Boolean),
       content: (c) => c.append(
         h("div", { class: "listbox sunken", style: { flex: 1 } }, h("table", { class: "details" },
           h("thead", {}, h("tr", {}, ...["Data set", "Name", "Type", "Status", "Write protected", "Date and time", "Source file", "Partitions", "Description"].map((x) => h("th", {}, x)))), body)),
@@ -5904,6 +5912,11 @@ function addressMatch(sel) {
     const am0 = cur().address_match;
     const addr = h("input", { type: "text", value: am0?.from || "", maxlength: 16, style: { width: "12em" } });
     const to = h("input", { type: "text", value: am0 && am0.to !== am0.from ? am0.to : "", maxlength: 16, style: { width: "12em" } });
+    // A Ferrite CPC compares one address, for an instruction or a storage reference
+    const ferrite = isFerrite(o.cpc);
+    const kind = h("select", {}, [["instruction", "Instruction fetch"], ["store", "Store"], ["fetch", "Fetch"], ["any", "Any reference"]]
+      .map(([v, l]) => h("option", { value: v }, l)));
+    if (am0?.kind) kind.value = am0.kind;
     const state = h("div"), err = h("div", { class: "error" });
     const fill = () => {
       const im = cur(), am = im.address_match;
@@ -5924,12 +5937,14 @@ function addressMatch(sel) {
     const win = WM.create({
       title: `${T} - ${objName(o)}`, width: 560, height: 400, icon: ICONS.addrMatch, onClose: () => S.listeners.delete(listener),
       content: (c) => c.append(state,
-        h("p", {}, "When a CP of the image is about to run an instruction at the address, all CPs are stopped. Start or Start All resumes them; the condition stays set until it is reset."),
-        h("div", { class: "form" }, ...field("Address", addr, "hexadecimal instruction address"),
-          ...field("Last address", to, "optional: match a range (Hercules extension)")),
+        h("p", {}, ferrite ? "When a CP of the image refers to the address (an instruction it runs, or the storage it fetches or stores), all CPs are stopped. "
+          + "Start or Start All resumes them; the condition stays set until it is reset. It replaces the address compares set on the Support Element."
+          : "When a CP of the image is about to run an instruction at the address, all CPs are stopped. Start or Start All resumes them; the condition stays set until it is reset."),
+        h("div", { class: "form" }, ...field("Address", addr, ferrite ? "hexadecimal logical address" : "hexadecimal instruction address"),
+          ...(ferrite ? field("Reference", kind) : field("Last address", to, "optional: match a range (Hercules extension)"))),
         err, h("div", { style: { flex: 1 } }),
         h("div", { class: "buttons right" },
-          h("button", { class: "default", onclick: () => send({ address: addr.value.trim(), to: to.value.trim() }) }, "Set"),
+          h("button", { class: "default", onclick: () => send(ferrite ? { address: addr.value.trim(), kind: kind.value } : { address: addr.value.trim(), to: to.value.trim() }) }, "Set"),
           h("button", { onclick: () => send({ reset: true }) }, "Reset"),
           h("button", { onclick: () => win.close() }, "Close"))),
     });
@@ -5947,7 +5962,19 @@ function openDisplay(sel) {
     const addr = h("input", { type: "text", value: "0", style: { width: "12em" } });
     const len = h("input", { type: "number", value: 256, min: 1, max: 4096, style: { width: "6em" } });
     const virt = h("input", { type: "checkbox" });
+    const data = h("input", { type: "text", placeholder: "hexadecimal bytes, e.g. 47F0C010", style: { width: "22em" } });
     const out = h("pre", { class: "console-out", style: { margin: 0 } });
+    // Alter: store the bytes at the address, and show them as they are now
+    const alter = async () => {
+      if (!(await messageBox("Alter/Display", `Store ${data.value.replace(/\s/g, "").length >> 1} bytes at ${virt.checked ? "virtual" : "real"} address ${addr.value} of ${objName(o)}?`
+        + (isFerrite(o.cpc) ? "\n\nA Ferrite CPC alters storage while every CP is stopped." : ""), [["Alter", true], ["Cancel", false]]))) return;
+      out.textContent = "Working...";
+      try {
+        const r = await api("POST", imgPath(o.cpc.id, o.image.name, "actions/alter_storage"),
+          { cpu: cpu.value, address: addr.value, data: data.value, virtual: virt.checked });
+        out.textContent = r.lines.map((l) => l.replace(/^HHC\d{5}[A-Z] /, "")).join("\n") || "(stored)";
+      } catch (e) { out.textContent = e.message; }
+    };
     const go = async () => {
       out.textContent = "Working...";
       try {
@@ -5962,8 +5989,57 @@ function openDisplay(sel) {
         h("div", { style: { display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap", paddingBottom: "6px" } },
           h("label", {}, "CP", cpu), h("label", {}, "Display", what), h("label", {}, "Address", addr), h("label", {}, "Length", len),
           h("label", {}, virt, "Virtual"), h("button", { class: "default", onclick: go }, "Display")),
+        can("display") ? h("div", { style: { display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap", paddingBottom: "6px" } },
+          h("label", {}, "Alter storage at the address:", data), h("button", { onclick: alter }, "Alter")) : null,
         out),
     });
+  }
+}
+
+// ------------------------------------------------------------------ dumps
+
+// Dumps (Ferrite): the image's storage, storage keys, CPUs and compare trace
+// written to a dump that the Support Element keeps, and downloaded in parts.
+function openDumps(sel) {
+  for (const o of expandImages(sel)) {
+    const T = `Dumps - ${objName(o)}`, P = imgPath(o.cpc.id, o.image.name, "dumps");
+    let chosen = null;
+    const body = h("tbody"), status = h("div", { class: "hint" });
+    const fill = async () => {
+      let r;
+      try { r = await api("GET", P); } catch (e) { status.textContent = e.message; return; }
+      body.replaceChildren(...r.dumps.map((d) => {
+        const tr = h("tr", { class: d.id === chosen ? "sel" : "", onclick: () => { chosen = d.id; body.querySelectorAll("tr.sel").forEach((x) => x.classList.remove("sel")); tr.classList.add("sel"); } },
+          h("td", {}, d.id), h("td", {}, d.time ? fmtTime(d.time) : ""), h("td", {}, d.reason === "disabled-wait" ? "Disabled wait" : "Operator"),
+          h("td", { class: "num" }, `${Math.round((d.size || 0) / 1024)} KB`));
+        return tr;
+      }));
+      status.textContent = `${r.dumps.length} dumps on the Support Element of ${o.cpc.name}.`;
+    };
+    const take = async () => {
+      if (!(await messageBox(T, `Dump the storage, storage keys and CPUs of ${objName(o)} to its Support Element? The system keeps running.`, [["Dump", true], ["Cancel", false]]))) return;
+      status.textContent = "Dumping...";
+      try { const r = await api("POST", P); chosen = r.dump; await fill(); status.textContent = `Dump ${r.dump} written.`; }
+      catch (e) { showError(e.message, T); fill(); }
+    };
+    const get = (part) => {
+      if (!chosen) return showError("Select a dump first.", T);
+      const a = h("a", { href: ROOT + `${P}/${encodeURIComponent(chosen)}/${part}`, download: "" });
+      document.body.append(a); a.click(); a.remove();
+    };
+    const win = WM.create({
+      title: T, width: 620, height: 380, icon: ICONS.dump,
+      content: (c) => c.append(
+        h("div", { class: "listbox sunken", style: { flex: 1 } }, h("table", { class: "details" },
+          h("thead", {}, h("tr", {}, ...["Dump", "Date and time", "Reason", "Storage"].map((x) => h("th", {}, x)))), body)),
+        status,
+        h("div", { class: "buttons right" },
+          h("button", { class: "default", onclick: take }, "Dump"),
+          h("button", { onclick: () => get("storage") }, "Storage"), h("button", { onclick: () => get("keys") }, "Keys"),
+          h("button", { onclick: () => get("cpus") }, "CPUs"), h("button", { onclick: () => get("trace") }, "Trace"),
+          h("button", { onclick: fill }, "Refresh"), h("button", { onclick: () => win.close() }, "Close"))),
+    });
+    fill();
   }
 }
 

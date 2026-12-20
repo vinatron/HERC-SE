@@ -116,8 +116,8 @@ other choice (User Settings → UI Style), described [below](#tree-style-user-in
 | Daily | Activate, Reset Normal, Deactivate, Start All, Stop All, Details (HMC: also Grouping) | starts/ends Hercules (for a CPC, per its reset profile), `sysreset`, `startall`, `stopall` |
 | CPC Recovery (HMC: Recovery) | Start All, Stop All, Reset Normal, Reset Clear, Load, Load from Removable Media or Server, Change Removable Media, Power-on Reset, PSW Restart, Interrupt (HMC: also the integrated consoles, Single Object Operations) | `sysclear`, `iplc`/`ipl`, `store`, `sclproot`, `restart`, `ext` |
 | CPC Operational Customization | Customize Activation Profiles, New Image Profile, Logical Processor Add, Automatic Activation, Customize Scheduled Operations, Export/Import Profile Data | generates `hercules.cnf`; `maxcpu`, `engines`, `cf` |
-| CPC Configuration (HMC: Configuration) | Details (SE), System I/O Configuration Analyzer | `devlist` |
-| CP Toolbox (SE) | Start, Stop (single CPs), Alter/Display, Store Status, PSW Restart, Interrupt, Stop on CP Address Match, Hercules Command | `cpu`, `start`, `stop`, `psw`, `gpr`, `cr`, `r`, `v`, `store`, `b`, `s-` |
+| CPC Configuration (HMC: Configuration) | Details (SE), System I/O Configuration Analyzer, Input/Output (I/O) Configuration | `devlist` |
+| CP Toolbox | Start, Stop (single CPs), Alter/Display (display, and alter storage), Store Status, PSW Restart, Interrupt, Stop on CP Address Match, Hercules Command (SE); HMC: also Dumps, for a Ferrite CPC | `cpu`, `start`, `stop`, `psw`, `gpr`, `cr`, `r`, `v`, `r addr=data`, `store`, `b`, `s-` |
 | Object Definition (HMC) | Add Object Definition, Change Object Definition, Remove Object Definition | |
 | Monitor | Monitors Dashboard, System Activity, Customize Activity Profiles | `qproc`, `devlist`, `maxrates` |
 | Service | Backup Critical Data, Restore Critical Data (HMC console action: Backup Critical Console Data) | |
@@ -558,10 +558,35 @@ address. The HMC translates its tasks to Ferrite's SE API (`/api/v1`).
   and Deactivate of the image are those of the CPC. Deactivate and Power-on Reset
   end a running system after the HMC's own confirmation.
 * **Available**: Activate, Deactivate, Power-on Reset, Load, Start / Stop (All and
-  one CP), PSW Restart, Interrupt, Reset Normal / Clear, Store Status, Display of
-  registers and storage, Details, System Information, Hardware Messages, MIPS,
-  Channel Problem Determination, System I/O Configuration Analyzer, and the tasks
-  below.
+  one CP), PSW Restart, Interrupt, Reset Normal / Clear, Store Status, Details,
+  System Information, Hardware Messages, MIPS, Channel Problem Determination, System
+  I/O Configuration Analyzer, and the tasks below. The HMC's **CP Toolbox** list has
+  the tasks of a CPC's CP Toolbox, as a Ferrite SE has no workplace of its own.
+* **Alter/Display** displays the PSW, the registers and storage, and alters storage
+  (real or virtual addresses, up to 4096 bytes): the Ferrite SE alters it while every
+  CP is stopped.
+* **Stop on CP Address Match** sets an address compare of the SE that stops every CP
+  when a CP runs an instruction at the address, or fetches or stores there (the
+  window's Reference). It compares one address, not a range, and replaces the
+  compares set on the SE; Reset clears them. The image's details show the match.
+* **Dumps** (CP Toolbox): the image's storage, storage keys and CPUs (and the compare
+  trace) written to a dump that the SE keeps in the CPC's `dumps/`, as a running
+  system goes on; the dumps listed, with those of a disabled wait, and their parts
+  downloaded.
+* **Input/Output (I/O) Configuration** (the HMC's Configuration list) has the CPC's
+  IOCDS slots (A0-A3 and those its directory names): open, import, export and save
+  a slot's IOCP source, Check it, Build Data Set (with the IOCP messages by line),
+  Copy Configuration, Erase Data Set, write protection, and the channel paths,
+  devices and image an IOCDS defines. A power-on reset uses the slot its reset
+  profile names. The Ferrite SE checks a slot's saved source, so save the statements
+  before Check; it keeps a source file once saved.
+* **Customize Scheduled Operations** and **Automatic Activation**: a Ferrite SE has
+  neither, so the HMC keeps and runs them, in `ferrite/` beside its configuration.
+  Activate, Deactivate and Backup Critical Data run at their time while the HMC runs
+  (an occurrence missed while it did not, or had no connection to the SE, is said
+  with HMC0042W). With Automatic Activation, a new run of the SE (its power
+  restored) with the CPC powered off is activated by the HMC (HMC0043I), with the
+  reset profile it was last activated with, if it was operating when the SE ended.
 * **Media Library** shows the files of the CPC's directory, and of the SE's shared
   library as `shared:...`; upload, download, delete, new disk volumes and new tapes.
   It needs an SE that was started with the full path of the CPC's directory: one
@@ -586,10 +611,12 @@ address. The HMC translates its tasks to Ferrite's SE API (`/api/v1`).
 * **Not available**, and dimmed for a Ferrite CPC: tasks that an S/370 in basic mode or
   Ferrite does not have (image profiles, Logical Processor Add, OSA, Load from
   Removable Media, Single Object Operations, the storage and tape subsystems,
-  activity profiles), and those the Ferrite SE has no function for yet (Configure
-  Channel Path On/Off, DASD Shadow Files, Automatic Activation, Customize Scheduled
-  Operations). Processor and channel activity are not measured. The IOCDSs, address
-  compares, altering storage and dumps are not in the HMC yet.
+  activity profiles, Activate Dynamically and the IOCDS's device map), and those the
+  Ferrite SE has no function for yet: Configure Channel Path On/Off (it cannot vary
+  a channel path) and DASD Shadow Files (its disks' shadow files are in the device
+  map, `emio.toml`, read at a power-on reset; it adds, merges and removes none while
+  the CPC runs). Processor and channel activity are not measured. Dumps are a task
+  of a Ferrite SE only.
 * **API token**: a Ferrite SE makes its token at its first start and keeps it in the
   file `se.token` of the CPC's directory. `ferrite se --new-token` replaces it; give
   the HMC the new one with Change Object Definition. A Ferrite version without
@@ -599,8 +626,13 @@ address. The HMC translates its tasks to Ferrite's SE API (`/api/v1`).
   (`ssh -N -L 19950:127.0.0.1:9950 user@host`).
 
 `examples/ferrite-test/e2e.py` tests the HMC with a Ferrite SE. It activates, loads
-and deactivates the CPC, so give it one made for tests. Set `FERRITE_SE_TOKEN` to the
-SE's API token.
+and deactivates the CPC, so give it one made for tests: it also alters storage (the
+bytes that were there), stops the CPs on an address match, takes a dump, and builds
+and erases IOCDS slots A2 and A3, whose source files it leaves in the CPC's
+`iocds/`. Set `FERRITE_SE_TOKEN` to the SE's API token. It was run with Ferrite
+0.9.0-beta.3 and MVS/CE 4.1.2 (`ferrite cpc new MVSCE --from mvsce`).
+`tests/test_ferrite_tasks.py` tests the same tasks in the fast tier, against a
+stand-in SE (`tests/ferrite_fake.py`).
 
 ## User IDs and roles
 

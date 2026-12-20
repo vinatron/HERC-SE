@@ -634,6 +634,29 @@ class SupportElement:
             if cmd.split()[0].lower() in ("quit", "exit", "sh", "exec", "script", "rexx", "ldmod", "rmmod", "cd"):
                 return web.json_response({"error": f"'{cmd.split()[0]}' is not allowed from the console; use Deactivate"}, status=403)
             await img.command(cmd)
+        elif action == "alter_storage":
+            # Alter/Display: store bytes at a real (or virtual) address with
+            # Hercules' r (v) command, and show them as they are now.
+            if not img.running or img.state != "active":
+                return web.json_response({"error": f"Image {img.name} is not activated"}, status=409)
+            addr = clean(body.get("address", ""), "Address", 16).upper()
+            data = re.sub(r"\s", "", str(body.get("data", ""))).upper()
+            if not re.match(r"^[0-9A-F]{1,16}$", addr):
+                return web.json_response({"error": "The address is hexadecimal, at most 16 digits"}, status=400)
+            if not re.match(r"^([0-9A-F]{2}){1,256}$", data):
+                return web.json_response({"error": "The data is pairs of hexadecimal digits, 1 to 256 bytes"}, status=400)
+            cpu = clean(body.get("cpu", ""), "CPU", 4)
+            if cpu:
+                if not re.match(r"^[0-9A-Fa-f]{1,2}$", cpu):
+                    return web.json_response({"error": "CPU must be a hexadecimal CPU address"}, status=400)
+                await img.query(f"cpu {cpu}", quiet=0.2, limit=1)
+            kind = "v" if body.get("virtual") else "r"
+            await img.query(f"{kind} {addr}={data}", quiet=0.2, limit=1)
+            end = int(addr, 16) + len(data) // 2 - 1
+            result["lines"] = await img.query(f"{kind} {addr}-{end:X}")
+            self.console.log_event(user, f"Altered storage of {self.cpc['name']}.{img.name} at {kind.upper()}:{addr} "
+                                         f"({len(data) // 2} bytes)")
+            return web.json_response(result)
         elif action == "display":
             what = body.get("what", "psw")
             cpu = clean(body.get("cpu", ""), "CPU", 4)

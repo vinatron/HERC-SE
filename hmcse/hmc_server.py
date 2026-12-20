@@ -209,10 +209,16 @@ class HMC:
             task = "osmsg" if request.method == "GET" else "automatic_operator"
         elif rest.startswith("messages"):
             task = "osmsg" if request.query.get("kind") == "os" else "hwmsg"
+        elif rest == "dumps" or rest.startswith("dumps/"):
+            task = "dumps"
         else:
             task = "details"
         user, _ = self.console.require(request, task)
         link, cpc_name = self.link_for(request.match_info["cpc"])
+        dump = re.match(r"^dumps/([^/]+)/([^/]+)$", rest)
+        if dump and request.method == "GET":
+            self._ferrite_only(link)
+            return await link.dump_part(request, request.match_info["image"], dump[1], dump[2], user)
         path = f"/api/cpcs/{cpc_name}/images/{request.match_info['image']}/{rest}"
         kw = {"params": dict(request.query)}
         if request.can_read_body:
@@ -354,6 +360,13 @@ class HMC:
             raise web.HTTPNotImplemented(
                 text=json.dumps({"error": f"This task is not available for {link.d.get('cpc_name') or link.d['name']}: "
                                           "its Support Element is a Ferrite SE"}), content_type="application/json")
+
+    @staticmethod
+    def _ferrite_only(link):
+        if link.kind != "ferrite":
+            raise web.HTTPNotImplemented(
+                text=json.dumps({"error": f"This task is not available for {link.d.get('cpc_name') or link.d['name']}: "
+                                          "it is a task of a Ferrite Support Element"}), content_type="application/json")
 
     async def _relay(self, request, link, path, user, headers=None):
         """Pass a request to an SE and its answer back, streaming both ways so

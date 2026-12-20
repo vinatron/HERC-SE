@@ -192,7 +192,8 @@ async def run(url, admin, ops):
         st, r = await ops.call("POST", f"{I}/actions/{action}")
         check(action, st == 200 and await until(lambda: _is(status(), want)), (r, await status()))
     st, r = await ops.call("POST", f"{I}/actions/stop_cp", {"cpu": "00"})
-    check("stop_cp 00", st == 200 and await until(lambda: _is(status(), "Not operating")), r)
+    one = "Not operating" if len(img["cpus"]) == 1 else "Stopped CPs"     # the others still run
+    check("stop_cp 00", st == 200 and await until(lambda: _is(status(), one)), (r, await status()))
     for action in ("store_status", "interrupt", "reset_normal"):
         st, r = await ops.call("POST", f"{I}/actions/{action}")
         check(action, st == 200, r)
@@ -211,15 +212,18 @@ async def run(url, admin, ops):
     check("and the values of before", r["load"] == prof["load"] and ev["ok"], (r["load"], ev))
     ev = await load({"address": prof["load"]["address"].zfill(4), "clear": True, "timeout": 60})
     check("Load", ev and ev["ok"], ev)
+    await machine(I, ops, status, cpc)
 
     # power-on reset, what is not served, deactivate
     ev = await task("power_on_reset", {"profile": "default"})
     check("Power-on reset with a system up", ev and ev["ok"], ev)
     check("the CPC is not operating after it", await until(lambda: _is(status(), "Not operating")), await status())
-    for method, path in (("GET", f"{P}/iocds"), ("GET", f"{P}/media/x/ins"), ("GET", f"{P}/schedule"), ("GET", f"{I}/osa/00/config"),
+    for method, path in (("GET", f"{P}/media/x/ins"), ("GET", f"{I}/osa/00/config"), ("POST", f"{P}/iocds/A0/dynamic"),
                          ("POST", f"{I}/actions/hercules_command")):
         st, r = await ops.call(method, path, {} if method == "POST" else None)
         check(f"not served: {path[len(P):]}", st == 501 and "error" in r, (st, r))
+    await iocds(P, ops)
+    await operations(P, ops, cpc)
     st, r = await ops.call("POST", f"{I}/actions/deactivate")
     check("Deactivate the image", st == 200 and await until(lambda: _is(status(), "Not activated")), (r, await status()))
     st, r = await ops.call("GET", f"{I}/messages?kind=os")
@@ -233,6 +237,153 @@ async def run(url, admin, ops):
     finally:
         await service.s.close()
     listener.cancel()
+
+
+async def machine(I, ops, status, cpc):
+    """Alter/Display, dumps and Stop on CP Address Match on the running system."""
+    async def storage(address, length=8):
+        st, r = await ops.call("POST", f"{I}/actions/display", {"cpu": "00", "what": "storage", "address": address, "length": length})
+        return "".join(r["lines"][0].split()[1:1 + length // 4]) if st == 200 and r["lines"] else ""
+
+    async def stopped(want=True):
+        await ops.call("POST", f"{I}/actions/{'stop_all' if want else 'start_all'}")
+        return await until(lambda: _is(status(), "Not operating" if want else "Operating"), 30)
+
+    # Alter/Display: the bytes of before, stored again
+    data = await storage("200")
+    st, r = await ops.call("POST", f"{I}/actions/alter_storage", {"address": "200", "data": data})
+    check("altering storage with the CPs running is refused, with the reason", st == 409 and "stopped" in r["error"], (st, r))
+    check("Stop All", await stopped())
+    st, r = await ops.call("POST", f"{I}/actions/alter_storage", {"address": "200", "data": data})
+    check("alter storage", st == 200 and "".join(r["lines"][0].split()[1:3]) == data, (st, r, data))
+    st, r = await ops.call("POST", f"{I}/actions/alter_storage", {"address": "200", "data": "XYZ"})
+    check("data that is not hexadecimal is refused", st == 400, (st, r))
+    check("Start All", await stopped(False))
+
+    # dumps
+    st, r = await ops.call("POST", f"{I}/dumps")
+    check("Dump", st == 200 and r.get("dump"), (st, r))
+    st, lst = await ops.call("GET", f"{I}/dumps")
+    dump = next((d for d in lst.get("dumps", []) if d["id"] == r.get("dump")), None) if st == 200 else None
+    check("the dump is listed", dump and dump["reason"] == "operator" and dump["size"] > 0, lst)
+    if dump:
+        for part, ok in (("cpus", lambda b: b and b"PSW" in b.upper()), ("storage", lambda b: len(b) == dump["size"]),
+                         ("keys", lambda b: len(b) == dump["size"] // 2048)):
+            async with ops.s.get(f"{ops.base}{I}/dumps/{dump['id']}/{part}") as d:
+                body = await d.read()
+                check(f"download the dump's {part}", d.status == 200 and ok(body), (d.status, len(body), body[:200]))
+        async with ops.s.get(f"{ops.base}{I}/dumps/{dump['id']}/x") as d:
+            check("no such part", d.status == 404, d.status)
+
+    # Stop on CP Address Match: the I/O interruption's new PSW, which a line
+    # typed at the console of the system that waits for its operator takes
+    st, r = await ops.call("POST", f"{I}/actions/address_match", {"address": "100", "to": "200"})
+    check("a range is refused, with the reason", st == 400 and "one address" in r["error"], r)
+    psw = await storage("78")
+    target = f"{int(psw[8:16] or '0', 16) & 0xFFFFFF:X}"
+    st, r = await ops.call("POST", f"{I}/actions/address_match", {"address": target, "kind": "instruction"})
+    check(f"Stop on CP Address Match at {target}", st == 200 and r["address_match"]["from"] == target, r)
+    await ops.call("POST", f"{I}/actions/os_command", {"text": ""})
+
+    async def hit():
+        img = (await cpc())["images"][0]
+        return img["status"] == "Not operating" and (img.get("address_match") or {}).get("hit")
+    check("the CPs stop at the address, and the match is shown", await until(hit, 60), (await cpc())["images"][0])
+    st, r = await ops.call("POST", f"{I}/actions/address_match", {"reset": True})
+    check("Reset the address match", st == 200 and r["address_match"] is None, r)
+    check("and Start All", await stopped(False))
+
+
+async def iocds(P, ops):
+    """The I/O configuration: the IOCDS slots, a source built and checked,
+    write protection, copy and erase."""
+    st, r = await ops.call("GET", f"{P}/iocds")
+    check("the IOCDS slots", st == 200 and [s["slot"] for s in r["slots"]][:4] == ["A0", "A1", "A2", "A3"], r)
+    if st != 200:
+        return
+    built = next((s for s in r["slots"] if s["status"] == "Valid"), None)
+    check("one is built", built and built["source"] and built["built"], r["slots"])
+    if not built:
+        return
+    st, a = await ops.call("GET", f"{P}/iocds/{built['slot']}")
+    check("its source and views", st == 200 and a["text"] and a["summary"]["chpids"] and a["summary"]["devices"]
+          and a["summary"]["partitions"][0]["devices"] == len(a["summary"]["devices"]), (st, {k: a.get(k) for k in ("slot", "summary")}))
+    S = f"{P}/iocds/A3"
+    bad = "         ID    MSG1='E2E'\n         CHPID PATH=((00,0,0)),TYPE=XX\n"
+    st, r = await ops.call("PUT", f"{S}/source", {"source": bad})
+    check("a source saved", st == 200 and r["source"], r)
+    st, r = await ops.call("POST", f"{S}/build")
+    check("a build with errors: not written, the messages with their lines", st == 200 and not r["written"]
+          and any(m["line"] == 2 and m["severity"] == "E" and m["text"].startswith("ICP") for m in r["messages"]), r)
+    st, r = await ops.call("POST", f"{S}/check", {"source": a["text"]})
+    check("Check of statements that are not saved is refused, with the reason", st == 409 and "save" in r["error"], r)
+    st, r = await ops.call("PUT", f"{S}/source", {"source": a["text"]})
+    st, r = await ops.call("POST", f"{S}/check", {"source": a["text"]})
+    check("Check", st == 200 and r["ok"], r)
+    st, r = await ops.call("POST", f"{S}/build")
+    check("Build Data Set", st == 200 and r["written"] and r["row"]["status"] == "Valid" and not r["row"]["source_newer"], r)
+    st, r = await ops.call("GET", S)
+    check("the build's messages are kept", st == 200 and r["messages"] == [] and r["summary"], r.get("messages"))
+    st, r = await ops.call("POST", f"{S}/protect", {"on": True})
+    check("Enable Write Protection", st == 200 and r["write_protected"], r)
+    st, r = await ops.call("POST", f"{S}/build")
+    check("a write-protected IOCDS is not built", st == 200 and not r["written"], r)
+    st, r = await ops.call("POST", f"{S}/erase")
+    check("nor erased", st == 409, (st, r))
+    st, r = await ops.call("POST", f"{S}/protect", {"on": False})
+    check("Disable Write Protection", st == 200 and not r["write_protected"], r)
+    st, r = await ops.call("POST", f"{S}/copy", {"to": "A2"})
+    check("Copy Configuration to A2, built there", st == 200 and r["slot"] == "A2" and r["status"] == "Valid", r)
+    for slot in ("A2", "A3"):
+        st, r = await ops.call("POST", f"{P}/iocds/{slot}/erase")
+        check(f"Erase Data Set {slot}", st == 200 and r["status"] == "Blank", r)
+    st, r = await ops.call("GET", f"{P}/iocds")
+    active = r.get("active")
+    if active:
+        st, r = await ops.call("POST", f"{P}/iocds/{active}/erase")
+        check("the active IOCDS is not erased", st == 409, (st, r))
+
+
+async def operations(P, ops, cpc):
+    """Customize Scheduled Operations and Automatic Activation, which the HMC
+    keeps and runs for a Ferrite CPC."""
+    import datetime as dt
+    st, r = await ops.call("GET", f"{P}/schedule")
+    check("scheduled operations", st == 200 and r["scheduled"] == [] and r["profiles"], r)
+    if st != 200:
+        return
+    now = dt.datetime.now(dt.timezone.utc)
+    when = lambda t: {"date": t.strftime("%Y-%m-%d"), "time": t.strftime("%H:%M"), "tz": "UTC"}  # noqa: E731
+    st, r = await ops.call("POST", f"{P}/schedule", {"operation": "backup", **when(now - dt.timedelta(minutes=5))})
+    check("a time past is refused", st == 400, r)
+    st, r = await ops.call("POST", f"{P}/schedule", {"operation": "activate", "profile": "nosuch", **when(now + dt.timedelta(days=1))})
+    check("a reset profile that is not there is refused", st == 400, r)
+    st, r = await ops.call("POST", f"{P}/schedule", {"operation": "activate", **when(now + dt.timedelta(days=1)),
+                                                     "repeat": {"weekdays": [0, 2], "interval": 1, "count": 5}})
+    check("schedule an activation that repeats", st == 200 and r["remaining"] == 5 and "Monday" in r["repeat_text"], r)
+    st, r2 = await ops.call("DELETE", f"{P}/schedule/{r.get('id')}")
+    check("and delete it", st == 200 and (await ops.call("GET", f"{P}/schedule"))[1]["scheduled"] == [], r2)
+    before = len((await ops.call("GET", f"{P}/backups"))[1]["backups"])
+    at = (now + dt.timedelta(minutes=1)).replace(second=0)
+    st, r = await ops.call("POST", f"{P}/schedule", {"operation": "backup", **when(at)})
+    check("schedule Backup Critical Data in a minute", st == 200, r)
+
+    async def made():
+        b = (await ops.call("GET", f"{P}/backups"))[1]["backups"]
+        return b if len(b) > before else None
+    b = await until(made, 150)
+    check("the HMC runs it", b and not (await ops.call("GET", f"{P}/schedule"))[1]["scheduled"], b)
+    for x in (b or [])[before:]:
+        await ops.call("DELETE", f"{P}/backups/{x['id']}")
+
+    st, r = await ops.call("GET", f"{P}/auto_activation")
+    check("Automatic Activation", st == 200 and r["enabled"] is False, r)
+    st, r = await ops.call("PUT", f"{P}/auto_activation", {"enabled": True})
+    check("enable it", st == 200 and r["enabled"] and (await cpc())["auto_activation"], r)
+    st, r = await ops.call("PUT", f"{P}/auto_activation", {"enabled": "yes"})
+    check("what is not true or false is refused", st == 400, r)
+    st, r = await ops.call("PUT", f"{P}/auto_activation", {"enabled": False})
+    check("disable it", st == 200 and not r["enabled"] and not (await cpc())["auto_activation"], r)
 
 
 async def files(P, I, admin, ops):
