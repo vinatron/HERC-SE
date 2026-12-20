@@ -82,8 +82,9 @@ def problem(status, detail, kind="invalid"):
 
 
 class Fake:
-    def __init__(self, token):
+    def __init__(self, token, image=CPC):
         self.token = token
+        self.image = image              # named by its system (MVS1) on a CPC made from a template and a system
         self.instance = secrets.token_hex(8)
         self.seq = 0
         self.jobs, self.job_ids = {}, itertools.count(1)
@@ -100,7 +101,7 @@ class Fake:
     # ------------------------------------------------------------ state
 
     def cpc(self) -> dict:
-        image = {"name": CPC, "mode": "s370", "state": "not-activated" if self.state == "no-power" else
+        image = {"name": self.image, "mode": "s370", "state": "not-activated" if self.state == "no-power" else
                  "operating" if any(c["state"] == "operating" for c in self.cpus) else "not-operating", "cpus": self.cpus}
         c = {"name": CPC, "model": "3033", "serial": "FA0001", "state": self.state, "lockout_disruptive_tasks": False,
              "activation_profile": "default", "images": [image]}
@@ -315,7 +316,7 @@ class Fake:
             if bad:
                 return ({"title": f"The build of IOCDS {slot} failed", "detail": f"IOCDS {slot} has errors: it was not built",
                          "message_id": "FE0815E"},
-                        [{"id": "FE0815E", "severity": "E", "text": f"ICP128I line {n}: error: TYPE=XX is not BL or BY", "time": now()}
+                        [{"id": "FE0815E", "severity": "E", "text": f"ICP128I line {n}: error: TYPE=XX is not BL or BY", "line": n, "time": now()}
                          for n in bad], {"return_code": 8})
             if check:
                 return {"return_code": 0, "report": "STATEMENT LISTING"}

@@ -632,7 +632,7 @@ and deactivates the CPC, so give it one made for tests: it also alters storage (
 bytes that were there), stops the CPs on an address match, takes a dump, and builds
 and erases IOCDS slots A2 and A3, whose source files it leaves in the CPC's
 `iocds/`. Set `FERRITE_SE_TOKEN` to the SE's API token. It was run with Ferrite
-0.9.0-beta.3 and MVS/CE 4.1.2 (`ferrite cpc new MVSCE --from mvsce`).
+0.9.0-beta.3 (SE API 1.0.0-draft.13) and MVS/CE 4.1.2 (`ferrite cpc new MVSCE --from mvsce`).
 `tests/test_ferrite_tasks.py` tests the same tasks in the fast tier, against a
 stand-in SE (`tests/ferrite_fake.py`).
 

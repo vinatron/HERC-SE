@@ -24,7 +24,7 @@ class Env:
     HMC's user SYSPROG is logged on."""
 
     async def __aenter__(self):
-        self.fake = Fake(TOKEN)
+        self.fake = Fake(TOKEN, self.image_name)
         app = web.Application(middlewares=[self.fake.auth])
         self.fake.routes(app)
         self.runners = []
@@ -45,8 +45,9 @@ class Env:
         self.link = next(iter(self.hmc.links.values()))
         return self
 
-    def __init__(self, tmp):
+    def __init__(self, tmp, image="FAKE"):
         self.tmp = str(tmp)
+        self.image_name = image
 
     async def _serve(self, app) -> str:
         runner = web.AppRunner(app)
@@ -94,9 +95,9 @@ async def until(fn, secs=10):
     return None
 
 
-def run(tmp_path, scenario):
+def run(tmp_path, scenario, **kw):
     async def go():
-        async with Env(tmp_path) as env:
+        async with Env(tmp_path, **kw) as env:
             await scenario(env)
     asyncio.run(go())
 
@@ -185,6 +186,10 @@ def test_iocds_slots_build_check_protect_copy_erase(tmp_path):
 def test_iocp_messages_and_views():
     assert iocp_message({"id": "FE0815W", "severity": "W", "text": "ICP051I line 12: warning: a thing"}) == \
         {"line": 12, "severity": "W", "text": "ICP051I a thing"}
+    # the SE's own line (API 1.0.0-draft.13) is taken before the text's
+    assert iocp_message({"id": "FE0815E", "severity": "E", "text": "ICP128I line 3: error: x", "line": 4})["line"] == 4
+    assert iocp_message({"id": "FE0815E", "severity": "E", "text": "ICP300I a check after all input", "line": 9}) == \
+        {"line": 9, "severity": "E", "text": "FE0815E ICP300I a check after all input"}
     assert iocp_message({"id": "FE0824E", "severity": "E", "text": "the tool failed"}) == \
         {"line": 0, "severity": "E", "text": "FE0824E the tool failed"}
     sm = iocds_summary({"paths": [{"chpid": 2, "kind": "BL"}], "control_units": [{"number": 1, "paths": [2], "unit": "3803"}],
@@ -379,3 +384,25 @@ def test_automatic_activation_when_power_is_restored(tmp_path):
         await asyncio.sleep(0.3)
         assert len(e.fake.activations) == n and not (await e.cpc())["auto_activation"]
     run(tmp_path, scenario)
+
+
+def test_an_image_named_by_its_system(tmp_path):
+    """A CPC made from a template and a system has an image named by the
+    system (MVS1 on CPC FAKE): the HMC's texts name the image, not the CPC."""
+    async def scenario(e):
+        assert e.I.endswith("/images/MVS1")
+        st, r = await e.call("POST", f"{e.I}/actions/address_match", {"address": "1000"})
+        assert st == 409 and r["error"] == "Image MVS1 is not activated"
+        st, r = await e.call("GET", f"{e.P}/iocds")
+        assert r["images"] == ["MVS1"] and r["slots"][0]["partitions"] == ["MVS1"]
+        st, r = await e.call("GET", f"{e.P}/iocds/A0")
+        assert r["summary"]["partitions"][0]["name"] == "MVS1" and r["summary"]["devices"][0]["partitions"] == ["MVS1"]
+        assert r["summary"]["chpids"][0]["access"] == ["MVS1"]
+        await e.activate()
+        st, r = await e.call("POST", f"{e.I}/actions/address_match", {"address": "1000"})
+        assert st == 200
+        st, r = await e.call("POST", f"{e.I}/dumps")
+        assert st == 200
+        async with e.s.get(f"{e.base}{e.I}/dumps/{r['dump']}/cpus") as d:
+            assert d.status == 200
+    run(tmp_path, scenario, image="MVS1")

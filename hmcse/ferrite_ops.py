@@ -39,9 +39,12 @@ def iocp_message(m: dict) -> dict:
     """A message of a build (FE0815W, FE0815E) as HERC-SE's IOCP gives one."""
     text = str(m.get("text", ""))
     found = ICP.match(text)
+    line = m.get("line")                # the SE's own (API 1.0.0-draft.13); older SEs: from the text
+    if not isinstance(line, int) or line < 1:
+        line = int(found[2]) if found else 0
     if found:
-        return {"line": int(found[2]), "severity": m.get("severity", "E"), "text": f"{found[1]} {found[3]}"}
-    return {"line": 0, "severity": m.get("severity", "I"), "text": f"{m.get('id', '')} {text}".strip()}
+        return {"line": line, "severity": m.get("severity", "E"), "text": f"{found[1]} {found[3]}"}
+    return {"line": line, "severity": m.get("severity", "I"), "text": f"{m.get('id', '')} {text}".strip()}
 
 
 def iocds_summary(data: dict, image: str) -> dict:
@@ -73,6 +76,13 @@ def hex_text(text, what="The address", digits=8) -> str:
 class FerriteOperations:
     """The part of FerriteSELink with the tasks above."""
 
+    @property
+    def _image_name(self) -> str:
+        """The CPC's image: named by its system (MVS1 on CPC MVSCE1) where
+        the CPC was made from a template and a system, else as the CPC."""
+        images = self.cpc.get("images") or []
+        return images[0]["name"] if images else self.cpc["name"]
+
     # ------------------------------------------------------ I/O configuration
 
     async def _iocds(self, method, rest, user, body):
@@ -81,7 +91,7 @@ class FerriteOperations:
             if method != "GET":
                 raise self._not_served()
             slots = await self.call("GET", self._cpc + "/iocds")
-            return {"slots": [await self._iocds_row(s) for s in slots], "images": [self.cpc["name"]],
+            return {"slots": [await self._iocds_row(s) for s in slots], "images": [self._image_name],
                     "active": next((s["slot"] for s in slots if s.get("active")), None)}
         slot = parts[1]
         if not re.match(r"^[A-Za-z0-9]{1,8}$", slot):
@@ -95,7 +105,7 @@ class FerriteOperations:
             if s.get("built") and tomllib:
                 data = await self.call("GET", base + "/data", optional=True, text=True)
                 try:
-                    summary = iocds_summary(tomllib.loads(data), self.cpc["name"]) if data else None
+                    summary = iocds_summary(tomllib.loads(data), self._image_name) if data else None
                 except tomllib.TOMLDecodeError:
                     summary = None
             return dict(await self._iocds_row(s, text), text=text or "", messages=self.iocp_messages.get(s["slot"], []),
@@ -162,7 +172,7 @@ class FerriteOperations:
                 "description": s.get("unusable") or (s.get("name", "") if built else ""),
                 "type": "Basic" if built else "",
                 "status": "Not usable" if s.get("unusable") else "Valid" if built else "Blank",
-                "partitions": [self.cpc["name"]] if built else [],
+                "partitions": [self._image_name] if built else [],
                 "built": self.epoch(s["built"]) if built else None, "source": text is not None, "source_at": None,
                 "source_newer": s.get("current") is False, "write_protected": bool(s.get("write_protected")),
                 "active": bool(s.get("active"))}
@@ -208,7 +218,7 @@ class FerriteOperations:
         console or with ferritectl: the HMC deletes only its own, by the
         number the SE gave it, when it sets another one and on Reset."""
         if not any(i["state"] != "not-activated" for i in self.cpc.get("images", [])):
-            raise Refused(409, f"Image {self.cpc['name']} is not activated")
+            raise Refused(409, f"Image {self._image_name} is not activated")
         if body.get("reset"):
             await self._drop_compare(path, user)
         else:
