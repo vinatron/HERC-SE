@@ -245,6 +245,18 @@ def test_address_match_alter_storage_and_dumps(tmp_path):
         e.fake.compares.append({"number": 5, "hits": 0, "kind": "any", "address": "200", "space": "real", "action": "stop-all"})
         await e.link._read_compares(f"{e.link._cpc}/images/FAKE")
         assert e.link.compare is None
+        e.fake.compares = [theirs]
+        # nor one set at the console with the number of the HMC's, after the HMC's was deleted there
+        st, r = await e.call("POST", f"{e.I}/actions/address_match", {"address": "4000"})
+        n = r["address_match"]["number"]
+        other = {"number": n, "hits": 0, "kind": "store", "address": "4000", "space": "real", "action": "stop-all"}
+        e.fake.compares = [theirs, dict(other)]
+        e.link.compare = None                       # as after the HMC's restart
+        await e.link._read_compares(f"{e.link._cpc}/images/FAKE")
+        assert e.link.compare is None
+        e.link.ops["compare"] = {"number": n, "from": "4000", "kind": "instruction", "set_by": "SYSPROG", "set_at": 0}
+        st, r = await e.call("POST", f"{e.I}/actions/address_match", {"reset": True})
+        assert st == 200 and e.fake.compares == [theirs, other]
         e.fake.compares = []
 
         # Alter/Display: every CPU stopped

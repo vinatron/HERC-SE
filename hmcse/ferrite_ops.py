@@ -231,11 +231,23 @@ class FerriteOperations:
         await self._publish_status()
         return {"ok": True, "address_match": self.compare}
 
+    def _own_compare(self, rows):
+        """The HMC's own compare among the SE's: its number, and the kind and
+        address it was set with.  A number alone is not enough: the SE gives a
+        new compare the first number free, so one set at the console after the
+        HMC's was deleted there can have its number."""
+        mine = self.compare or self.ops.get("compare") or {}
+        if not mine.get("number"):
+            return None
+        return next((c for c in rows if c.get("number") == mine["number"] and c.get("action") == "stop-all"
+                     and c.get("kind") == mine.get("kind") and int(str(c.get("address", "0")), 16) == int(mine["from"], 16)), None)
+
     async def _drop_compare(self, path, user):
         """Delete the HMC's own compare, if it is still set."""
-        number = (self.compare or {}).get("number") or self.ops.get("compare", {}).get("number")
-        if number:
-            await self.call("DELETE", f"{path}/compares/{int(number)}", user, optional=True)
+        if self.compare or self.ops.get("compare"):
+            c = self._own_compare(await self.call("GET", path + "/compares", user))
+            if c:
+                await self.call("DELETE", f"{path}/compares/{int(c['number'])}", user, optional=True)
         self.compare = None
         self._keep_compare()
 
@@ -253,14 +265,13 @@ class FerriteOperations:
     async def _read_compares(self, path):
         """The HMC's own compare, read again: after the HMC's start, and when
         the CPUs stop (has it matched?).  Compares set elsewhere are not its."""
-        mine = (self.compare or self.ops.get("compare") or {}).get("number")
-        if not mine:
+        if not (self.compare or self.ops.get("compare")):
             return
         try:
             rows = await self.call("GET", path + "/compares")
         except (Refused, aiohttp.ClientError, asyncio.TimeoutError):
             return
-        c = next((x for x in rows if x.get("number") == mine and x.get("action") == "stop-all"), None)
+        c = self._own_compare(rows)
         if not c:
             self.compare = None             # cleared at the CPC's console, or by a power-on reset
             self._keep_compare()
@@ -269,7 +280,7 @@ class FerriteOperations:
         if not self.compare:
             kept = self.ops.get("compare") or {}
             self.compare = {"from": addr, "to": addr, "set_by": kept.get("set_by", "-"), "set_at": kept.get("set_at"),
-                            "hit": None, "kind": c.get("kind", "instruction"), "number": mine, "hits": 0}
+                            "hit": None, "kind": c.get("kind", "instruction"), "number": c["number"], "hits": 0}
         hits = int(c.get("hits") or 0)
         if hits > self.compare["hits"]:
             self.compare["hits"] = hits
