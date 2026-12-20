@@ -93,7 +93,7 @@ class FlashCopy:
                 s = self.devices.server_of(vid)
                 if not s:
                     continue            # not attached: its file is not being written
-                ok, why = await s.command_wait(f"sf+ {vid}", r"HHC00320I", r"HHC003(18|19)E|HHC00469E")
+                ok, why = await s.command_wait(f"sf+ {vid}", r"HHC00320I", r"HHC003(18|19)E|HHC00469E|HHC02200E")
                 if ok:
                     shadowed.append(vid)
                 else:

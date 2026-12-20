@@ -2,6 +2,8 @@
 unfreezeflash) and Global Mirror (sessions; consistency groups formed on the
 secondaries' FlashCopy journals)."""
 import asyncio
+import glob
+import os
 import re
 
 import pytest
@@ -172,13 +174,35 @@ def test_secondary_refreshes_its_journals(consoles):
     peer = Client(c.url, api.get("/api/hosts/0/key")["key"])
     cpc = Client(c.url, api.get("/api/hosts/1/key")["key"])
     assert "not a Remote Mirror" in peer("POST", "/api/pprc-cg", {"volumes": ["8000"]}, ok=(409,))["error"]   # not a target yet
-    peer("PUT", "/api/pprc/8000?primary=IBM.2107-75PRIME/8200&type=gcp", raw=b"\0" * 512)            # the primary's initial copy
+    # the primary's initial copy: its volume's image file, here one as mkckdvol makes it (with a real
+    # Hercules the device server must be able to attach it again, for the FlashCopy's sf+)
+    image = open(glob.glob(os.path.join(c.dir, "data", "pools", "P0", "8000.*"))[0], "rb").read()
+    peer("PUT", "/api/pprc/8000?primary=IBM.2107-75PRIME/8200&type=gcp", raw=image)
     assert "no FlashCopy journal" in peer("POST", "/api/pprc-cg", {"volumes": ["8000"]}, ok=(409,))["error"]
     assert api.post("/api/dscli", {"command": "mkflash -record -persist -nocp 8000:8001", "confirmed": True})["rc"] == 0
     r = peer("POST", "/api/pprc-cg", {"volumes": ["8000"], "seq": "7"})
     assert r["pairs"] == ["8000:8001"]
     assert "7" in api.post("/api/dscli", {"command": "lsflash -l 8000:8001", "confirmed": True})["output"]
     cpc("POST", "/api/pprc-cg", {"volumes": ["8000"]}, ok=(403,))                    # only a remote mirror host connection
+
+
+@pytest.mark.hercules
+def test_flash_of_a_volume_its_server_lost_fails_at_once(consoles):
+    """A volume whose file its device server could not attach (an initial
+    copy that is not a volume image): mkflash fails with Hercules' answer to
+    sf+, not after waiting for one."""
+    import time
+    c = consoles("storage")
+    api = c.setup_admin()
+    for line in SETUP[:5] + ["mkckdvol -extpool P0 -cap 1113 8000-8001", 'mkhostconnect -profile "HERC-SE Remote Mirror" -host DS01 primary']:
+        assert api.post("/api/dscli", {"command": line, "confirmed": True})["rc"] == 0, line
+    peer = Client(c.url, api.get("/api/hosts/0/key")["key"])
+    peer("PUT", "/api/pprc/8000?primary=IBM.2107-75PRIME/8200&type=gcp", raw=b"\0" * 512)
+    time.sleep(2)                                   # its device server tries to attach it again
+    started = time.monotonic()
+    r = api.post("/api/dscli", {"command": "mkflash -nocp 8000:8001", "confirmed": True})
+    assert r["rc"] != 0 and "device not found" in r["output"], r["output"]
+    assert time.monotonic() - started < 30
 
 
 @pytest.mark.hercules
