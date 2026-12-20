@@ -24,7 +24,12 @@ run(async (keep) => {
       null, { timeout: 8000 }).catch(() => {});
     await p.waitForTimeout(200);
   };
-  const menu = async (t) => { await p.click("#acts"); await p.click(`.menu div:has-text("${t}")`); await p.waitForTimeout(300); };
+  const menu = async (t) => {
+    await p.click("#acts");
+    const item = p.locator(`.menu div:has-text("${t}")`).first();
+    await item.waitFor({ state: "visible", timeout: 5000 });
+    await item.click(); await p.waitForTimeout(300);
+  };
   const heads = async (id) => p.$$eval(`#${id} thead th`, (r) => r.map((x) => x.innerText.replace(/[▲▼]/g, "").trim()));
   const err = async () => ((await p.textContent("#veil .err").catch(() => "")) || "").trim();
 

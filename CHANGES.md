@@ -65,6 +65,7 @@ their own version under Console Actions → What's New.
 - I/O Subsystems (HMC Console Actions): the storage systems and tape libraries of all CPCs, one row each with the CPCs attached to it and their state.
 
 ### Tape library
+- Management Interface: an open Customize Columns panel stays open when the page refreshes for an event of the library.
 - `examples/tape-library-test/mk370tapeprog.py`: an S/370 tape test program (SIO, TIO, CSW) for partitions in S/370 mode, as on a 3480 subsystem.
 - Grid (HERC-SE extension): tape library consoles join a grid (Grid Summary > Join Grid, the other cluster's grid key) and share the composite library ID, categories, constructs and volumes. A management class's copy mode (RUN, DEFERRED, NOCOPY) says when a volume's data is copied; a cluster takes ownership of a volume before it mounts it, and with Ownership Takeover Mode when the owner is gone. LI REQ STATUS,GRID and the RESTful API list the clusters.
 - Older models (`tape.sh --model`): an IBM 3494 with a Virtual Tape Server B20 (S/390 era: 128 virtual 3490E drives, categories and constructs) and a manual IBM 3480 Magnetic Tape Subsystem (S/370 era: 8 3480 drives; a host's mount request waits for the operator on the Tape Drives page, SE0092I). The Management Interface shows each model's name and pages; the SE checks its drives' device type and number.
