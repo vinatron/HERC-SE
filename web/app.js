@@ -5938,7 +5938,7 @@ function addressMatch(sel) {
       title: `${T} - ${objName(o)}`, width: 560, height: 400, icon: ICONS.addrMatch, onClose: () => S.listeners.delete(listener),
       content: (c) => c.append(state,
         h("p", {}, ferrite ? "When a CP of the image refers to the address (an instruction it runs, or the storage it fetches or stores), all CPs are stopped. "
-          + "Start or Start All resumes them; the condition stays set until it is reset. It replaces the address compares set on the Support Element."
+          + "Start or Start All resumes them; the condition stays set until it is reset. Compares set at the CPC's console or with ferritectl are left as they are."
           : "When a CP of the image is about to run an instruction at the address, all CPs are stopped. Start or Start All resumes them; the condition stays set until it is reset."),
         h("div", { class: "form" }, ...field("Address", addr, ferrite ? "hexadecimal logical address" : "hexadecimal instruction address"),
           ...(ferrite ? field("Reference", kind) : field("Last address", to, "optional: match a range (Hercules extension)"))),

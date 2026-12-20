@@ -204,12 +204,13 @@ class FerriteOperations:
 
     async def _address_match(self, path, user, body):
         """An address compare that stops every CPU: the console's Stop on CP
-        Address Match.  It replaces the compares set, and Reset clears them."""
+        Address Match.  The SE keeps several compares, some set at the CPC's
+        console or with ferritectl: the HMC deletes only its own, by the
+        number the SE gave it, when it sets another one and on Reset."""
         if not any(i["state"] != "not-activated" for i in self.cpc.get("images", [])):
             raise Refused(409, f"Image {self.cpc['name']} is not activated")
         if body.get("reset"):
-            await self.call("DELETE", path + "/compares", user)
-            self.compare = None
+            await self._drop_compare(path, user)
         else:
             address = hex_text(body.get("address"), "An address", 7)
             to = str(body.get("to") or "").strip().upper()
@@ -220,31 +221,55 @@ class FerriteOperations:
                 raise Refused(400, "The reference is instruction, store, fetch or any")
             if kind == "instruction" and int(address, 16) % 2:
                 raise Refused(400, "An instruction address is even")
-            await self.call("DELETE", path + "/compares", user)
+            await self._drop_compare(path, user)
             c = await self.call("POST", path + "/compares", user, {"kind": kind, "address": address,
                                                                    "space": "real" if body.get("real") else "logical",
                                                                    "action": "stop-all"})
             self.compare = {"from": f"{int(address, 16):X}", "to": f"{int(address, 16):X}", "set_by": user,
                             "set_at": time.time(), "hit": None, "kind": kind, "number": c.get("number"), "hits": 0}
+            self._keep_compare()
         await self._publish_status()
         return {"ok": True, "address_match": self.compare}
 
+    async def _drop_compare(self, path, user):
+        """Delete the HMC's own compare, if it is still set."""
+        number = (self.compare or {}).get("number") or self.ops.get("compare", {}).get("number")
+        if number:
+            await self.call("DELETE", f"{path}/compares/{int(number)}", user, optional=True)
+        self.compare = None
+        self._keep_compare()
+
+    def _keep_compare(self):
+        """Remember the HMC's own compare across its restart."""
+        c = self.compare
+        kept = {k: c[k] for k in ("number", "from", "kind", "set_by", "set_at")} if c else None
+        if kept != self.ops.get("compare"):
+            if kept:
+                self.ops["compare"] = kept
+            else:
+                self.ops.pop("compare", None)
+            self._save_ops()
+
     async def _read_compares(self, path):
-        """The compare that the console set, read again: after the HMC's
-        start, and when the CPUs stop (has it matched?)."""
+        """The HMC's own compare, read again: after the HMC's start, and when
+        the CPUs stop (has it matched?).  Compares set elsewhere are not its."""
+        mine = (self.compare or self.ops.get("compare") or {}).get("number")
+        if not mine:
+            return
         try:
             rows = await self.call("GET", path + "/compares")
         except (Refused, aiohttp.ClientError, asyncio.TimeoutError):
             return
-        stop = [c for c in rows if c.get("action") == "stop-all"]
-        if not stop:
-            self.compare = None
+        c = next((x for x in rows if x.get("number") == mine and x.get("action") == "stop-all"), None)
+        if not c:
+            self.compare = None             # cleared at the CPC's console, or by a power-on reset
+            self._keep_compare()
             return
-        c = stop[0]
-        was = self.compare if self.compare and self.compare.get("number") == c.get("number") else None
         addr = f"{int(str(c['address']), 16):X}"
-        self.compare = was or {"from": addr, "to": addr, "set_by": "-", "set_at": None, "hit": None,
-                               "kind": c.get("kind", "instruction"), "number": c.get("number"), "hits": 0}
+        if not self.compare:
+            kept = self.ops.get("compare") or {}
+            self.compare = {"from": addr, "to": addr, "set_by": kept.get("set_by", "-"), "set_at": kept.get("set_at"),
+                            "hit": None, "kind": c.get("kind", "instruction"), "number": mine, "hits": 0}
         hits = int(c.get("hits") or 0)
         if hits > self.compare["hits"]:
             self.compare["hits"] = hits

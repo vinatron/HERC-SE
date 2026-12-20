@@ -567,8 +567,10 @@ address. The HMC translates its tasks to Ferrite's SE API (`/api/v1`).
   CP is stopped.
 * **Stop on CP Address Match** sets an address compare of the SE that stops every CP
   when a CP runs an instruction at the address, or fetches or stores there (the
-  window's Reference). It compares one address, not a range, and replaces the
-  compares set on the SE; Reset clears them. The image's details show the match.
+  window's Reference). It compares one address, not a range. The SE keeps several
+  compares: setting another address replaces only the HMC's own, and Reset deletes
+  only that one, so compares set at the CPC's console or with `ferritectl` stay. The
+  image's details show the match.
 * **Dumps** (CP Toolbox): the image's storage, storage keys and CPUs (and the compare
   trace) written to a dump that the SE keeps in the CPC's `dumps/`, as a running
   system goes on; the dumps listed, with those of a disabled wait, and their parts

@@ -205,13 +205,18 @@ def test_address_match_alter_storage_and_dumps(tmp_path):
                           ({"address": "100", "kind": "io"}, "reference"), ({"address": "G"}, "hexadecimal")):
             st, r = await e.call("POST", f"{e.I}/actions/address_match", body)
             assert st == 400 and why in r["error"], (body, r)
+        # a compare set at the CPC's console (ferritectl do FAKE compare ...): not the HMC's
+        theirs = {"number": 1, "hits": 0, "kind": "fetch", "address": "100", "space": "real", "action": "trace"}
+        e.fake.compares.append(dict(theirs))
         st, r = await e.call("POST", f"{e.I}/actions/address_match", {"address": "01000", "to": "1000", "kind": "store"})
         assert st == 200 and r["address_match"]["from"] == "1000" and r["address_match"]["set_by"] == "SYSPROG"
-        assert e.fake.compares == [{"number": 1, "hits": 0, "kind": "store", "address": "01000", "space": "logical", "action": "stop-all"}]
+        assert r["address_match"]["number"] == 2
+        assert e.fake.compares == [theirs, {"number": 2, "hits": 0, "kind": "store", "address": "01000", "space": "logical",
+                                            "action": "stop-all"}]
         assert (await e.image())["address_match"]["kind"] == "store"
-        # a second one replaces it
+        # a second one replaces the HMC's own only
         st, r = await e.call("POST", f"{e.I}/actions/address_match", {"address": "2000"})
-        assert len(e.fake.compares) == 1 and e.fake.compares[0]["kind"] == "instruction"
+        assert [(c["number"], c["kind"]) for c in e.fake.compares] == [(1, "fetch"), (2, "instruction")]
         # the CPC matches it: every CPU stops, and the match is shown
         async with e.s.post(e.se_url + "/fake/match"):
             pass
@@ -221,13 +226,26 @@ def test_address_match_alter_storage_and_dumps(tmp_path):
             return im["status"] == "Not operating" and (im["address_match"] or {}).get("hit")
         h = await until(hit)
         assert h and h["cpu"] == "CP00" and "2000" in h["instruction"]
-        # read again after the HMC's restart of its link: set by "-"
-        e.link.compare = None
+        # read again after the HMC's restart, by the number it kept
+        e.link.compare, e.link._ops = None, None
         await e.link._read_compares(f"{e.link._cpc}/images/FAKE")
-        assert e.link.compare["from"] == "2000" and e.link.compare["set_by"] == "-"
+        assert e.link.compare["from"] == "2000" and e.link.compare["set_by"] == "SYSPROG" and e.link.compare["number"] == 2
         st, r = await e.call("POST", f"{e.I}/actions/address_match", {"reset": True})
-        assert st == 200 and r["address_match"] is None and e.fake.compares == []
+        assert st == 200 and r["address_match"] is None and e.fake.compares == [theirs]
         assert (await e.image())["address_match"] is None
+        # Reset again, with none of its own set: the console's compare stays
+        st, r = await e.call("POST", f"{e.I}/actions/address_match", {"reset": True})
+        assert st == 200 and e.fake.compares == [theirs]
+        # the HMC's compare deleted at the CPC's console: no longer shown
+        await e.call("POST", f"{e.I}/actions/address_match", {"address": "3000"})
+        e.fake.compares = [theirs]
+        await e.link._read_compares(f"{e.link._cpc}/images/FAKE")
+        assert e.link.compare is None and "compare" not in e.link.ops
+        # a stop-all compare that is not the HMC's is never taken for its own
+        e.fake.compares.append({"number": 5, "hits": 0, "kind": "any", "address": "200", "space": "real", "action": "stop-all"})
+        await e.link._read_compares(f"{e.link._cpc}/images/FAKE")
+        assert e.link.compare is None
+        e.fake.compares = []
 
         # Alter/Display: every CPU stopped
         st, r = await e.call("POST", f"{e.I}/actions/start_all")

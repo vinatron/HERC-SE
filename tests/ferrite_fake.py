@@ -183,6 +183,7 @@ class Fake:
         r.add_get(I + "/compares", j(lambda q: web.json_response(self.compares)))
         r.add_post(I + "/compares", self.set_compare)
         r.add_delete(I + "/compares", self.clear_compares)
+        r.add_delete(I + "/compares/{number}", self.clear_compare)
         r.add_get(I + "/storage", self.get_storage)
         r.add_put(I + "/storage", self.put_storage)
         r.add_post(I + "/stop", self.stop)
@@ -335,7 +336,8 @@ class Fake:
         body = await request.json()
         if len(self.compares) >= 8:
             return problem(409, "eight compares are set", "full")
-        c = {"number": len(self.compares) + 1, "hits": 0, **body}
+        used = {c["number"] for c in self.compares}
+        c = {"number": next(n for n in range(1, 9) if n not in used), "hits": 0, **body}     # the first number free
         self.compares.append(c)
         return web.json_response(c, status=201)
 
@@ -343,9 +345,17 @@ class Fake:
         self.compares = []
         return web.Response(status=204)
 
+    async def clear_compare(self, request):
+        n = int(request.match_info["number"])
+        if not any(c["number"] == n for c in self.compares):
+            return problem(404, f"no compare {n} is set", "not-found")
+        self.compares = [c for c in self.compares if c["number"] != n]
+        return web.Response(status=204)
+
     async def match(self, request):
         for c in self.compares:
-            c["hits"] += 1
+            if c.get("action") == "stop-all":
+                c["hits"] += 1
         for c in self.cpus:
             c["state"] = "stopped"
         await self.status()

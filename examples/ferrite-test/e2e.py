@@ -79,7 +79,19 @@ async def main(url):
             await runner.cleanup()
 
 
+SE = {}        # the SE's address and token, for what the test does at the SE itself
+
+
+async def se(method, path, body=None):
+    """A request of the SE's own API, as ferritectl makes it."""
+    h = {"Authorization": f"Bearer {SE['token']}"} if SE.get("token") else {}
+    async with aiohttp.ClientSession() as s:
+        async with s.request(method, SE["url"] + "/api/v1" + path, json=body, headers=h) as r:
+            return r.status, await r.json(content_type=None) if r.content_length != 0 else None
+
+
 async def run(url, admin, ops):
+    SE.update(url=url, token=os.environ.get("FERRITE_SE_TOKEN", ""))
     st, r = await admin.call("POST", "/api/se-definitions", {"url": "http://127.0.0.1:1", "token": ""})
     check("no SE and no token: refused", st == 400, r)
     token = os.environ.get("FERRITE_SE_TOKEN", "")
@@ -279,10 +291,19 @@ async def machine(I, ops, status, cpc):
     # typed at the console of the system that waits for its operator takes
     st, r = await ops.call("POST", f"{I}/actions/address_match", {"address": "100", "to": "200"})
     check("a range is refused, with the reason", st == 400 and "one address" in r["error"], r)
+    # a compare set at the CPC's console (ferritectl do CPC compare ...), which the HMC leaves alone
+    name = I.rsplit("/", 1)[1]
+    C = f"/cpcs/{name}/images/{name}/compares"
+    st, theirs = await se("POST", C, {"kind": "fetch", "address": "7F000", "space": "real", "action": "trace"})
+    check("a compare set at the SE itself", st == 201, (st, theirs))
     psw = await storage("78")
     target = f"{int(psw[8:16] or '0', 16) & 0xFFFFFF:X}"
     st, r = await ops.call("POST", f"{I}/actions/address_match", {"address": target, "kind": "instruction"})
     check(f"Stop on CP Address Match at {target}", st == 200 and r["address_match"]["from"] == target, r)
+    st, r = await ops.call("POST", f"{I}/actions/address_match", {"address": target, "kind": "instruction"})
+    mine = r.get("address_match", {}).get("number")
+    st, rows = await se("GET", C)
+    check("set again, it replaces the HMC's own compare only", sorted(c["number"] for c in rows) == sorted([theirs["number"], mine]), rows)
     await ops.call("POST", f"{I}/actions/os_command", {"text": ""})
 
     async def hit():
@@ -291,6 +312,10 @@ async def machine(I, ops, status, cpc):
     check("the CPs stop at the address, and the match is shown", await until(hit, 60), (await cpc())["images"][0])
     st, r = await ops.call("POST", f"{I}/actions/address_match", {"reset": True})
     check("Reset the address match", st == 200 and r["address_match"] is None, r)
+    st, rows = await se("GET", C)
+    check("the compare set at the SE is still set", [c["number"] for c in rows] == [theirs["number"]], rows)
+    st, _ = await se("DELETE", f"{C}/{theirs['number']}")
+    check("and is deleted there", st == 204, st)
     check("and Start All", await stopped(False))
 
 
