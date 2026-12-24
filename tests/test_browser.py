@@ -105,3 +105,24 @@ def test_ds_gui_remote_mirror_path(consoles):
     checked(run_node("ds_pprc.js", env={"URL": c.url, "PASSWORD": PASSWORD}), 6)
     out = api.post("/api/dscli", {"command": "showlcu 80", "confirmed": True})["output"]
     assert "pprcconsistgrp Enabled" in out, out
+
+
+def test_hmc_windows_for_a_ferrite_cpc(consoles):
+    import subprocess
+    import sys
+    from tests.helpers import ROOT, free_port, wait_port
+    hmc = consoles("hmc")
+    hmc.setup_hmc()
+    port = free_port()
+    fake = subprocess.Popen([sys.executable, "-m", "tests.ferrite_fake", "--port", str(port), "--token", "t" * 43], cwd=ROOT)
+    try:
+        wait_port(port, fake)
+        hmc.logon("ACSADMIN").post("/api/se-definitions", {"url": f"http://127.0.0.1:{port}", "token": "t" * 43})
+        c = until(lambda: [c for c in hmc.api.get("/api/cpcs") if c["se"]["reachable"]], 30)[0]
+        hmc.api.post(f"/api/cpcs/{c['id']}/actions/activate", {})
+        assert until(lambda: hmc.api.get("/api/cpcs")[0]["images"][0]["status"] == "Operating", 20)
+        hmc.api.post(f"/api/cpcs/{c['id']}/images/FAKE/actions/stop_all", {})
+        checked(run_node("ferrite.js", env={"HMC": hmc.url}), 9)
+    finally:
+        fake.kill()
+        fake.wait(10)

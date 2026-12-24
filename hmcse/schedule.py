@@ -108,6 +108,105 @@ def describe(rep: dict | None) -> str:
     return f"{every[0].upper()}{every[1:]}; {rep['count']} times"
 
 
+class Invalid(Exception):
+    """A request to schedule an operation that is refused: (status, text)."""
+
+    def __init__(self, status: int, text: str):
+        super().__init__(text)
+        self.status = status
+
+
+def new_operation(body: dict, profiles, user: str, scheduled: int) -> dict:
+    """The entry of an operation to schedule, from the task's request: its
+    operation, reset profile (activate), date, time, time zone and repetition.
+    profiles are the CPC's reset profiles' names, scheduled the number of
+    operations already scheduled."""
+    op = str(body.get("operation", ""))
+    if op not in OPERATIONS:
+        raise Invalid(400, "Select an operation")
+    profile = ""
+    if op == "activate":
+        profile = str(body.get("profile") or "").upper()
+        if profile and profile not in {p.upper() for p in profiles}:
+            raise Invalid(400, f"There is no reset profile {profile}")
+        profile = next((p for p in profiles if p.upper() == profile), profile)
+    tzname = str(body.get("tz") or "UTC")
+    if not re.match(r"^[A-Za-z0-9_+\-/]{1,64}$", tzname):
+        raise Invalid(400, "Bad time zone")
+    try:
+        zoneinfo.ZoneInfo(tzname)
+    except Exception:
+        tzname = "UTC"
+    try:
+        start = dt.datetime.strptime(f"{body.get('date', '')} {body.get('time', '')}", "%Y-%m-%d %H:%M")
+    except ValueError:
+        raise Invalid(400, "Enter the date (yyyy-mm-dd) and time (hh:mm) of the operation")
+    rep = body.get("repeat")
+    if rep:
+        try:
+            rep = {"weekdays": sorted({int(d) for d in rep.get("weekdays") or []}),
+                   "interval": int(rep.get("interval") or 0), "unit": str(rep.get("unit") or "days"),
+                   "count": int(rep.get("count") or 0)}
+        except (TypeError, ValueError, AttributeError):
+            raise Invalid(400, "The interval and repetitions are numbers")
+        if any(d not in range(7) for d in rep["weekdays"]):
+            raise Invalid(400, "Bad day of the week")
+        if rep["weekdays"]:
+            rep["unit"] = "weeks"
+        if rep["unit"] not in ("days", "weeks"):
+            raise Invalid(400, "The interval is in days or weeks")
+        if not 1 <= rep["interval"] <= MAX_INTERVAL:
+            raise Invalid(400, f"The interval is 1 to {MAX_INTERVAL}")
+        if not 2 <= rep["count"] <= MAX_REPETITIONS:
+            raise Invalid(400, f"An operation that repeats runs 2 to {MAX_REPETITIONS} times")
+    else:
+        rep = None
+    nxt = first(start, rep)
+    if nxt.replace(tzinfo=_zone(tzname)).timestamp() <= time.time():
+        raise Invalid(400, "The date and time must be in the future")
+    if scheduled >= MAX_OPERATIONS:
+        raise Invalid(409, f"At most {MAX_OPERATIONS} operations can be scheduled")
+    return {"id": secrets.token_hex(4), "operation": op, "profile": profile, "tz": tzname,
+            "start": start.isoformat(timespec="minutes"), "next": nxt.isoformat(timespec="minutes"),
+            "repeat": rep, "remaining": rep["count"] if rep else 1,
+            "created_by": user, "created": time.time()}
+
+
+def view(op: dict, obj: str, assigned: str) -> dict:
+    """An operation as the task's window shows it; obj is the CPC's name and
+    assigned its activation profile."""
+    prof = op.get("profile") or ""
+    return {
+        "id": op["id"], "object": obj, "operation": op["operation"],
+        "label": OPERATIONS[op["operation"]], "profile": prof,
+        "profile_text": (prof or f"Activation profile ({assigned})") if op["operation"] == "activate" else "",
+        "next": op["next"], "tz": op["tz"], "at": _epoch(op), "remaining": op["remaining"],
+        "repeat": op.get("repeat"), "repeat_text": describe(op.get("repeat")),
+        "created_by": op.get("created_by", ""), "created": op.get("created", 0),
+        "last": op.get("last", ""),
+    }
+
+
+def advance(ops: list, op: dict) -> bool:
+    """Move an operation to its next occurrence; False when it has none left
+    (it is then removed from ops)."""
+    op["remaining"] -= 1
+    if op["remaining"] <= 0 or not op.get("repeat"):
+        ops.remove(op)
+        return False
+    cur = dt.datetime.fromisoformat(op["next"])
+    op["next"] = following(cur, dt.datetime.fromisoformat(op["start"]), op["repeat"]).isoformat(timespec="minutes")
+    return True
+
+
+def due(op: dict, now: float) -> str:
+    """Whether an operation is due: "" (not yet), "run" or "missed"."""
+    at = _epoch(op)
+    if at > now:
+        return ""
+    return "missed" if now - at > LATE else "run"
+
+
 class Scheduler:
     def __init__(self, se):
         self.se = se
@@ -127,16 +226,7 @@ class Scheduler:
             raise web.HTTPNotFound(text='{"error":"No such CPC on this Support Element"}', content_type="application/json")
 
     def view(self, op) -> dict:
-        prof = op.get("profile") or ""
-        return {
-            "id": op["id"], "object": self.se.cpc.get("name", ""), "operation": op["operation"],
-            "label": OPERATIONS[op["operation"]], "profile": prof,
-            "profile_text": (prof or f"Activation profile ({self.se.reset.assigned})") if op["operation"] == "activate" else "",
-            "next": op["next"], "tz": op["tz"], "at": _epoch(op), "remaining": op["remaining"],
-            "repeat": op.get("repeat"), "repeat_text": describe(op.get("repeat")),
-            "created_by": op.get("created_by", ""), "created": op.get("created", 0),
-            "last": op.get("last", ""),
-        }
+        return view(op, self.se.cpc.get("name", ""), self.se.reset.assigned)
 
     async def get(self, request):
         self.se.console.require(request, "scheduled_operations")
@@ -153,54 +243,11 @@ class Scheduler:
         user, _ = self.se.console.require(request, "scheduled_operations")
         self._cpc(request)
         body = await request.json()
-        op = str(body.get("operation", ""))
-        if op not in OPERATIONS:
-            return _error(400, "Select an operation")
-        profile = ""
-        if op == "activate":
-            profile = str(body.get("profile") or "").upper()
-            if profile and profile not in self.se.reset.profiles():
-                return _error(400, f"There is no reset profile {profile}")
-        tzname = str(body.get("tz") or "UTC")
-        if not re.match(r"^[A-Za-z0-9_+\-/]{1,64}$", tzname):
-            return _error(400, "Bad time zone")
         try:
-            zoneinfo.ZoneInfo(tzname)
-        except Exception:
-            tzname = "UTC"
-        try:
-            start = dt.datetime.strptime(f"{body.get('date', '')} {body.get('time', '')}", "%Y-%m-%d %H:%M")
-        except ValueError:
-            return _error(400, "Enter the date (yyyy-mm-dd) and time (hh:mm) of the operation")
-        rep = body.get("repeat")
-        if rep:
-            try:
-                rep = {"weekdays": sorted({int(d) for d in rep.get("weekdays") or []}),
-                       "interval": int(rep.get("interval") or 0), "unit": str(rep.get("unit") or "days"),
-                       "count": int(rep.get("count") or 0)}
-            except (TypeError, ValueError):
-                return _error(400, "The interval and repetitions are numbers")
-            if any(d not in range(7) for d in rep["weekdays"]):
-                return _error(400, "Bad day of the week")
-            if rep["weekdays"]:
-                rep["unit"] = "weeks"
-            if rep["unit"] not in ("days", "weeks"):
-                return _error(400, "The interval is in days or weeks")
-            if not 1 <= rep["interval"] <= MAX_INTERVAL:
-                return _error(400, f"The interval is 1 to {MAX_INTERVAL}")
-            if not 2 <= rep["count"] <= MAX_REPETITIONS:
-                return _error(400, f"An operation that repeats runs 2 to {MAX_REPETITIONS} times")
-        else:
-            rep = None
-        nxt = first(start, rep)
-        if nxt.replace(tzinfo=_zone(tzname)).timestamp() <= time.time():
-            return _error(400, "The date and time must be in the future")
-        if len(self.ops) >= MAX_OPERATIONS:
-            return _error(409, f"At most {MAX_OPERATIONS} operations can be scheduled")
-        entry = {"id": secrets.token_hex(4), "operation": op, "profile": profile, "tz": tzname,
-                 "start": start.isoformat(timespec="minutes"), "next": nxt.isoformat(timespec="minutes"),
-                 "repeat": rep, "remaining": rep["count"] if rep else 1,
-                 "created_by": user, "created": time.time()}
+            entry = new_operation(body, self.se.reset.profiles(), user, len(self.ops))
+        except Invalid as e:
+            return _error(e.status, str(e))
+        op, tzname, rep = entry["operation"], entry["tz"], entry["repeat"]
         self.ops.append(entry)
         self.se.config.save()
         self.se.console.log_event(user, f"Scheduled {OPERATIONS[op]} of {self.se.cpc.get('name')} at "
@@ -242,25 +289,17 @@ class Scheduler:
             await asyncio.sleep(TICK)
 
     def _advance(self, op) -> bool:
-        """Move an operation to its next occurrence; False when it has none
-        left (it is then removed)."""
-        op["remaining"] -= 1
-        if op["remaining"] <= 0 or not op.get("repeat"):
-            self.ops.remove(op)
-            return False
-        cur = dt.datetime.fromisoformat(op["next"])
-        op["next"] = following(cur, dt.datetime.fromisoformat(op["start"]), op["repeat"]).isoformat(timespec="minutes")
-        return True
+        return advance(self.ops, op)
 
     async def check(self, now: float | None = None):
         now = now or time.time()
         changed = False
         for op in list(self.ops):
-            at = _epoch(op)
-            if at > now:
+            when = due(op, now)
+            if not when:
                 continue
             what = f"{OPERATIONS[op['operation']]} of {self.se.cpc.get('name')} scheduled for {op['next'].replace('T', ' ')}"
-            if now - at > LATE:
+            if when == "missed":
                 await self.se.console.console_message("SE0042W", f"{what} was missed: the Support Element was not running")
                 self._advance(op)
                 changed = True

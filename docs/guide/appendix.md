@@ -55,6 +55,10 @@ itself (HHC*nnnnn*) appear too, under the image that issued them: see the Hercul
 | HMC0011I | The Shared DASD Server ended. | |
 | HMC0012E | The Shared DASD Server did not start, or ended on its own. | Read its messages (**Shared DASD Server**, Messages page) and start it again. |
 | HMC0013W | The Shared DASD Server listens on a network address. | Build Hercules with `build-hercules.sh`, or use the container. |
+| HMC0040I | A scheduled operation (or the Automatic Activation) of a Ferrite CPC, which the HMC runs, completed. | |
+| HMC0041E | A scheduled operation (or the Automatic Activation) of a Ferrite CPC failed: the reason is in the message. | Look at the CPC's Hardware Messages and the Support Element. |
+| HMC0042W | A scheduled operation of a Ferrite CPC was missed: the HMC was not running at its time, or had no communication with the SE. | Schedule it again if it is still wanted. |
+| HMC0043I | The Support Element of a Ferrite CPC started again (power restored), and the HMC activates the CPC (Automatic Activation). | |
 | HMC0020E | The Web Services API did not start: its port is in use, or its certificate could not be made or read. | Free the port (or start the HMC with `--ws-api-port`), install `openssl`, or give `--ws-api-cert` and `--ws-api-key`. |
 
 # Appendix D. Hercules extensions and patches

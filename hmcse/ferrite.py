@@ -29,6 +29,7 @@ import aiohttp
 from .console import TelnetConsole
 from .media import device_class
 from .ferrite_files import FerriteFiles, media_name
+from .ferrite_ops import FerriteOperations
 from .selink import Refused, SELink
 
 try:
@@ -103,7 +104,7 @@ def image_status(cpc_state: str, image: dict) -> str:
     return "Stopped CPs" if status == "Operating" and "stopped" in states else status
 
 
-def image_summary(cpc: dict, image: dict, mips: float) -> dict:
+def image_summary(cpc: dict, image: dict, mips: float, compare=None) -> dict:
     """An image as HERC-SE's status events have it."""
     cpus = image.get("cpus", [])
     first = cpus[0] if cpus else {}
@@ -119,7 +120,7 @@ def image_summary(cpc: dict, image: dict, mips: float) -> dict:
         "run_numcpu": len(cpus), "run_maxcpu": len(cpus), "engines": ["CP"] * len(cpus),
         "mips": mips, "sios": 0, "disabled_wait": waits[0] if waits else None,
         "activated_at": epoch(cpc["last_reset"]["time"]) if cpc.get("last_reset", {}).get("time") else None,
-        "address_match": None, "removable_media": None,
+        "address_match": compare, "removable_media": None,
     }
 
 
@@ -194,13 +195,16 @@ class _WebSocketStream:
 
 # -------------------------------------------------------------------- link
 
-class FerriteSELink(FerriteFiles, SELink):
+class FerriteSELink(FerriteOperations, FerriteFiles, SELink):
     """Connection to a Ferrite Support Element."""
 
     kind = "ferrite"
     V1 = V1
     epoch = staticmethod(epoch)
     device_number = staticmethod(device_number)
+    problem_text = staticmethod(problem_text)
+    storage_lines = staticmethod(storage_lines)
+    TASK_LABEL = TASK_LABEL
 
     def __init__(self, hmc, definition: dict):
         super().__init__(hmc, definition)
@@ -217,6 +221,16 @@ class FerriteSELink(FerriteFiles, SELink):
         self.read_at = 0                # the event the last read of the state reflects
         self.waits: dict[str, list] = {}    # job -> queues of those that follow it
         self._followers = set()
+        self.iocp_messages: dict = {}   # slot -> the messages of its last build here
+        self.compare = None             # the address compare of Stop on CP Address Match
+        self._ops = None                # scheduled operations, Automatic Activation (ferrite_ops)
+
+    async def run(self):
+        scheduler = asyncio.create_task(self._scheduler())
+        try:
+            await super().run()
+        finally:
+            scheduler.cancel()
 
     # ------------------------------------------------------------ requests
 
@@ -321,6 +335,12 @@ class FerriteSELink(FerriteFiles, SELink):
             return await self._profile_data(method, rest.partition("/")[2], user, body)
         if (method, rest) == ("GET", "sysinfo"):
             return self._sysinfo()
+        if rest.split("/")[0] == "iocds":
+            return await self._iocds(method, rest, user, body)
+        if rest.split("/")[0] == "schedule":
+            return await self._schedule(method, rest, user, body)
+        if rest == "auto_activation":
+            return await self._auto_activation(method, user, body)
         raise self._not_served()
 
     async def _image(self, method, image, rest, user, body, query):
@@ -340,6 +360,8 @@ class FerriteSELink(FerriteFiles, SELink):
             return {"live": bool(self.devices), "devices": [device_row(d) for d in self.devices]}
         if (method, rest) == ("GET", "profile"):
             return await self._image_profile(image)
+        if rest == "dumps":
+            return await self._dumps(method, path, rest, user)
         raise self._not_served()
 
     async def _action(self, path, action, user, body):
@@ -373,6 +395,10 @@ class FerriteSELink(FerriteFiles, SELink):
             return {"ok": True}
         if action == "display":
             return await self._display(path, user, body)
+        if action == "address_match":
+            return await self._address_match(path, user, body)
+        if action == "alter_storage":
+            return await self._alter(path, user, body)
         raise self._not_served()
 
     @staticmethod
@@ -534,7 +560,7 @@ class FerriteSELink(FerriteFiles, SELink):
         images = []
         n = int(self.config.get("cpus") or 1)
         for img in self.cpc.get("images", []):
-            s = image_summary(self.cpc, img, self.mips)
+            s = image_summary(self.cpc, img, self.mips, self.compare)
             s.update(description=self.cpc.get("description", ""), numcpu=n, maxcpu=n, processors={"CP": [n, 0]},
                      mode="S/370", archmode="S/370", mainsize=self.config.get("storage", 0), unread_hw=0,
                      chpids=channel_paths(self.devices, self.path_types, s["state"] == "active"))
@@ -543,7 +569,7 @@ class FerriteSELink(FerriteFiles, SELink):
                 "serial": self.cpc.get("serial") or str(self.config.get("cpu_id", ""))[2:8],
                 "status": self._cpc_status(images), "activation_profile": self.cpc.get("activation_profile", ""),
                 "last_reset_profile": self.cpc.get("last_reset", {}).get("reset_profile", ""),
-                "iocds": self.cpc.get("last_reset", {}).get("iocds", ""), "auto_activation": False,
+                "iocds": self.cpc.get("last_reset", {}).get("iocds", ""), "auto_activation": bool(self.ops.get("auto_activation")),
                 "se": {"name": self.d["name"], "reachable": True}, "images": images}
 
     @staticmethod
@@ -626,6 +652,10 @@ class FerriteSELink(FerriteFiles, SELink):
                     if not self.reachable:
                         raise RuntimeError(self.last_error)
                     await self.connected()
+                    await self._instance_seen(ev["instance"])
+                    self._note_operating()
+                    if self._activated():
+                        await self._read_compares(f"{self._cpc}/images/{quote(self.cpc['images'][0]['name'], safe='')}")
                     continue
                 self.seen = max(self.seen, ev.get("sequence", 0))
                 await self._event(ev)
@@ -659,6 +689,9 @@ class FerriteSELink(FerriteFiles, SELink):
                     [(i["name"], i["state"] == "not-activated") for i in c.get("images", [])])
         changed = shape(cpc) != shape(self.cpc)
         self.cpc = cpc
+        self._note_operating()
+        if self.compare and any(c["state"] == "stopped" for i in cpc.get("images", []) for c in i.get("cpus", [])):
+            await self._read_compares(f"{self._cpc}/images/{quote(cpc['images'][0]['name'], safe='')}")
         if not any(c["state"] == "operating" for i in cpc.get("images", []) for c in i.get("cpus", [])):
             self.mips = 0.0
         if changed:
@@ -669,7 +702,7 @@ class FerriteSELink(FerriteFiles, SELink):
     async def _publish_status(self):
         self.cpcs = [self._cpc_info()]
         for img in self.cpc.get("images", []):
-            await self._publish({"type": "status", "image": img["name"], "summary": image_summary(self.cpc, img, self.mips)})
+            await self._publish({"type": "status", "image": img["name"], "summary": image_summary(self.cpc, img, self.mips, self.compare)})
 
     async def _to_images(self, event: dict):
         for img in self.cpc.get("images", []):

@@ -290,6 +290,7 @@ async function changePassword() {
 }
 
 function show(page) {
+  const same = page === PAGE;     // a refresh of the page: an open Customize Columns panel stays
   PAGE = page;
   const [k, t, n] = TITLE[page] || TITLE.cluster;
   $$("#rail .ic").forEach((x) => x.classList.toggle("on", x.dataset.k === k));
@@ -297,7 +298,7 @@ function show(page) {
   $$("#top .crumb a").forEach((a) => { a.onclick = () => show(a.dataset.p); });
   $("#top .ident").innerHTML = `${esc(S.system.mtm)} &middot; library ${esc(S.system.library_id)}`;
   const sc = $("#work").scrollTop;
-  $$(".cols").forEach((c) => c.remove());
+  if (!same) $$(".cols").forEach((c) => c.remove());
   (PAGES[page] || PAGES.cluster)();
   $("#work").scrollTop = sc;
   statusBar();
