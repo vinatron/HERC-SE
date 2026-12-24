@@ -348,7 +348,7 @@ class RemoteMirror:
             self.devices.freeze([src])
             try:
                 if server:
-                    ok, why = await server.command_wait(f"sf+ {src}", r"HHC00320I", r"HHC003(18|19)E|HHC00469E")
+                    ok, why = await server.command_wait(f"sf+ {src}", r"HHC00320I", r"HHC003(18|19)E|HHC00469E|HHC02200E")
                     if not ok:
                         rec.update(state="Suspended", reason=f"the volume could not be frozen: {why}")
                         raise DSError("CMUN03216E", f"mkpprc: Volume {src} could not be frozen: {why}")
